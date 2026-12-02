@@ -320,20 +320,40 @@ def one(port, db):
     before = c.stats()
     write(db, "CREATE TABLE IF NOT EXISTS elsewhere (x INTEGER)")
     check(c.stats()["clock"] != before["clock"], "a schema change did not move the clock: the next check is vacuous")
-    resp, body = c.get("/notes", {"If-None-Match": page_tag})
-    check(resp.status == 304, "a schema change elsewhere changed the list's tag")
-    mid = c.stats()
-    check(mid["fills"] == before["fills"] + 1 and mid["unknown"] == before["unknown"] + 1,
-          f"a schema change was not read again (fills {before['fills']} -> {mid['fills']},"
-          f" unknown {before['unknown']} -> {mid['unknown']}): page 1 must be UNKNOWN")
     # A restore through the backup API moves the schema version too, and no
     # stamped write can move it back, so a moved schema version starts every
     # client over (N57): the floor rises, and the page is rendered again
     # under the new head, which its script carries.
+    #
+    # Two checks can find the change: an answer's, and the feed's tick (every
+    # 50 ms unless M0_APP_TICK_MS says otherwise), which runs whether or not
+    # anyone subscribes. Whichever runs first
+    # reads page 1 again (the witness's UNKNOWN), raises the floor and renders
+    # the page under the old head; the next renders it under the raised one.
+    # So the step waits for the raise, by either, and then asks. Asking at
+    # once raced the tick: when the tick came first the list already carried
+    # the raised head (a 200 where a 304 was wanted), and when it came between
+    # the answer and the count, two renderings were counted where one was.
+    # `/stats` runs no check, so the wait cannot be the one that finds it.
+    deadline = time.time() + 3.0
+    mid = c.stats()
+    while mid["restores"] == before["restores"] and time.time() < deadline:
+        time.sleep(0.01)
+        mid = c.stats()
     check(mid["restores"] == before["restores"] + 1 and mid["raises"] == before["raises"] + 1,
-          f"a moved schema version did not raise the floor: {mid}")
-    resp, body = c.get("/notes")
-    check(resp.status == 200, f"the list after the raise answered {resp.status}")
+          f"a moved schema version did not raise the floor within 3 s: {mid}")
+    resp, body = c.get("/notes", {"If-None-Match": page_tag})
+    check(resp.status == 200, f"the list after the raise answered {resp.status}, want 200 under the raised head")
+    after = c.stats()
+    check(after["fills"] == before["fills"] + 2 and after["unknown"] == before["unknown"] + 1,
+          f"a schema change was not read again once and rendered under the raised head"
+          f" (fills {before['fills']} -> {after['fills']}, unknown {before['unknown']} -> {after['unknown']}):"
+          f" page 1 must be UNKNOWN, and two renderings in all")
+    con = sqlite3.connect(db, timeout=10)
+    raised = con.execute("SELECT seq FROM m0_stamp").fetchone()[0]
+    con.close()
+    shown = int(re.search(r"/notes/events\?since=(\d+)", body).group(1))
+    check(shown == raised, f"the list after the raise carries head {shown}, not the raised {raised}")
     page_tag = tag_of(resp)
     mid = c.stats()
     write(db, "INSERT INTO elsewhere VALUES (1)")

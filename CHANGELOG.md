@@ -66,6 +66,26 @@ default is listed under **Behaviour changes**
   - The descriptor is now kept for the life of the process, which costs one
     descriptor per witness.
 
+- **`poe smoke-table-notes`' schema step no longer races the feed's tick**
+  (SPEC N48, N57).
+  - The step creates a table from another program, which moves the schema
+    version, and asked for the list at once, wanting a 304 and one
+    rendering. That holds only when the answer's own check is the one that
+    finds the change. The feed's tick checks too, every 50 ms, subscribers
+    or not.
+  - When the tick came first, the list already carried the raised head
+    (a 200). When it came between the answer and the count, two renderings
+    were counted. On an M4 (2026-12-02), the step failed 1 of 50 runs at its
+    shipped timing, and 5 of 5 with the tick made to come first.
+  - The step now waits up to 3 s for the floor to rise, by whichever check,
+    then wants the list at 200 under the raised head, two renderings, page 1
+    read again once (the witness's UNKNOWN), and the head the page carries
+    equal to the database's. It passed 50 of 50 runs, and 10 of 10 with the
+    tick first. Against a server whose check ignores a moved schema version,
+    it failed 3 of 3.
+  - The step no longer shows which check found the change: in it, the tick
+    always finds it first. Both checks run the same `_check`.
+
 ### Behaviour changes
 
 - **`apps/table_notes` starts every client over when a write no stamp saw
