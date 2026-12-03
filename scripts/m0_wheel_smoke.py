@@ -523,6 +523,12 @@ def run(work, whl, pin, max_pin, m0v, port, servers):
     took = time.time() - t0
     if marker.exists():
         fail("m0 check ran the `mojo` first on PATH, not the one in its own prefix")
+    # A module may have any name, the temporary package's old one included.
+    (proj / "src/app.mojo").write_text("def here() -> Int:\n    return 1\n")
+    (proj / "src/uses_app.mojo").write_text("from app import here\n")
+    expect(real.m0("check"), 0, "m0 check of an application with a module named app")
+    (proj / "src/app.mojo").unlink()
+    (proj / "src/uses_app.mojo").unlink()
     # The function below is never called and its module never imported, so a
     # build has nothing to say about it.
     before = sha(binary)

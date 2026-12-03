@@ -29,6 +29,10 @@ from pathlib import Path
 
 from m0 import checks, paths
 
+# A bare `from app import State` would find a package named `app` before the
+# application's own `app.mojo`, so this is a name no application gives a module.
+PACKAGE = "_m0_check"
+
 _MAIN = re.compile(r"^def main\(", re.M)
 
 
@@ -49,13 +53,13 @@ def run(args):
 
     with tempfile.TemporaryDirectory(prefix="m0-check-") as tmp:
         tmp = Path(tmp).resolve()
-        package = tmp / "app"
+        package = tmp / PACKAGE
         as_package(project / paths.ENTRY.parent, package)
         done = subprocess.run(
             [str(paths.mojo_bin()), "precompile", str(package),
              "-I", str(paths.ENTRY.parent),
              "-I", str(paths.include_root()),
-             "-o", str(tmp / "app.mojoc")],
+             "-o", str(tmp / f"{PACKAGE}.mojoc")],
             cwd=project, env=paths.toolchain_env(),
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, errors="replace")
     sys.stderr.write(done.stdout.replace(f"{package}/", f"{paths.ENTRY.parent}/"))
