@@ -126,7 +126,10 @@ platforms: macOS arm64, glibc Linux x86_64 and aarch64.
   relocatable `dist/` for the platform's baseline CPU. A build needs a C
   compiler named `cc`. `m0 test` runs `test/test_*.mojo` and needs none; it
   is several times faster than a build, so logic belongs where a test
-  reaches it. A build does not diagnose a function nothing calls.
+  reaches it. A build does not diagnose a function nothing calls; `m0 check`
+  type-checks every function under `src/` and links nothing.
+- `m0 docs` lists the Mojo stack's pages and `m0 docs views` prints one, as
+  the installed version ships them.
 - `m0 dev [-- HOST_ARGS]` builds, serves and rebuilds on save. The old
   server answers until a build succeeds; a failed build changes nothing.
 - `m0 doctor --json [-- HOST_ARGS]` prints one JSON object: every toolchain

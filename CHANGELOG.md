@@ -15,6 +15,26 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **`m0 check` type-checks every function under `src/`, called or not**
+  (SPEC N58).
+  - A build skips a function nothing calls in the modules `server.mojo`
+    imports, so a misspelled method or a malformed `def` there builds.
+  - On an M4 (2026-12-03, mojo 1.2.0, the `auth` template): 0.3 s to the
+    first error, 2.7 s when there is none. It links nothing and writes no
+    binary.
+  - It instantiates nothing: a failing `comptime assert` is still found by
+    a build alone.
+- **`m0 docs` prints the documentation of the installed `m0`** (SPEC N59).
+  - The wheel carries the six `/mojo/` pages. `m0 docs` lists them and
+    `m0 docs views` prints one, with no toolchain and no network.
+  - A scaffolded project's `AGENTS.md` opens with an index of them in place
+    of the site's URLs, which can describe a newer version.
+- **`Html.text` and `escape_html_into` take bytes**, so a column read into a
+  reused buffer (`m0_sqlite`'s `column_blob_into`) reaches the page with no
+  `String` per cell.
+  - On a page of 50 SQLite rows, three rounds on an M4 (2026-12-03, mojo
+    1.2.0), a prototype of it answered 18% more requests per CPU-second
+    than the released `m0`, 4% of it from the escaper below.
 - **`m0_sqlite.TableWitness`: whether a table's pages were written**
   (SPEC O32, [DECISIONS](docs/DECISIONS.md) D71).
   - It reads the wal-index header and the headers of the WAL frames
@@ -126,6 +146,10 @@ default is listed under **Behaviour changes**
   It reaches applications built with `m0` in its next release.
 ### Changed
 
+- **HTML escaping copies eight bytes at a time.** Per value on an M4
+  (2026-12-03, mojo 1.2.0): 61 to 34 ns for a 90-byte sentence with two
+  characters to escape, 133 to 21 ns for 200 bytes with none. A short value
+  dense with them is up to 17% slower (39 to 46 ns).
 - **`apps/table_notes`' check reads the rows and their copies as two
   ordered scans** (SPEC N57).
   - The first 100 rows and their copies in `notes_seen` are read in id

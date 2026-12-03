@@ -13,7 +13,8 @@ one home; `0.x` until the condition docs/MOJO.md opens with). Rules:
 
 - **Nothing is staged.** `hatch_build.py` force-includes `git ls-files` of
   the seven source trees into `m0/_mojo/<import name>/`, and the three
-  `scripts/` a release build runs into `m0/_tools/`, unedited. A new
+  `scripts/` a release build runs into `m0/_tools/`, and the six `/mojo/`
+  pages into `m0/_docs/` for `m0 docs`, unedited. A new
   framework file ships by being tracked; a new TREE goes in the hook's
   table AND in `scripts/m0_wheel_smoke.py`'s second spelling of it, which
   is the guard. Editing `relocate.py`, `bundle_artifact.py` or `binfmt.py`

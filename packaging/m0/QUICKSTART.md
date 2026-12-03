@@ -99,8 +99,9 @@ uv run m0 test
 
 `m0 test` runs each `test/test_*.mojo` with `mojo run`. It links nothing and
 starts no server. A `test_` function added to a file is picked up without
-registration. A build does not check a function nothing calls, so a test
-that calls it is what vouches for it.
+registration. `uv run m0 check` type-checks every function under `src/`,
+the ones nothing calls yet included; a build skips those in the modules
+`server.mojo` imports.
 
 ## 4. Doctor
 

@@ -38,6 +38,10 @@ def tools_dir():
     return PACKAGE / "_tools"
 
 
+def docs_dir():
+    return PACKAGE / "_docs"
+
+
 def release_licenses_dirs():
     """Where the texts `m0 build --release` puts in `dist/licenses/` are:
     the wheel's own MIT texts, and the runtime's with the artifact's

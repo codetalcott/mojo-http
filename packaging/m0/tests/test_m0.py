@@ -456,7 +456,8 @@ class CommandLine(unittest.TestCase):
                      ["new", "x", "--template", "chat"], ["new", "x", "--live"],
                      ["build", "-o", "x"], ["build", "--rel"],
                      ["build", "--", "x"], ["include", "--", "x"],
-                     ["test", "--", "x"], []):
+                     ["test", "--", "x"], ["check", "src/views.mojo"],
+                     ["check", "--json"], ["docs", "nope"], []):
             self.assertEqual(self._exit(argv)[0], 2, argv)
 
     def test_an_image_for_native_is_2(self):

@@ -3338,6 +3338,22 @@
       "evidence": "`Smoke test the table notes app` (every PR) \u2014 `scripts/table_notes_probe.py`, at one loop: a schema change raising the floor once; no mismatch before its first write no stamp saw, and the check having run; then a write with triggers turned off and one by blob I/O, each writing no stamp, each raising the floor over a client at the old head, which `/notes/changes` answers `reset` and a subscriber is sent `resync` at the new head with the page whole. The rules one at a time are `apps/table_notes/test/test_check.mojo` (`poe test-apps`, every PR), sixteen tests, among them `test_a_write_no_stamp_saw_raises_the_floor_over_every_client`, `test_stamped_writes_never_raise` (a key that moves and a bulk delete of 60 window rows), `test_any_state_finds_a_bypass_a_state_it_never_was_served` (a stamp, a page served by one state, a bypass, found by another), `test_a_bypassed_insert_stays_a_difference_after_a_stamped_edit`, `test_a_bypassed_delete_stays_a_difference_after_its_id_comes_back`, `test_a_bypassed_delete_is_found_by_the_copy_it_leaves` (a full window, and the last row of a table shorter than it), `test_a_title_stored_as_bytes_is_answered_once`, `test_a_live_restore_is_found_after_the_head_climbs_back` (CPython's backup API, then stamped writes past the client) and `test_a_raise_that_fails_loses_nothing`; `poe sabotage-checked-page` (every PR, in `unit-gates`) reverts each rule and three of `raise_floor`'s, twenty in all, and every one is caught. Under pressure (`experiments/checked-page/`, Apple M4, 2026-11-26; `M0_THREADS=2` with two pool threads, clients and writers in CPython): 0 covered errors over 60 seeds with 2,260 writes no stamp saw; no raise but at startup over 2,651 stamped writes, bulk deletes among them; every client right after five restarts with such a write made while down, five restores made while down and five made onto the running file. With every such write beyond the window, 64 errors over 5 seeds, against 1,775 for the first design, which kept no copy"
     },
     {
+      "id": "N58",
+      "section": "N",
+      "category": "N. Writing an application in Mojo",
+      "capability": "`m0 check` type-checks every function under `src/`, called or not: the application's source is copied to a temporary directory as a package, its `main` renamed to a name of the same length, and precompiled there against the wheel's framework and `src/` itself, so nothing is linked and no binary is written. A build skips a function nothing calls in a module `server.mojo` imports. The compiler's output names the project's own files and lines. It is preflighted by the one list (N25) less the C compiler, and instantiates nothing, so a failing `comptime assert` is a build's to find",
+      "status": "verified",
+      "evidence": "`Smoke test the m0 wheel` (every PR) \u2014 in the project outside the tree: green on `apps/fragment_notes` and a module tree beside it; a misspelled method in a function nothing calls, in a module nothing imports, is exit 1 naming `src/uncalled.mojo` and its line and no temporary path, with `bin/server`'s hash unchanged; run with the stub `mojo` first on `PATH`, marker absent; refused with the pair's sentence beside mojo 9.9.9; and green with no `cc` on `PATH`. Seconds are recorded, never gated"
+    },
+    {
+      "id": "N59",
+      "section": "N",
+      "category": "N. Writing an application in Mojo",
+      "capability": "The wheel carries the Mojo stack's six pages byte for byte (`hatch_build.py`'s `DOCS`), and `m0 docs` lists them, `m0 docs PAGE` prints one as Markdown, with no toolchain and no network: what is read describes the framework that is installed. A link from one of the six to another becomes the command that prints it, and any other relative link the file at the commit the wheel was built from",
+      "status": "verified",
+      "evidence": "`Smoke test the m0 wheel` (every PR) \u2014 `m0/_docs/` holds exactly the six files, each the tree's byte for byte (the smoke's own spelling of the map); `m0 docs` lists them in order; each prints with its own title first and no relative link left; and the views page sends its reader to `m0 docs host`"
+    },
+    {
       "id": "O1",
       "section": "O",
       "category": "O. Storage packages",

@@ -590,6 +590,13 @@ struct Html(Movable):
         self._end_tag()
         escape_html_into(self._buf, s)
 
+    def text(mut self, b: Span[UInt8, _]):
+        """`b` as text content, escaped. For a database column read into a
+        buffer the caller reuses (`m0_sqlite`'s `column_blob_into`): a String
+        per cell is the dominant cost of a page of many rows."""
+        self._end_tag()
+        escape_html_into(self._buf, b)
+
     def raw(mut self, s: String):
         """`s` verbatim. Markup the caller already trusts — a rendered
         fragment, a `comptime` stylesheet, an entity like `&times;`."""

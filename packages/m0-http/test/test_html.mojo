@@ -70,6 +70,17 @@ def test_text_escapes_and_raw_does_not() raises:
     )
 
 
+def test_text_takes_bytes_and_escapes_them_the_same() raises:
+    """A column read into a reused buffer: no String, the same markup."""
+    var cell = List[UInt8]()
+    cell.extend("R&D <draft> café".as_bytes())
+    var h = Html()
+    h.open("td")
+    h.text(Span(cell))
+    h.close("td")
+    assert_equal(h^.finish(), "<td>R&amp;D &lt;draft&gt; café</td>")
+
+
 def test_a_start_tag_is_ended_by_whatever_follows() raises:
     """A void element needs no call of its own: `open` ends the previous
     start tag, and so do `text`, `raw` and `close`."""

@@ -17,11 +17,14 @@ The phases, each of which names the rule it holds (SPEC N23-N26):
              point: the recipe's table and this one must agree); _tools
              byte-identical to scripts/; the build info read from the root
              pin; no Requires-Dist; a decoy planted in a source tree
-             does not ship
+             does not ship; the Mojo stack's pages byte-identical in _docs
   unit       packaging/m0/tests/test_m0.py under the installed interpreter
   build      m0 build; serve; a changed literal rebuilt WHILE the old
              binary serves (it survives, its inode untouched), timed; a build that fails
              leaves the old binary byte-identical
+  check      m0 check green; then red for a misspelled method in a function
+             nothing calls, named as the project spells it, bin/ untouched
+  docs       m0 docs lists the pages; each prints with no relative link left
   test       m0 test green -- a file that opens SQLite through the
              wheel's m0_sqlite among them, since the storage packages
              ride and link nothing -- red with a failing file, 78 with none
@@ -72,6 +75,15 @@ TREES = {
     "packages/m0-postgres/src": "m0_postgres",
 }
 TOOLS = ("relocate.py", "bundle_artifact.py", "binfmt.py")
+# The hook's DOCS, spelled again: what `m0 docs NAME` prints.
+DOCS = {
+    "overview": "docs/MOJO.md",
+    "quickstart": "packaging/m0/QUICKSTART.md",
+    "host": "docs/MOJO_HOST.md",
+    "views": "docs/MOJO_VIEWS.md",
+    "deploy": "docs/MOJO_DEPLOY.md",
+    "ramp": "docs/MOJO_RAMP.md",
+}
 # The hook's LICENSES and RELEASE_LICENSES, spelled again: tree path -> name
 # in m0/licenses/ and m0/_release/, and together in a release build's
 # dist/licenses/.
@@ -176,6 +188,13 @@ def check_wheel(whl, pin, max_pin):
     for t in TOOLS:
         if z.read("m0/_tools/" + t) != (ROOT / "scripts" / t).read_bytes():
             fail("m0/_tools/%s is not scripts/%s byte for byte" % (t, t))
+
+    pages = {n for n in names if n.startswith("m0/_docs/")}
+    if pages != {"m0/_docs/" + Path(rel).name for rel in DOCS.values()}:
+        fail("m0/_docs/ holds %r" % sorted(pages))
+    for rel in DOCS.values():
+        if z.read("m0/_docs/" + Path(rel).name) != (ROOT / rel).read_bytes():
+            fail("m0/_docs/%s is not %s byte for byte" % (Path(rel).name, rel))
 
     for n, src in (("m0/licenses/LICENSE.mojo-http.txt", "LICENSE"),
                    ("m0/licenses/LICENSE.lightbug_http.txt",
@@ -497,6 +516,47 @@ def run(work, whl, pin, max_pin, m0v, port, servers):
     emit("m0.build_first_s", "%.1f" % cold, "--unit", "s")
     emit("m0.build_after_edit_s", "%.1f" % edit, "--unit", "s")
 
+    phase("check")
+    t0 = time.time()
+    done = real.m0("check")
+    expect(done, 0, "m0 check")
+    took = time.time() - t0
+    if marker.exists():
+        fail("m0 check ran the `mojo` first on PATH, not the one in its own prefix")
+    # The function below is never called and its module never imported, so a
+    # build has nothing to say about it.
+    before = sha(binary)
+    (proj / "src/uncalled.mojo").write_text(
+        "def never_called(s: String) -> Int:\n    return s.byte_lenth()\n")
+    done = real.m0("check")
+    expect(done, 1, "m0 check of a misspelled method nothing calls")
+    if "src/uncalled.mojo:2:" not in done.stderr or "m0-check-" in done.stderr:
+        fail("m0 check does not name the project's own file:\n" + done.stderr[-2000:])
+    if sha(binary) != before:
+        fail("m0 check touched bin/server")
+    (proj / "src/uncalled.mojo").unlink()
+    print("check: green in %.1f s; a misspelled method nothing calls is named in src/" % took)
+    emit("m0.check_s", "%.1f" % took, "--unit", "s")
+
+    phase("docs")
+    done = real.m0("docs")
+    expect(done, 0, "m0 docs")
+    if re.findall(r"^m0 docs (\w+)", done.stdout, re.M) != list(DOCS):
+        fail("m0 docs lists:\n" + done.stdout)
+    for name, rel in DOCS.items():
+        done = real.m0("docs", name)
+        expect(done, 0, "m0 docs " + name)
+        title = (ROOT / rel).read_text().splitlines()[0]
+        if done.stdout.splitlines()[0] != title:
+            fail("m0 docs %s opens with %r, not %r" % (name, done.stdout[:60], title))
+        left = [l for l in re.findall(r"\]\(([^)\s]+\.(?:md|txt))[)#]", done.stdout)
+                if not l.startswith("https://")]
+        if left:
+            fail("m0 docs %s leaves links to files the wheel does not carry: %r" % (name, left))
+    if "](m0 docs host)" not in real.m0("docs", "views").stdout:
+        fail("m0 docs views does not send the reader to `m0 docs host`")
+    print("docs: %d pages, the tree's own, with no relative link left" % len(DOCS))
+
     phase("test")
     t0 = time.time()
     done = real.m0("test")
@@ -588,6 +648,7 @@ def run(work, whl, pin, max_pin, m0v, port, servers):
     pair = "m0: m0 %s is gated on mojo %s and this environment has mojo 9.9.9 (%s)" % (m0v, pin, fix)
     expect_refusal(stub.m0("build"), pair, "m0 build beside mojo 9.9.9")
     expect_refusal(stub.m0("test"), pair, "m0 test beside mojo 9.9.9")
+    expect_refusal(stub.m0("check"), pair, "m0 check beside mojo 9.9.9")
     done = stub.m0("doctor", "--json")
     expect(done, 78, "m0 doctor beside mojo 9.9.9")
     doc = json.loads(done.stdout.strip().splitlines()[-1])
@@ -672,6 +733,7 @@ def run(work, whl, pin, max_pin, m0v, port, servers):
         fail("a refused build touched bin/server")
     # ...and m0 test needs none: mojo run links nothing.
     expect(real.m0("test", path=stripped), 0, "m0 test with no cc on PATH")
+    expect(real.m0("check", path=stripped), 0, "m0 check with no cc on PATH")
     if marker.exists():
         fail("a refused command ran mojo")
     print("refusals: the pair, the MAX pair, the foreign prefix, no mojo, no project, no cc -- each its sentence, 78, and nothing run")

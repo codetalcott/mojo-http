@@ -152,6 +152,10 @@ Escaping is named at every hole:
 | `el`, `void`, `flag` | markup this code wrote | children are taken as given |
 | `raw(x)` | markup this code wrote | no |
 
+The builder's `h.text(...)` also takes bytes, so a page of many SQLite rows
+can read each column into one buffer (`column_blob_into`) and make no
+`String` per cell.
+
 Request data passed as a bare string is an injection. `String` stays the
 currency: a fragment finishes to a `String`.
 
