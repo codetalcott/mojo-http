@@ -24,11 +24,6 @@ default is listed under **Behaviour changes**
     binary.
   - It instantiates nothing: a failing `comptime assert` is still found by
     a build alone.
-- **`m0 docs` prints the documentation of the installed `m0`** (SPEC N59).
-  - The wheel carries the six `/mojo/` pages. `m0 docs` lists them and
-    `m0 docs views` prints one, with no toolchain and no network.
-  - A scaffolded project's `AGENTS.md` opens with an index of them in place
-    of the site's URLs, which can describe a newer version.
 - **`Html.text` and `escape_html_into` take bytes**, so a column read into a
   reused buffer (`m0_sqlite`'s `column_blob_into`) reaches the page with no
   `String` per cell.

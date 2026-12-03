@@ -3346,14 +3346,6 @@
       "evidence": "`Smoke test the m0 wheel` (every PR) \u2014 in the project outside the tree: green on `apps/fragment_notes` and a module tree beside it; a misspelled method in a function nothing calls, in a module nothing imports, is exit 1 naming `src/uncalled.mojo` and its line and no temporary path, with `bin/server`'s hash unchanged; run with the stub `mojo` first on `PATH`, marker absent; refused with the pair's sentence beside mojo 9.9.9; and green with no `cc` on `PATH`. Seconds are recorded, never gated"
     },
     {
-      "id": "N59",
-      "section": "N",
-      "category": "N. Writing an application in Mojo",
-      "capability": "The wheel carries the Mojo stack's six pages byte for byte (`hatch_build.py`'s `DOCS`), and `m0 docs` lists them, `m0 docs PAGE` prints one as Markdown, with no toolchain and no network: what is read describes the framework that is installed. A link from one of the six to another becomes the command that prints it, and any other relative link the file at the commit the wheel was built from",
-      "status": "verified",
-      "evidence": "`Smoke test the m0 wheel` (every PR) \u2014 `m0/_docs/` holds exactly the six files, each the tree's byte for byte (the smoke's own spelling of the map); `m0 docs` lists them in order; each prints with its own title first and no relative link left; and the views page sends its reader to `m0 docs host`"
-    },
-    {
       "id": "O1",
       "section": "O",
       "category": "O. Storage packages",

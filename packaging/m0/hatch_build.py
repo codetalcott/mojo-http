@@ -53,17 +53,6 @@ TREES = {
 # Unedited, and run by the CLI as subprocesses, so their sibling imports hold.
 TOOLS = ["scripts/relocate.py", "scripts/bundle_artifact.py", "scripts/binfmt.py"]
 
-# The Mojo stack's pages, for `m0 docs`: unedited, so the page an installed
-# m0 prints is the one written for it. `docs.py` names them.
-DOCS = [
-    "docs/MOJO.md",
-    "packaging/m0/QUICKSTART.md",
-    "docs/MOJO_HOST.md",
-    "docs/MOJO_VIEWS.md",
-    "docs/MOJO_DEPLOY.md",
-    "docs/MOJO_RAMP.md",
-]
-
 LICENSES = {
     "LICENSE": "LICENSE.mojo-http.txt",
     "licenses/LICENSE.lightbug_http.txt": "LICENSE.lightbug_http.txt",
@@ -160,8 +149,6 @@ class CustomBuildHook(BuildHookInterface):
 
         for rel in TOOLS:
             include[str(ROOT / rel)] = f"m0/_tools/{Path(rel).name}"
-        for rel in DOCS:
-            include[str(ROOT / rel)] = f"m0/_docs/{Path(rel).name}"
         for rel, name in LICENSES.items():
             include[str(ROOT / rel)] = f"m0/licenses/{name}"
         for rel, name in RELEASE_LICENSES.items():

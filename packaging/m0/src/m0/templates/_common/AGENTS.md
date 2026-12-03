@@ -2,17 +2,12 @@
 
 A web application in Mojo on the `m0` framework: one compiled binary, no
 Python at run time. This page is the rules that are not obvious from the
-code. The reference ships with the installed `m0` and describes that
-version, which https://m0serve.dev/mojo/ may be ahead of:
-
-| read | for |
-|---|---|
-| `uv run m0 docs views` | the views table, `form`, `reply`, fragments and their vocabularies, a page or a fragment from one view, URLs, sessions, streams |
-| `uv run m0 docs host` | what `main` hands over, producers, workers and threads, flags, every refusal |
-| `uv run m0 docs overview` | each piece of the API by name, and the page it is on |
-| `uv run m0 docs deploy` | the release build, the image, Fly.io |
-
-For what the pages leave out, read the framework's own source:
+code. The reference is two pages: https://m0serve.dev/mojo/host/ (what
+`main` hands over, workers and threads, flags, every refusal) and
+https://m0serve.dev/mojo/views/ (the views table, `reply`, fragments and
+their vocabularies, a page or a fragment from one view, URLs, sessions,
+streams); each is Markdown at its URL with `.md` in place of the trailing
+slash. For what the pages leave out, read the framework's own source:
 `uv run m0 include` prints where it is installed.
 
 ## Commands

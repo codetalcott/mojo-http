@@ -73,7 +73,6 @@ What an application is written with, and the page that holds each piece.
 | `m0 dev` | builds, serves, rebuilds on save; swaps only after a build succeeds |
 | `m0 doctor` | the toolchain's checks, the binary's resolved configuration, and which files `m0 new` wrote differ from what this `m0` writes |
 | `m0 image` | the deploy image, then what it measured of itself |
-| `m0 docs [PAGE]` | these pages as Markdown, for the installed version |
 | `m0 include` | where the framework's source is installed |
 
 Its exit codes are a closed set: 0; 1, the tool `m0` ran failed; 2, the

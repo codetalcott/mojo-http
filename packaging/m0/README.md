@@ -20,7 +20,6 @@ uv run m0 test                    # mojo run over test/test_*.mojo, two to four 
 uv run m0 dev -- --port 8080      # build, serve, rebuild on save; the old server serves until a build succeeds
 uv run m0 doctor                  # the toolchain checks, then bin/server's own --doctor
 uv run m0 image                   # docker build of deploy/Dockerfile, then the image's about.json
-uv run m0 docs views              # this version's documentation, as Markdown
 uv run m0 include                 # where the framework's source is: read it
 ```
 
@@ -33,7 +32,6 @@ uv run m0 include                 # where the framework's source is: read it
 | `m0 doctor [--json] [-- HOST_ARGS]` | Every check but the release-only `patchelf`, then `bin/server HOST_ARGS --doctor` with your environment. Exits with the first failed check's code, else the application's. A binary that cannot be run, or has not answered within 30 s, is exit 1, and everything it started is ended; so is one killed by a signal. Last, it names the files `m0 new` wrote that differ from what this m0 writes: reported, never failed, never rewritten. |
 | `m0 dev [-- HOST_ARGS]` | Builds and serves `bin/server HOST_ARGS`, then polls `src/` and `pyproject.toml` (stdlib, no watcher). On a change it builds WHILE the old server serves; a failed build leaves it serving; a good one sends it SIGTERM, waits for the pid to exit (6 s, then SIGKILL, named), and starts the new binary. Ctrl-C stops the server and exits 0; a second Ctrl-C while it drains ends it with SIGKILL, named. |
 | `m0 image [--tag T] [--target-cpu CPU] [-- DOCKER_ARGS]` | `docker build -f deploy/Dockerfile -t T DOCKER_ARGS .` from the project root (T defaults to `[project].name`, else the directory's name), then the image's `/app/about.json` as the last line of stdout. Needs docker and no toolchain. Docker missing or failing is exit 1, its output untouched. It does not deploy. |
-| `m0 docs [PAGE]` | Prints one of the Mojo stack's pages as Markdown, as this version ships it, or lists them. Needs no toolchain and no network. |
 | `m0 include` | Prints the include root. |
 
 The templates, for `m0 new NAME --template T`:
