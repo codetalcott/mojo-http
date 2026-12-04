@@ -132,6 +132,19 @@ either file moves.
   the module and the template, where it used to name the notes app's
   source in another repository.
 
+## How an agent signs in (2026-12-04)
+
+An agent could not use an application with a login: every request was
+redirected to a login page, and a write needed a token only a page carries.
+It now sends one secret, `PREFIX_API_KEY` (N60).
+
+OAuth was not built. It is for many users, and this login has one. Claude takes
+a fixed key in a request header, in Claude Code and in custom connectors on
+every claude.ai plan
+([its docs](https://claude.com/docs/connectors/building/authentication), read
+2026-12-04). A token signed with the session key was not built either:
+withdrawing it would sign the user out too.
+
 ## Found on the way
 
 On the pinned toolchain, `setenv(name, value, True)` with an EMPTY

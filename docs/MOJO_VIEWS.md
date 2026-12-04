@@ -443,6 +443,17 @@ if refused:
 - `refuse_signed_out` answers a navigation with a 303 to the login page and
   a swap with a 401 carrying the form; what each library does with it is
   under [Vocabularies](#vocabularies).
+- An agent, or any program, signs in with `PREFIX_API_KEY`, which is optional
+  (`openssl rand -hex 32` makes one). Your views don't change, and its writes
+  need no CSRF token:
+
+  ```bash
+  curl -H "Authorization: Bearer $APP_API_KEY" -d title=milk http://localhost:8080/items
+  ```
+
+  The key can do everything the user can. Change it to lock a program out; the
+  user stays signed in. Without it, a program that sends a wrong key or asks
+  for JSON gets a 401 instead of the login page.
 - `csrf_refusal` answers 403 unless a write carries this session's token:
   the `X-CSRF-Token` header, else the form's `csrf` field, never the query
   string. `csrf_input(token)` and `csrf_header(token)` write the two.

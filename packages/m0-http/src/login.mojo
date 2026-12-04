@@ -23,8 +23,12 @@ the same way both times:
   exists.
 - `session_of(req)` is the request's session, or the reason it has none,
   and `sign_out(resp)` ends one in the client.
+- A program signs in with `PREFIX_API_KEY` (optional, at least
+  `LOGIN_KEY_MIN` bytes), sent as `Authorization: Bearer KEY`. It needs no
+  cookie and no CSRF token (SPEC N60).
 - `refuse_signed_out` answers a request with no session: a 303 to the
-  login page for a navigation, a 401 carrying the login form for a swap.
+  login page for a navigation, a 401 carrying the login form for a swap,
+  and a plain 401 for a program.
 - `csrf_refusal` answers 403 unless a write carries this session's token,
   in the `X-CSRF-Token` header or the form's `csrf` field, never in the
   query string.
@@ -106,6 +110,7 @@ struct Login(Movable):
 
     var user: String
     var password_digest: List[UInt8]
+    var api_key_digest: Optional[List[UInt8]]
     var keys: SessionKeys
     var ttl: Int64
     var secure: Bool
@@ -119,9 +124,13 @@ struct Login(Movable):
         ttl: Int64,
         secure: Bool,
         var cookie: String,
+        api_key: String = "",
     ):
         self.user = user^
         self.password_digest = sha256(Span(password.as_bytes()))
+        self.api_key_digest = None
+        if api_key:
+            self.api_key_digest = sha256(Span(api_key.as_bytes()))
         self.keys = keys^
         self.ttl = ttl
         self.secure = secure
@@ -219,7 +228,20 @@ struct Login(Movable):
                 prefix, "_USER is not a name a session can carry: 1 to 64 of ",
                 "letters, digits and _-:@",
             ))
-        return Self(user^, password, keys^, ttl, secure == "1", cookie^)
+        var api_key_env = String(prefix, "_API_KEY")
+        var api_key = getenv(api_key_env, "")
+        if api_key and api_key.byte_length() < LOGIN_KEY_MIN:
+            raise Error(String(
+                api_key_env, " is ", api_key.byte_length(), " bytes and must be at least ",
+                LOGIN_KEY_MIN, " (`openssl rand -hex 32` makes one)",
+            ))
+        for b in api_key.as_bytes():
+            if b <= 0x20 or b >= 0x7F:
+                raise Error(String(
+                    api_key_env, " holds a space, a line break or a letter outside ASCII,",
+                    " which a request header can't carry",
+                ))
+        return Self(user^, password, keys^, ttl, secure == "1", cookie^, api_key)
 
     def accepts(self, user: String, password: String) -> Bool:
         """Whether these are the one user's credentials. Both compares are
@@ -247,7 +269,15 @@ struct Login(Movable):
 
     def session_of(self, req: HTTPRequest) -> SessionVerdict:
         """The request's session, or the reason it has none: `no cookie`,
-        or one of `verify_session`'s."""
+        or one of `verify_session`'s.
+
+        The right API key is a session with no cookie. A wrong one changes
+        nothing: a proxy in front may add an `Authorization` of its own to
+        every request a browser makes."""
+        if self.api_key_digest:
+            var sent = sha256(Span(_bearer(req)))
+            if constant_time_equal(Span(sent), Span(self.api_key_digest.value())):
+                return SessionVerdict(True, self.user, String(""), String(""), by_api_key=True)
         var raw = req.cookies.get(self.cookie)
         if not raw:
             return session_refused(String("no cookie"))
@@ -260,6 +290,29 @@ struct Login(Movable):
         resp.cookies.add_raw(
             session_cookie_line(self.cookie, String(""), Int64(0), self.secure)
         )
+
+
+def _bearer(req: HTTPRequest) -> List[UInt8]:
+    """What follows `Authorization: Bearer`, or nothing."""
+    var out = List[UInt8]()
+    var sent = req.headers.get(HeaderKey.AUTHORIZATION).or_else("")
+    var scheme = String("bearer ")
+    var b = sent.as_bytes()
+    if len(b) > scheme.byte_length():
+        for i in range(scheme.byte_length()):
+            if b[i] | 0x20 != scheme.as_bytes()[i]:
+                return out^
+        out.extend(b[scheme.byte_length():])
+    return out^
+
+
+def _is_program(req: HTTPRequest) -> Bool:
+    """Whether a login page is no use to whoever sent this. A browser asks
+    for `text/html` by name; a program asks for JSON, or sends a key."""
+    var accept = req.headers.get(HeaderKey.ACCEPT).or_else("")
+    if "text/html" in accept:
+        return False
+    return "application/json" in accept or len(_bearer(req)) > 0
 
 
 def no_store(var resp: HTTPResponse) -> HTTPResponse:
@@ -285,13 +338,22 @@ def refuse_signed_out(
     address bar needs. A swap gets 401 carrying `login_form` as a bare
     fragment, because a redirect that a swap follows would put the login
     page inside the element the view was in, with no way back. Only the
-    swap reads `login_form`.
+    swap reads `login_form`. A program gets a plain 401: it would read a
+    redirect as success, which is what a form that worked answers.
     """
     if wants_fragment(req):
         var resp = html(login_form)
         resp.status_code = 401
         resp.status_text = reason_phrase(401)
         return no_store(vary_on_fragment_headers(resp^))
+    if _is_program(req):
+        var resp = problem(
+            401, String("Unauthorized"),
+            String("send this application's API key as `Authorization: Bearer KEY`"),
+            req.uri.path,
+        )
+        resp.headers[HeaderKey.WWW_AUTHENTICATE] = "Bearer"
+        return no_store(resp^)
     return no_store(vary_on_fragment_headers(redirect(303, login_url)))
 
 
@@ -322,6 +384,9 @@ def csrf_refusal(
     """
     if not verdict.ok:
         return problem(403, String("Forbidden"), String("no session to hold a token"), instance)
+    if verdict.by_api_key:
+        # A browser never sends that key by itself, so no page can forge this.
+        return None
     var sent = req.headers.get(CSRF_HEADER)
     if sent:
         if _token_matches(verdict, sent.value()):

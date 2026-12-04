@@ -148,6 +148,9 @@ what a `views`, `board` or `live` application adds the day it needs one.
   st.login.session_of(req)`, then, without one, `return
   refuse_signed_out(req, LOGIN, render_login(...))`: a 303 for a
   navigation, a 401 carrying the form for a swap.
+- **An agent signs in with `APP_API_KEY`** (optional, at least 32 bytes), sent
+  as `Authorization: Bearer KEY`. The views don't change, and its writes need
+  no CSRF token. The key can do everything the user can.
 - **Every write needs the session's CSRF token**, checked on the view's
   next line by `csrf_refusal(req, form(req), session, url)`: a POST carries
   it as a hidden field (`csrf_input(token)`), a DELETE as a header

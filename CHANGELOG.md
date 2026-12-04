@@ -15,6 +15,11 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **An agent can sign in to an application with a login** (SPEC N60).
+  - Set `PREFIX_API_KEY`, and the agent sends it as `Authorization: Bearer KEY`.
+    Views don't change, and its writes need no CSRF token.
+  - A program with no session that sends a key or asks for JSON gets a 401
+    instead of a redirect to the login page. A browser's answers don't change.
 - **`Draft[T]`: a form's fields, named once in the struct they fill**
   (SPEC N59).
   - It reads a sent form into the struct, says what is wrong with each field,

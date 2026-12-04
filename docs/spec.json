@@ -1559,7 +1559,7 @@
       "category": "G. Security hardening",
       "capability": "API key authentication, length-checked so a repeated key fails",
       "status": "out of scope",
-      "evidence": "removed 2026-09-29 with `M0_API_KEY`, which nothing in the tree read, so no request was ever refused by it and no served behaviour changed. An application authenticates in its own views, with the layer's signed session and CSRF check (N13, N43) or a signed grant (I21); a key checked in front of the server is a proxy's job. [DECISIONS](DECISIONS.md) D54 records what the packages promise"
+      "evidence": "removed 2026-09-29 with `M0_API_KEY`, which nothing in the tree read, so no request was ever refused by it and no served behaviour changed. An application authenticates in its own views, with the layer's signed session and CSRF check (N13, N43), that login's own API key (N60) or a signed grant (I21); a key checked in front of the server is a proxy's job. [DECISIONS](DECISIONS.md) D54 records what the packages promise"
     },
     {
       "id": "G10",
@@ -3352,6 +3352,14 @@
       "capability": "A form's fields are named once, in the struct they fill: `Draft[T]` reads a sent form into a `T` whose `fields` names each one, checks it, and writes its input again with what was typed and the same limits as attributes. A member `fields` doesn't name can't be sent; a field the request leaves out keeps its value, and an unticked checkbox is told apart by the hidden field `input()` writes before it. A field the struct lacks, or of another type, is a compile error naming it",
       "status": "verified",
       "evidence": "`test_draft.mojo:test_a_stored_checkbox_can_be_unticked` (every PR) \u2014 beside it the fifteen cases of `test_draft.mojo`, wrong numbers and bytes that are not UTF-8 among them; `sabotage-views` compiles the form written right and three written wrong, and checks what the compiler says; `smoke-fragment-notes` posts a note with no title and gets the form back, filled in. Driven once in Chromium and WebKit (playwright 1.64.1, macOS, 2026-12-04): a stored box unticks, an unchanged form saves the same values, and a text that opens with a blank line keeps it"
+    },
+    {
+      "id": "N60",
+      "section": "N",
+      "category": "N. Writing an application in Mojo",
+      "capability": "An agent, or any program, signs in to an application behind `m0_http.login` (N43) with one secret and no change to its views. `PREFIX_API_KEY` is optional; sent as `Authorization: Bearer KEY` it is the user's session, with no cookie, and its writes need no CSRF token. A cookie's write needs its token whatever `Authorization` is sent beside it, and a wrong key leaves a good cookie good, since a proxy may add a header of its own. With no session, a program that sends a key or asks for JSON gets a 401 with `WWW-Authenticate: Bearer`, where a browser gets what it got before",
+      "status": "verified",
+      "evidence": "`test_login.mojo:test_a_program_signs_in_with_the_api_key` (every PR) \u2014 ten things that are not the key among its cases; the three tests after it hold the cookie's rule, the two refusals and a key that cannot work. On the wire, the `auth` template's `smoke.sh` writes with the key and without it, which `Smoke test the m0 scaffold` runs"
     },
     {
       "id": "O1",
