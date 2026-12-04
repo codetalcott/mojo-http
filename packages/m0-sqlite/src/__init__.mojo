@@ -18,6 +18,15 @@ be duplicated into a second owner.
     while q.step():
         print(q.column_int(0), q.column_text(1))   # columns are 0-based
 
+An application keeps its queries in a struct, which SQLite checks when the
+database opens (`query.mojo`):
+
+    struct Queries(Defaultable, Movable):
+        var find: Read[User, "SELECT id, name FROM t WHERE id = ?1", Int]
+
+    var q = prepared[Queries](db)
+    var ada = q.find.one(1)       # Optional[User]
+
 For bulk work there is `m0_array(?)`, an opt-in virtual table that streams a
 Mojo `List` into SQL without copying it, so N rows insert in one step rather
 than N (~3x on 10k and 200k rows):
@@ -130,6 +139,7 @@ from .conn import (
     DEFAULT_BUSY_TIMEOUT_MS,
 )
 from .migrate import migrate
+from .query import Read, Write, prepared
 from .stamps import (
     install_stamps,
     watch,

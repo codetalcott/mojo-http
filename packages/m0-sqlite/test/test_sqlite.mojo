@@ -5,6 +5,7 @@ nothing behind. The file-backed paths (WAL pragmas, reopen, read-only) are
 covered separately in test_file.mojo.
 """
 
+from std.memory import ArcPointer
 from std.testing import (
     assert_equal,
     assert_true,
@@ -14,6 +15,7 @@ from std.testing import (
     TestSuite,
 )
 
+from src.stmt import OpenDatabase
 from src.ffi import check_c_int_length, MAX_C_INT, describe
 from src import (
     Connection,
@@ -598,13 +600,9 @@ def test_step_error_carries_sqlites_own_message() raises:
     )
 
 
-def test_step_error_stays_truthful_without_a_live_connection() raises:
-    """Mojo destroys `db` at its last use — here, `prepare()`.
-
-    The statement still steps, because close_v2 keeps the connection alive
-    until its statements finalize, but the closed connection answers
-    SQLITE_MISUSE to every question. The error must degrade to the generic
-    text for the real code, never report the connection's misleading one.
+def test_an_errors_text_is_used_only_for_its_own_code() raises:
+    """The connection keeps the text of its last error, and `SQLITE_MISUSE`
+    leaves that alone: the text would be another statement's.
 
     covers: O3
     """
@@ -612,21 +610,9 @@ def test_step_error_stays_truthful_without_a_live_connection() raises:
     db.execute("CREATE TABLE u (name TEXT UNIQUE)")
     db.execute("INSERT INTO u VALUES ('ada')")
     var ins = db.prepare("INSERT INTO u VALUES ('ada')")
-    var message = String("")
-    try:
+    with assert_raises(contains="UNIQUE constraint failed: u.name"):
         _ = ins.step()
-    except e:
-        message = String(e)
-    assert_true(
-        "rc=" + String(SQLITE_CONSTRAINT) in message,
-        "wrong code reported: " + message,
-    )
-    assert_true(
-        "constraint failed" in message, "wrong message reported: " + message
-    )
-    assert_false(
-        "misuse" in message, "reported the zombie connection's error: " + message
-    )
+    assert_equal(ins._lib.stmt_errmsg(ins._handle, SQLITE_MISUSE), "")
 
 
 # --- Recovering from a failed step -------------------------------------------
@@ -766,10 +752,8 @@ def test_statement_outlives_its_connection() raises:
     """A live statement keeps working after its connection is closed.
 
     Mojo destroys a value at its last use, so a Connection whose last mention
-    is `prepare()` can be gone before the first `step()`. That is safe only
-    because every close path here uses `sqlite3_close_v2`, which leaves the
-    connection alive until the last statement is finalized. Switching any of
-    them to `sqlite3_close` would break this, silently, at run time.
+    is `prepare()` can be gone before the first `step()`. The statement holds
+    a share of the open database.
 
     covers: O2
     """
@@ -935,7 +919,7 @@ def test_a_null_statement_handle_is_refused() raises:
     but the constructor is public and takes a bare Int.
     """
     with assert_raises():
-        var _s = Statement(0, open_library().fns)
+        var _s = Statement(0, ArcPointer(OpenDatabase(0, open_library().fns)))
 
 
 def test_query_scalar_reads_one_cell() raises:

@@ -185,7 +185,8 @@ So a prepare costs about 650 ns, fixed. Against the 17 µs a 50-row fetch takes,
 that is under 4% — consistent with the ~10% measured earlier on a smaller query,
 and not worth the ownership complexity of a cache that has to outlive the
 statements it hands out. Callers who care can hold their own `Statement`, which
-is what the benchmark's fastest column does.
+is what the benchmark's fastest column does, and what a `Read` or a `Write`
+(SPEC O35) does for an application.
 
 ## Aggregates: SQL is not automatically the fast side
 
