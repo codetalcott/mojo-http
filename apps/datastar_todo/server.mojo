@@ -71,7 +71,7 @@ from m0_datastar.stream import DatastarStream
 from m0_datastar.signals import read_signals
 from m0_datastar.sse import patch_elements
 
-from m0_sqlite import Connection, open
+from m0_sqlite import Connection, migrate, open
 
 from datastar_todo.page import render_page, render_todos
 from datastar_todo.routes import ADD, DELETE, EDIT, EVENTS, TOGGLE
@@ -122,36 +122,24 @@ struct TodoHandler(AppHandler):
         # matching what the in-memory version promised. `ORDER BY id` below
         # is what preserves insertion order — the visible order of the list.
         #
-        # Inside an IMMEDIATE transaction, because two workers build their
-        # handlers at once over one fresh file: `CREATE TABLE IF NOT EXISTS`
-        # reads the schema first and upgrades to a write, and SQLite answers
-        # that upgrade with "database is locked" at once rather than through
-        # the busy handler, which cannot help a read that would have to be
-        # redone (m0-sqlite's `busy_timeout` says so). Taking the write lock
-        # up front waits instead. The race that was MEASURED at two workers
-        # -- 29 of 30 starts refused -- was one step earlier, inside
-        # `open()`'s WAL pragma, and is m0-sqlite's to retry (O1); the host
-        # used to crash the losing worker and respawn it, which hid both
-        # (SPEC E25).
-        db.begin_immediate()
-        db.execute(
+        # The broadcast log, `events`: the exact SSE frame bytes that went out
+        # under each event id. Restored into the stream's journal at boot,
+        # which also seeds the id counter — the two halves of SSE replay
+        # across restarts (ids must stay monotonic, or Last-Event-ID means
+        # nothing to the next process).
+        #
+        # IF NOT EXISTS for the files older than `migrate`, which have both
+        # tables and no count. A later step needs none.
+        migrate(db, [
             "CREATE TABLE IF NOT EXISTS todos ("
             "  id INTEGER PRIMARY KEY AUTOINCREMENT,"
             "  text TEXT NOT NULL,"
-            "  done INTEGER NOT NULL DEFAULT 0)"
-        )
-        # The broadcast log: the exact SSE frame bytes that went out under
-        # each event id. Restored into the stream's journal at boot, which
-        # also seeds the id counter — the two halves of SSE replay across
-        # restarts (ids must stay monotonic, or Last-Event-ID means nothing
-        # to the next process).
-        db.execute(
+            "  done INTEGER NOT NULL DEFAULT 0);"
             "CREATE TABLE IF NOT EXISTS events ("
             "  id INTEGER PRIMARY KEY,"
             "  url TEXT NOT NULL,"
-            "  frame BLOB NOT NULL)"
-        )
-        db.commit()
+            "  frame BLOB NOT NULL)",
+        ])
         var saved = db.prepare("SELECT id, url, frame FROM events ORDER BY id")
         while saved.step():
             self.stream.restore(

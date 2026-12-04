@@ -129,6 +129,7 @@ from .conn import (
     MEMORY,
     DEFAULT_BUSY_TIMEOUT_MS,
 )
+from .migrate import migrate
 from .stamps import (
     install_stamps,
     watch,

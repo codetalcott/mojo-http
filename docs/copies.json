@@ -703,8 +703,15 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "**A connection belongs to one thread, opened where that thread runs**",
    "rows": {
-    "N40": "661a92bfcb2b",
+    "N40": "dac9021bdca8",
     "N48": "6f0c368be5e7"
+   }
+  },
+  {
+   "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
+   "opens": "**Change a table with a new step at the end of `migrate(db, [...])`**",
+   "rows": {
+    "O34": "9f58b867f2b6"
    }
   },
   {
@@ -718,7 +725,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "**A value that must survive a restart is written in the request that changes it**",
    "rows": {
-    "N40": "661a92bfcb2b"
+    "N40": "dac9021bdca8"
    }
   },
   {
@@ -960,7 +967,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "`M0_DB` names the file; the image points it at `/app/data`",
    "rows": {
-    "N40": "661a92bfcb2b"
+    "N40": "dac9021bdca8"
    }
   },
   {
@@ -1155,7 +1162,7 @@
    "page": "packaging/m0/src/m0/templates/_common/deploy/README.md",
    "opens": "Data that must outlive a deploy needs a volume at `/app/data`",
    "rows": {
-    "N40": "661a92bfcb2b"
+    "N40": "dac9021bdca8"
    }
   },
   {
@@ -1178,7 +1185,7 @@
    "page": "packaging/m0/src/m0/templates/_common/deploy/README.md",
    "opens": "The image sets `M0_DB` to `/app/data/__M0_APP__.db`",
    "rows": {
-    "N40": "661a92bfcb2b"
+    "N40": "dac9021bdca8"
    }
   },
   {
@@ -1413,7 +1420,7 @@
    "opens": "a producer thread steps a state on a cadence",
    "rows": {
     "N27": "61a04e0a3119",
-    "N40": "661a92bfcb2b"
+    "N40": "dac9021bdca8"
    }
   },
   {

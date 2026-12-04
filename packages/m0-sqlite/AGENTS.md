@@ -220,6 +220,13 @@ A WAL reset (a finished checkpoint, then a write) is one UNKNOWN each.
 Checkpointing every few commits makes a quarter of looks UNKNOWN (the
 note's measurement). That is a cost, not a defect.
 
+**Migrations are counted by `user_version`, and the count is read twice**
+(`src/migrate.mojo`, SPEC O34). Once before anything, so a file that is up to
+date is not locked or written, and again under the write lock, because another
+worker may have run the steps while this one waited. Foreign keys are turned
+off BEFORE the transaction: SQLite ignores the pragma inside one, and with them
+on a rebuilt table's `DROP` deletes the rows that refer to it.
+
 **The change clock is `Connection.data_version()`, and there is no commit
 hook** (SPEC O25, D60; docs/notes/a-resource-over-a-table.md). The pragma
 stands still for the asking connection's own writes, so the connection
