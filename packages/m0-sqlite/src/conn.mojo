@@ -12,7 +12,7 @@ model in `m0-http` implies. Do not share a `Connection` across threads.
 library's compiled default is (macOS ships `THREADSAFE=2`, multi-thread).
 """
 
-from std.memory import Pointer, stack_allocation
+from std.memory import ArcPointer, Pointer, stack_allocation
 from std.time import perf_counter_ns, sleep
 
 from .ffi import (
@@ -38,7 +38,7 @@ from .function import (
     ScalarFunction,
     _register_function,
 )
-from .stmt import Statement
+from .stmt import OpenDatabase, Statement
 from .vtab import _register, SQLITE_MIN_VTAB_VERSION
 
 
@@ -90,15 +90,18 @@ def _tail_is_blank(sql: String, start: Int) -> Bool:
 
 
 struct Connection(Movable):
-    """An open database. Closed automatically when it goes out of scope.
+    """An open database. Closed automatically once it and the statements it
+    prepared are out of scope.
 
     Holds the library it was opened through (`lib.mojo`): every call this
     connection makes goes through its table, `fns`, and every `Statement` it
-    prepares takes a copy of that table, so the statement outlives the
-    connection and its handle alike.
+    prepares takes a copy of that table and a share of the open database, so
+    the statement outlives the connection and its handle alike.
     """
 
     var _handle: Int
+    # Before the library: fields go in this order, and closing calls into it.
+    var _db: Optional[ArcPointer[OpenDatabase]]
     var _lib: SqliteLib
 
     def __init__(out self, path: String, flags: Int) raises:
@@ -116,6 +119,7 @@ struct Connection(Movable):
         """
         self._handle = 0
         self._lib = open_library()
+        self._db = None
         var nul = first_nul(path)
         if nul >= 0:
             raise Error(
@@ -135,17 +139,12 @@ struct Connection(Movable):
             var detail = String("")
             if self._handle != 0:
                 detail = self.errmsg()
-                # close_v2 everywhere: statements outliving their connection is
-                # a property this package relies on, and only close_v2 has it.
                 _ = self._lib.fns.close_v2(self._handle)
                 self._handle = 0
             raise Error(
                 describe_in("open_v2", rc, detail, path, self._lib.fns.errstr(rc))
             )
-
-    def __deinit__(deinit self):
-        if self._handle != 0:
-            _ = self._lib.fns.close_v2(self._handle)
+        self._db = ArcPointer(OpenDatabase(self._handle, self._lib.fns))
 
     def library_path(self) -> String:
         """Which libsqlite3 this connection opened."""
@@ -232,7 +231,7 @@ struct Connection(Movable):
                 " execute() for a script [" + sql + "]"
             )
 
-        return Statement(handle, self._lib.fns)
+        return Statement(handle, self._db.value())
 
     # --- Transactions ------------------------------------------------------
     #
@@ -446,11 +445,10 @@ struct Connection(Movable):
         connection registers its own. `impl` belongs to SQLite from this call
         on, and is destroyed exactly once: when the function is replaced, or
         when the connection is destroyed. That is `close()` unless a
-        statement of this connection is still outstanding: every close here
-        is `sqlite3_close_v2`, so the connection then lives until the LAST
-        such statement is finalized, the function stays callable from those
-        statements, and `impl` is destroyed at that last finalize, on
-        whichever thread finalizes.
+        statement of this connection is still outstanding: the database then
+        stays open until the LAST such statement is gone, the function stays
+        callable from those statements, and `impl` is destroyed at that last
+        one, on whichever thread it goes.
 
         Registering a name and arity again replaces the function. SQLite
         refuses that while a statement of this connection is active, with
@@ -512,19 +510,13 @@ struct Connection(Movable):
         )
 
     def close(mut self) raises:
-        """Close early. Idempotent; `__deinit__` also closes.
+        """Close early. Idempotent; going out of scope also closes.
 
-        Uses `sqlite3_close_v2`, which succeeds even with statements still
-        outstanding — they are finalized as they are released. Only call this
-        when you want the error surfaced or the handle gone before scope end.
+        A statement this connection prepared keeps the database open until it
+        is gone too. With none, the database is closed when this returns.
         """
-        if self._handle == 0:
-            return
-        var rc = self._lib.fns.close_v2(self._handle)
         self._handle = 0
-        if rc != SQLITE_OK:
-            # No errmsg(): the handle this would ask is the one just closed.
-            raise Error(describe("close_v2", rc, String(""), self._lib.fns.errstr(rc)))
+        self._db = None
 
 
 # --- Constructors ----------------------------------------------------------

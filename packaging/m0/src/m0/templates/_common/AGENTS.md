@@ -236,6 +236,22 @@ what a `views`, `board` or `live` application adds the day it needs one.
   changes it**, so the answer the client sees is a committed row. A
   producer that writes state back on its poll loses whatever landed
   between its last poll and SIGTERM.
+- **Queries are fields of one struct**, which `prepared` makes when the
+  database opens. It raises an error naming every query that can't work, so
+  a test that opens the store checks them all:
+
+  ```mojo
+  struct Queries(Defaultable, Movable):
+      var find: Read[User, "SELECT id, name FROM users WHERE id = ?1", Int]
+      var add: Write["INSERT INTO users (name) VALUES (:name)", User]
+
+  var q = prepared[Queries](db)
+  q.add.run(user)                                # `:name` is a field of User
+  var found = q.find.one(db.last_insert_rowid()) # Optional[User]; `all` a List
+  ```
+
+  `User` is a struct of `Int`, `String`, `Bool`, `Float64`, `List[UInt8]` or
+  `Optional` fields, in the order the SQL answers them.
 - **Change a table with a new step at the end of `migrate(db, [...])`**,
   and never edit a step that has shipped: a file runs only the steps it has
   not had. `CREATE TABLE IF NOT EXISTS` does nothing to a table that is
