@@ -27,7 +27,7 @@ whichever worker opens it first.
 
 from std.os import getenv
 
-from m0_sqlite import Connection, migrate, open, open_memory
+from m0_sqlite import Connection, Read, Write, migrate, open, open_memory, prepared
 
 comptime DB_ENV = "M0_DB"
 comptime DB_DEFAULT = "__M0_APP__.db"
@@ -38,17 +38,25 @@ def db_path() -> String:
     return getenv(DB_ENV, DB_DEFAULT)
 
 
+struct Queries(Defaultable, Movable):
+    """SQLite checks these when the store opens, so a test that opens one
+    finds a misspelled column."""
+
+    var kicks: Read[Int, "SELECT value FROM counters WHERE name = 'kicks'"]
+    var add_kick: Write["UPDATE counters SET value = value + 1 WHERE name = 'kicks'"]
+
+
 struct KickStore(Movable):
     """One counter, `kicks`, kept in a `counters` table."""
 
-    var db: Connection
+    var q: Queries
 
-    def __init__(out self, var db: Connection) raises:
+    def __init__(out self, db: Connection) raises:
         migrate(db, [
             "CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);"
             "INSERT INTO counters (name, value) VALUES ('kicks', 0)",
         ])
-        self.db = db^
+        self.q = prepared[Queries](db)
 
     @staticmethod
     def open_file(path: String) raises -> Self:
@@ -60,15 +68,10 @@ struct KickStore(Movable):
 
     def kicks(self) raises -> Int:
         """Kicks ever posted, as committed."""
-        var q = self.db.prepare("SELECT value FROM counters WHERE name = 'kicks'")
-        var n = 0
-        if q.step():
-            n = q.column_int(0)
-        return n
+        return self.q.kicks.one().or_else(0)
 
-    def add_kick(self) raises:
+    def add_kick(mut self) raises:
         """Count one kick, durably: the row is committed when this returns.
         An UPDATE in the database, not a read-add-write here, so two workers
         kicking at once both count."""
-        var u = self.db.prepare("UPDATE counters SET value = value + 1 WHERE name = 'kicks'")
-        _ = u.step()
+        self.q.add_kick.run()

@@ -227,6 +227,12 @@ worker may have run the steps while this one waited. Foreign keys are turned
 off BEFORE the transaction: SQLite ignores the pragma inside one, and with them
 on a rebuilt table's `DROP` deletes the rows that refer to it.
 
+**A `Write` answers no rows** (`src/query.mojo`, SPEC O35). With `RETURNING`, the
+first step answers a row and a later one commits, so a save that failed would
+look like one that worked. A `Read` runs from a borrowed struct because its
+statement is behind an `ArcPointer`; a `Write` could too, and takes `mut self`
+so that a reading view can't call it.
+
 **The change clock is `Connection.data_version()`, and there is no commit
 hook** (SPEC O25, D60; docs/notes/a-resource-over-a-table.md). The pragma
 stands still for the asking connection's own writes, so the connection
@@ -282,21 +288,22 @@ Six m0-sqlite invariants that look like bugs and are not:
 - **`reset` and `finalize` discard their result code.** SQLite returns the
   *previous* evaluation's error there, so raising on it makes recovery after a
   failed `step` impossible and turns cleanup into a second exception.
-- **Every close path uses `close_v2`.** That is what lets a `Statement` outlive
-  the `Connection` that made it, which Mojo's destroy-at-last-use makes routine.
-  `sqlite3_close` would break it silently.
+- **`Connection` has no destructor, and `close()` closes nothing itself.** The
+  database closes when the last share of its `OpenDatabase` goes, and each
+  `Statement` holds one: Mojo's destroy-at-last-use makes a statement without
+  its connection routine.
 - **Error text is only trusted when `sqlite3_errcode` corroborates the code.**
-  A closed connection answers `SQLITE_MISUSE` to everything, and reporting that
-  would replace a true constraint error with a false one.
+  `SQLITE_MISUSE` leaves the connection's last error alone, so its text is
+  another statement's.
 - **`create_function` never frees the state it was handed, even when the
   registration fails.** `create_function_v2` runs the destructor itself on a
   refusal, so a second free is a double free — and one the allocator does not
   report: the test that holds it keeps its counter's address past a freed
   block's free-list links, which is how its sabotage first went unseen.
 - **A function's state is not destroyed by `close()` while a statement of
-  that connection is outstanding.** `close_v2` again: the connection lives
-  until the last such statement is finalized, the function answers until
-  then, and the destructor runs at that finalize.
+  that connection is outstanding.** The statement keeps the database open: the
+  function answers until the last such statement is finalized, and the
+  destructor runs at that finalize.
 - **A refused registration is not always told in SQLite's words.**
   `SQLITE_MISUSE` leaves the connection's error state alone, so its message
   is the previous statement's; `_register_function` uses it only when the

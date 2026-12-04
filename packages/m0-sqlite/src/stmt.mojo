@@ -11,7 +11,7 @@ reads across directly.
 """
 
 from std.collections.span import Span
-from std.memory import Pointer, unsafe_memcpy
+from std.memory import ArcPointer, Pointer, unsafe_memcpy
 
 from .vtab import KIND_INT, KIND_FLOAT, _bind_spec
 from .ffi import (
@@ -29,24 +29,45 @@ from .ffi import (
 from .lib import SqliteFns, as_cstr, str_cstr
 
 
+struct OpenDatabase(Movable):
+    """A `sqlite3*`, closed when the connection that opened it and every
+    statement it prepared are gone (O2).
+
+    `sqlite3_close_v2` would let a statement run on after its connection
+    closed, but only until a table changed: SQLite then compiles the statement
+    again, which a closed connection refuses.
+    """
+
+    var handle: Int
+    var _lib: SqliteFns
+
+    def __init__(out self, handle: Int, lib: SqliteFns):
+        self.handle = handle
+        self._lib = lib
+
+    def __deinit__(deinit self):
+        if self.handle != 0:
+            _ = self._lib.close_v2(self.handle)
+
+
 struct Statement(Movable):
     """A compiled SQL statement. Finalized automatically when it goes out of scope.
 
     Carries its own copy of the entry points (`SqliteFns`), the connection's
-    table copied whole at `prepare`: the library is pinned for the life
-    of the process, so the statement keeps working after the connection —
-    and the handle that loaded the library — are gone (O2).
+    table copied whole at `prepare`, and a share of the open database, so it
+    keeps working after the connection is gone (O2).
     """
 
     var _handle: Int
     var _lib: SqliteFns
+    var _db: Optional[ArcPointer[OpenDatabase]]
 
-    def __init__(out self, handle: Int, lib: SqliteFns) raises:
+    def __init__(out self, handle: Int, db: ArcPointer[OpenDatabase]) raises:
         """Take ownership of a `sqlite3_stmt*` carried as an opaque address.
 
         Refuses a NULL handle. `Connection.prepare` already rejects the case
         SQLite produces one — text that compiles to no statement — but this
-        constructor is public and takes a bare `Int`, so `Statement(0, lib)`
+        constructor is public and takes a bare `Int`, so `Statement(0, db)`
         was reachable and its first `step` would call `sqlite3_step(NULL)`.
         """
         if handle == 0:
@@ -55,7 +76,8 @@ struct Statement(Movable):
                 " only be built from a handle sqlite3_prepare_v2 produced"
             )
         self._handle = handle
-        self._lib = lib
+        self._lib = db[]._lib
+        self._db = db
 
     def __deinit__(deinit self):
         if self._handle != 0:
@@ -511,6 +533,7 @@ struct Statement(Movable):
             return
         _ = self._lib.finalize(self._handle)
         self._handle = 0
+        self._db = None
 
     def _check(self, rc: Int, what: String) raises:
         if rc != SQLITE_OK:

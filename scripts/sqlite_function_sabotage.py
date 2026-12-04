@@ -7,9 +7,9 @@ removes without any other test noticing: that the schema never computes
 with a registered function (DIRECTONLY), that the type's arity is what
 SQLite holds, that an index past what a call passed is never read, that a
 span from `blob` is never left dangling by `text`, that an empty blob is
-answered as a blob, that a raise reaches the statement, and with the code's
-own text where its connection is closed (`lib.mojo`'s corroboration, SPEC
-O3: a closed connection's message is never used), that a call arriving
+answered as a blob, that a raise reaches the statement, that an error never carries
+the text of another (`lib.mojo`'s corroboration, SPEC O3), that a statement
+keeps its database open (O2), that a call arriving
 inside a call on the same instance is refused and not run, that a refusal is
 told in its own words and a refused registration is never freed twice, that
 the global word every callback reads is one word, and that the callbacks
@@ -72,7 +72,9 @@ from sabotage_lib import MojoRun, rule, run
 FUNCTION = Path("packages/m0-sqlite/src/function.mojo")
 CONN = Path("packages/m0-sqlite/src/conn.mojo")
 LIB = Path("packages/m0-sqlite/src/lib.mojo")
+STMT = Path("packages/m0-sqlite/src/stmt.mojo")
 FUNCTION_TESTS = Path("packages/m0-sqlite/test/test_scalar_function.mojo")
+STATEMENT_TESTS = Path("packages/m0-sqlite/test/test_sqlite.mojo")
 IMAGE_TESTS = Path("packages/m0-sqlite/test/test_one_image.mojo")
 
 BREW = Path("/opt/homebrew/opt/sqlite/lib/libsqlite3.dylib")
@@ -225,13 +227,28 @@ RULES = [
         expect="test_a_raise_is_the_statements_error",
     ),
     rule(
-        "raise: on a closed connection its text is the code's, never the"
-        " connection's (O3, O19)",
+        "raise: an error never carries the text of another (O3)",
         LIB,
         "        if db == 0 or Int(self._errcode(db)) != rc:\n",
         "        if db == 0:\n",
+        gate="statements",
+        expect="test_an_errors_text_is_used_only_for_its_own_code",
+    ),
+    rule(
+        "raise: a statement keeps its database open, and the text with it (O2, O19)",
+        STMT,
+        "        self._db = db\n",
+        "        self._db = None\n",
         gate="functions",
-        expect="test_a_raise_on_a_closed_connection_keeps_its_code_and_loses_its_text",
+        expect="test_a_raise_keeps_its_text_when_the_connection_is_gone",
+    ),
+    rule(
+        "close: a finalized statement lets its database close (O2, O21)",
+        STMT,
+        "        self._db = None\n",
+        "        pass\n",
+        gate="functions",
+        expect="test_the_state_lives_until_the_last_statement_is_finalized",
     ),
     rule(
         "re-entry: a call inside a call on the same instance is refused (O19)",
@@ -382,6 +399,7 @@ RULES = [
 
 GATES = {
     "functions": MojoRun(FUNCTION_TESTS, includes=("packages/m0-sqlite",)),
+    "statements": MojoRun(STATEMENT_TESTS, includes=("packages/m0-sqlite",)),
     "image": MojoRun(IMAGE_TESTS, includes=("packages/m0-sqlite",)),
 }
 

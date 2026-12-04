@@ -71,9 +71,9 @@ from m0_datastar.stream import DatastarStream
 from m0_datastar.signals import read_signals
 from m0_datastar.sse import patch_elements
 
-from m0_sqlite import Connection, migrate, open
+from m0_sqlite import Connection, Read, Write, migrate, open, prepared
 
-from datastar_todo.page import render_page, render_todos
+from datastar_todo.page import Todo, render_page, render_todos
 from datastar_todo.routes import ADD, DELETE, EDIT, EVENTS, TOGGLE
 
 
@@ -92,6 +92,25 @@ comptime H_DELETE = 2
 comptime H_EDIT = 3
 
 
+struct Event(Copyable, Defaultable, Movable):
+    """A broadcast, as the exact frame that went out."""
+
+    var id: Int
+    var url: String
+    var frame: List[UInt8]
+
+
+struct Queries(Defaultable, Movable):
+    var todos: Read[Todo, "SELECT id, text, done FROM todos ORDER BY id"]
+    var add: Write["INSERT INTO todos (text) VALUES (?1)", String]
+    var rename: Write["UPDATE todos SET text = ?2 WHERE id = ?1", Int, String]
+    var toggle: Write["UPDATE todos SET done = 1 - done WHERE id = ?1", Int]
+    var delete: Write["DELETE FROM todos WHERE id = ?1", Int]
+    var events: Read[Event, "SELECT id, url, frame FROM events ORDER BY id"]
+    var keep: Write["INSERT OR REPLACE INTO events (id, url, frame) VALUES (:id, :url, :frame)", Event]
+    var prune: Write["DELETE FROM events WHERE id <= ?1", Int]
+
+
 struct TodoHandler(AppHandler):
     """One shared todo list, every connected tab in sync, rows in SQLite."""
 
@@ -99,10 +118,9 @@ struct TodoHandler(AppHandler):
     var stream: DatastarStream
     var worker: Int
     var render_pause_s: Float64
-    # The store is the database; every render loads fresh rows. Statements
-    # are prepared per use — a statement cache was measured within noise for
-    # this repo (docs/SQLITE_PERFORMANCE.md) and is deliberately absent.
+    # The store is the database; every render loads fresh rows.
     var db: Connection
+    var q: Queries
 
     def __init__(out self, var db: Connection, capacity: Int, worker: Int) raises:
         self.router = Router()
@@ -140,11 +158,9 @@ struct TodoHandler(AppHandler):
             "  url TEXT NOT NULL,"
             "  frame BLOB NOT NULL)",
         ])
-        var saved = db.prepare("SELECT id, url, frame FROM events ORDER BY id")
-        while saved.step():
-            self.stream.restore(
-                saved.column_text(1), saved.column_int(0), saved.column_blob(2)
-            )
+        self.q = prepared[Queries](db)
+        for e in self.q.events.all():
+            self.stream.restore(e.url, e.id, e.frame.copy())
         self.db = db^
 
     @staticmethod
@@ -174,20 +190,6 @@ struct TodoHandler(AppHandler):
         except:
             pass
 
-    def _load(
-        self,
-    ) raises -> Tuple[List[Int], List[String], List[Bool]]:
-        """Rows → the three parallel lists the renderer takes."""
-        var ids = List[Int]()
-        var texts = List[String]()
-        var done = List[Bool]()
-        var q = self.db.prepare("SELECT id, text, done FROM todos ORDER BY id")
-        while q.step():
-            ids.append(q.column_int(0))
-            texts.append(q.column_text(1))
-            done.append(q.column_int(2) != 0)
-        return (ids^, texts^, done^)
-
     def _broadcast(mut self):
         """Render the fragment once, morph it into every subscriber.
 
@@ -195,22 +197,15 @@ struct TodoHandler(AppHandler):
         reconnecting after a restart can be caught up from its Last-Event-ID.
         """
         try:
-            var rows = self._load()
-            var fragment = render_todos(rows[0], rows[1], rows[2])
+            var fragment = render_todos(self.q.todos.all())
             if self.render_pause_s > 0:
                 sleep(self.render_pause_s)
-            var eid = self.stream.patch_elements(STREAM_URL, fragment)
-            var ins = self.db.prepare(
-                "INSERT OR REPLACE INTO events (id, url, frame)"
-                " VALUES (?, ?, ?)"
-            )
-            ins.bind_int(1, eid)
-            ins.bind_text(2, STREAM_URL)
-            ins.bind_blob(3, self.stream.frame_for(eid))
-            _ = ins.step()
-            var prune = self.db.prepare("DELETE FROM events WHERE id <= ?")
-            prune.bind_int(1, eid - JOURNAL_ENTRIES)
-            _ = prune.step()
+            var e = Event()
+            e.id = self.stream.patch_elements(STREAM_URL, fragment)
+            e.url = STREAM_URL
+            e.frame = self.stream.frame_for(e.id)
+            self.q.keep.run(e)
+            self.q.prune.run(e.id - JOURNAL_ENTRIES)
         except:
             pass  # a render bug must not kill the mutating request
 
@@ -223,8 +218,7 @@ struct TodoHandler(AppHandler):
             return ok^
 
         if path == "/":
-            var rows = self._load()
-            return reply.html(render_page(rows[0], rows[1], rows[2]))
+            return reply.html(render_page(self.q.todos.all()))
 
         if path == STREAM_URL:
             var resp = self.stream.open(req, STREAM_URL)
@@ -232,10 +226,9 @@ struct TodoHandler(AppHandler):
                 # Replay could not catch this client up (SPEC I30). Every
                 # frame here is the whole list, so the current list IS the
                 # catch-up -- sent unnumbered, so it hides no live frame.
-                var rows = self._load()
                 _ = self.stream.send_to(
                     req.slot_id,
-                    patch_elements(render_todos(rows[0], rows[1], rows[2])),
+                    patch_elements(render_todos(self.q.todos.all())),
                 )
             resp.headers["x-worker"] = String(self.worker)
             return resp^
@@ -250,11 +243,7 @@ struct TodoHandler(AppHandler):
             if draft.byte_length() > 0:
                 self.db.begin_immediate()
                 try:
-                    var ins = self.db.prepare(
-                        "INSERT INTO todos (text) VALUES (?)"
-                    )
-                    ins.bind_text(1, draft)
-                    _ = ins.step()
+                    self.q.add.run(draft)
                     self._commit()
                 except e:
                     self._abandon()
@@ -285,20 +274,11 @@ struct TodoHandler(AppHandler):
             self.db.begin_immediate()
             try:
                 if m.handler_id == H_EDIT:
-                    var ren = self.db.prepare("UPDATE todos SET text = ? WHERE id = ?")
-                    ren.bind_text(1, text)
-                    ren.bind_int(2, id)
-                    _ = ren.step()
+                    self.q.rename.run(id, text)
                 elif m.handler_id == H_TOGGLE:
-                    var upd = self.db.prepare(
-                        "UPDATE todos SET done = 1 - done WHERE id = ?"
-                    )
-                    upd.bind_int(1, id)
-                    _ = upd.step()
+                    self.q.toggle.run(id)
                 else:
-                    var rm = self.db.prepare("DELETE FROM todos WHERE id = ?")
-                    rm.bind_int(1, id)
-                    _ = rm.step()
+                    self.q.delete.run(id)
                 self._commit()
             except e:
                 self._abandon()

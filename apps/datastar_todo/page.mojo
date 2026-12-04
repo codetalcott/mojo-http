@@ -42,9 +42,13 @@ comptime Frag = Fragment[Datastar]
 # the mangling was the bug, and one shared implementation keeps it fixed.
 
 
-def render_todos(
-    ids: List[Int], texts: List[String], done: List[Bool]
-) raises -> String:
+struct Todo(Copyable, Defaultable, Movable):
+    var id: Int
+    var text: String
+    var done: Bool
+
+
+def render_todos(todos: List[Todo]) raises -> String:
     """The `<section id="todos">` fragment: list plus remaining count.
 
     Rendered into the initial page and broadcast verbatim after every
@@ -55,26 +59,26 @@ def render_todos(
     `{contentType: 'form'}`.
     """
     var remaining = 0
-    for i in range(len(done)):
-        if not done[i]:
+    for t in todos:
+        if not t.done:
             remaining += 1
 
     var f = Frag("todos")
     f.open("ul")
-    for i in range(len(ids)):
-        var id = String(ids[i])
+    for t in todos:
+        var id = String(t.id)
         f.open("li")
         f.open("button")
         f.attr("class", "toggle")
         f.swap("post", url_for(TOGGLE, id))
-        if done[i]:
+        if t.done:
             f.raw("&#9745;")
         else:
             f.raw("&#9744;")
         f.close("button")
-        if done[i]:
+        if t.done:
             f.open("s")
-            f.text(texts[i])
+            f.text(t.text)
             f.close("s")
         else:
             # A todo still open is renamed in place: its text is a form's
@@ -87,7 +91,7 @@ def render_todos(
             f.swap("post", url_for(EDIT, id))
             f.open("input")
             f.attr("name", "text")
-            f.attr("value", texts[i])
+            f.attr("value", t.text)
             f.attr("aria-label", "Rename")
             f.close("form")
         f.open("button")
@@ -103,9 +107,7 @@ def render_todos(
     return f^.finish()
 
 
-def render_page(
-    ids: List[Int], texts: List[String], done: List[Bool]
-) raises -> String:
+def render_page(todos: List[Todo]) raises -> String:
     """Full HTML document with the current list already rendered.
 
     `data-signals` seeds the draft input's signal, `data-init` opens the
@@ -148,7 +150,7 @@ def render_page(
         "data-on:keydown=\"evt.key === 'Enter' && (@post('", ADD, "'), $draft = '')\">\n"
         "<button data-on:click=\"@post('", ADD, "'); $draft = ''\">Add</button>\n"
         "</div>\n",
-        render_todos(ids, texts, done),
+        render_todos(todos),
         "\n"
         '<p class="hint">Each mutation broadcasts one patch-elements frame; '
         "Datastar morphs <code>#todos</code> by id in every subscriber.</p>\n"

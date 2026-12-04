@@ -160,12 +160,11 @@ So `_register_function` never frees on failure; freeing again would be a
 double free (the rule `vtab.mojo`'s `_register` states for
 `create_module_v2`).
 
-**"Destroyed" is not always `close()`.** This package closes with
-`sqlite3_close_v2`, which is what lets a `Statement` outlive its
-`Connection` (O2), and a connection closed while a statement of its own is
-outstanding lives on until the LAST of them is finalized. Until then its
-functions stay callable from those statements, and the instances are
-destroyed at that last finalize, on whichever thread finalizes. With no
+**"Destroyed" is not always `close()`.** A `Statement` outlives its
+`Connection` (O2) by keeping the database open, so one closed while a
+statement of its own is outstanding lives on until the LAST of them is gone.
+Until then its functions stay callable from those statements, and the
+instances are destroyed with that last one, on whichever thread it goes. With no
 statement outstanding, `close()` destroys them before it returns. An
 instance whose destructor must run at a known point wants its connection's
 statements finalized before the close. A function that HOLDS a statement of
@@ -178,13 +177,6 @@ function before closing, which destroys the instance and its statement.
 `call` raises and hands its text to `sqlite3_result_error`, so `step`
 raises it (`sqlite3_step failed: <text> (rc=1)`). The `try` is not a
 convention: an `abi("C")` function cannot raise, so the compiler holds it.
-The one exception is the package's rule for every error (O3), not this
-file's: a statement stepped after its connection's last mention runs on a
-closed connection (Mojo destroys a `Connection` there, and `close_v2` keeps
-it alive for the statement), and a closed connection's text is never used.
-The raise then keeps its code and carries the code's own text,
-`sqlite3_step failed: SQL logic error (rc=1)`. Keep the connection
-mentioned past the step to get the function's text.
 
 What a function must not do: I/O. It runs inside a statement, on a pool
 thread, and inside a write it holds the database's write lock; a network

@@ -1099,6 +1099,13 @@ deps = ["build-sqlite"]
 help = "Revert each scalar-function and one-image rule of m0-sqlite; every one must be caught"
 cmd = "python3 scripts/sqlite_function_sabotage.py"
 
+# m0-sqlite's queries (SPEC O35): eight rules, each reverted by an exact line
+# of query.mojo against test_query.mojo, and four programs compiled, three of
+# which the compiler must refuse. About a minute.
+[tool.poe.tasks.sabotage-queries]
+help = "Revert each rule of m0-sqlite's queries; every one must be caught"
+cmd = "python3 scripts/query_sabotage.py"
+
 # The table witness's eight rules (SPEC O32): the order, a reset log, page 1,
 # the tables' own pages, three about naming a table (as SQLite names it; a
 # name no table answers to; a table with no pages), and the -shm descriptor
@@ -1286,7 +1293,7 @@ default_item_type = "ref"
 # `build-all`.
 [tool.poe.tasks.test-gates]
 help = "test-all's second half: the shim's rules, the phase stamps, m0-sqlite and its sabotage, and the compile gates (CI's unit-gates job)"
-sequence = ["test-shim", "test-wheel-shim", "check-phase-stamps", "fork-lint", "test-sqlite", "sabotage-vtab", "check-sqlite-function", "sabotage-sqlite-function", "sabotage-witness", "sabotage-checked-page", "sabotage-views", "check-mojoc-trait", "check-app-vocabulary", "check-keepalive-barrier", "check-copyback", "check-zero-alloca", "build-apps", "build-serve"]
+sequence = ["test-shim", "test-wheel-shim", "check-phase-stamps", "fork-lint", "test-sqlite", "sabotage-vtab", "check-sqlite-function", "sabotage-sqlite-function", "sabotage-queries", "sabotage-witness", "sabotage-checked-page", "sabotage-views", "check-mojoc-trait", "check-app-vocabulary", "check-keepalive-barrier", "check-copyback", "check-zero-alloca", "build-apps", "build-serve"]
 default_item_type = "ref"
 
 # --- Serve -----------------------------------------------------------------

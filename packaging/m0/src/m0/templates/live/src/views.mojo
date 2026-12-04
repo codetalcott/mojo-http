@@ -68,7 +68,9 @@ def events(
     return resp^
 
 
-def kick(req: HTTPRequest, params: List[String], st: LiveState) raises -> HTTPResponse:
+def kick(
+    req: HTTPRequest, params: List[String], mut st: LiveState
+) raises -> HTTPResponse:
     """POST /kick — for everyone. Counted in the database first, so the
     count is a committed row by the time the 204 is answered and a restart
     finds it; then the board's word, which the producer applies on its
@@ -99,6 +101,6 @@ def live_urls() raises -> Views[LiveState]:
     v.add_loop("GET", HEALTH, health)
     v.add_read("GET", PAGE, page)
     v.add_write("GET", EVENTS, events, on_loop=True)
-    v.add_read("POST", KICK, kick)
+    v.add_write("POST", KICK, kick)
     v.add_read("GET", STATS, stats)
     return v^
