@@ -208,9 +208,9 @@ def main() raises:
 | `m0-http` | Router, content negotiation, ETag, SSE, WebSockets, CORS, config, health, logging, multi-worker supervisor, cross-worker broadcast bus, accept sharing, the Mojo host, request-parsing hardening, view table, HTML builder and fragment, fragment-or-page, url_for and Query, form bodies, signed session cookies, CSRF and a one-user login | 1229 |
 | `m0-datastar` | Datastar v1.0.4 wire format, `DatastarStream` fan-out with `Last-Event-ID` replay or the newest state at open and cross-worker broadcast, `read_signals`, a `Fragment[Datastar]` inside a frame, checked against the SDK's own conformance cases | 100 |
 | `m0-wsgi` | WSGI/ASGI gateway — run Django, Flask, FastHTML, or any WSGI/ASGI app on this server | 229 |
-| `m0-sqlite` | SQLite bindings, libsqlite3 opened with `dlopen` rather than linked — connections, statements, typed columns, transactions, migrations, bulk read-out, array virtual table, scalar functions written in Mojo, stamps that say which rows changed, a witness that says whether a table's pages were written | 195 |
+| `m0-sqlite` | SQLite bindings, libsqlite3 opened with `dlopen` rather than linked — connections, statements, typed columns, queries checked when the database opens, transactions, migrations, bulk read-out, array virtual table, scalar functions written in Mojo, stamps that say which rows changed, a witness that says whether a table's pages were written | 203 |
 | `m0-postgres` | PostgreSQL bindings over libpq, opened with `dlopen` rather than linked — connections, bound parameters, text and binary results, SQLSTATE, `LISTEN`/`NOTIFY` | 84 |
-| **Total** | | **1923** |
+| **Total** | | **1931** |
 
 Modules are named `m0_*` — `mojo-http` is the repository, `m0` is the import prefix. Every capability, with the gate that proves it, is a row of [docs/SPEC.md](docs/SPEC.md).
 
@@ -377,6 +377,31 @@ and never falls back to a rollback journal; use
 (`begin` / `commit` / `rollback`); there is no scope guard, because Mojo has
 no `defer` and a destructor that rolled back would make correctness depend
 on drop order.
+
+**An application's queries.** A query is a type: the row it answers, its SQL,
+and what it takes. `prepared` makes a struct of them when the database opens,
+and raises an error naming every query that can't work.
+
+```mojo
+from m0_sqlite import Read, Write, prepared
+
+struct User(Copyable, Defaultable, Movable):
+    var id: Int
+    var name: String
+
+struct Queries(Defaultable, Movable):
+    var find: Read[User, "SELECT id, name FROM users WHERE id = ?1", Int]
+    var add: Write["INSERT INTO users (name) VALUES (:name)", User]
+
+var q = prepared[Queries](db)
+var ada = q.find.one(1)        # Optional[User]; `all` answers a List
+```
+
+- A query takes values, as `?1` and `?2`, or one struct, whose fields are
+  `:named`. The columns it answers are its row's fields, in order.
+- A `Write` needs its struct `mut`, so a view registered with `add_read` can't
+  run one. `db.last_insert_rowid()` and `db.changes()` say what it did.
+- A NULL raises an error unless the field is an `Optional`.
 
 **Wrap bulk writes in a transaction.** Autocommit gives each row its own
 transaction, the largest single effect measured in
@@ -603,7 +628,7 @@ different number.
 ```bash
 uv run poe                  # every task, with what it does
 uv run poe build-all        # compile each package to .mojoc
-uv run poe test-all         # 1923 unit tests, then compiles every example
+uv run poe test-all         # 1931 unit tests, then compiles every example
 uv run poe check-docs       # the docs gate, as the required check runs it
 uv run poe canary           # the whole suite against the Mojo nightly, then restore the pin
 ```

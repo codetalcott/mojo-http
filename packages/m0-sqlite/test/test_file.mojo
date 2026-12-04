@@ -23,6 +23,7 @@ from std.time import perf_counter_ns
 
 from src import (
     Connection,
+    Statement,
     open,
     open_readonly,
     open_memory,
@@ -552,6 +553,31 @@ def test_two_processes_migrate_one_fresh_database() raises:
             String("round ", round, ": ", _describe_exit(ra), ", ", _describe_exit(rb)),
         )
         assert_equal(open(p).query_scalar("SELECT count(*) FROM t"), "1")
+    _cleanup(p)
+
+
+def _statement_of_a_connection_gone(p: String, sql: String) raises -> Statement:
+    return open(p).prepare(sql)
+
+
+def test_a_statement_keeps_its_database_open() raises:
+    """Its connection's last mention was `prepare`, so Mojo has destroyed the
+    connection. SQLite compiles a statement again once a table changes, which
+    a closed connection refuses, and only an open one has the error's text.
+
+    covers: O2
+    """
+    var p = _fresh("keeps_open")
+    var db = open(p)
+    db.execute("CREATE TABLE t (v INTEGER UNIQUE); INSERT INTO t VALUES (7)")
+    var q = _statement_of_a_connection_gone(p, "SELECT v FROM t")
+    var add = _statement_of_a_connection_gone(p, "INSERT INTO t (v) VALUES (7)")
+    db.execute("ALTER TABLE t ADD COLUMN more TEXT")
+    assert_true(q.step())
+    assert_equal(q.column_int(0), 7)
+    q.reset()
+    with assert_raises(contains="UNIQUE constraint failed: t.v"):
+        _ = add.step()
     _cleanup(p)
 
 

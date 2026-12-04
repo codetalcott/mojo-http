@@ -42,7 +42,6 @@ from src import (
     ScalarFunction,
     Statement,
     error_code,
-    errstr,
     open_memory,
 )
 from src.function import REENTERED, SQLITE_MIN_MOVING_FUNCTION_VERSION, _fn_table
@@ -779,41 +778,26 @@ def test_a_raise_is_the_statements_error() raises:
 
 def _boom_after_the_last_mention() raises -> String:
     """The error of `SELECT boom()`, stepped after its connection's last
-    mention. That mention is the `prepare`, so Mojo destroys `db` there and
-    the step runs on a closed connection, alive through `close_v2` for the
-    statement's sake. A function of its own: a mention of `db` in ANY branch
-    after the step would keep it open on every path."""
+    mention, the `prepare`, where Mojo destroys `db`. A function of its own:
+    a mention of `db` in ANY branch after the step would keep it."""
     var db = open_memory()
     db.create_function("boom", Boom())
     var q = db.prepare("SELECT boom()")
-    var message = String("")
     try:
         _ = q.step()
     except e:
-        message = String(e)
-    return message
+        return String(e)
+    return ""
 
 
-def test_a_raise_on_a_closed_connection_keeps_its_code_and_loses_its_text() raises:
-    """The one exception to the test above. A statement stepped after its
-    connection's last mention runs on a closed connection (O2), and a closed
-    connection answers SQLITE_MISUSE to every question, so its text is never
-    used for an error (O3). The function's raise still fails the statement
-    with SQLITE_ERROR, and the message is that code's own text, as it is for
-    every error of such a statement: neither the function's text, nor the
-    closed connection's.
+def test_a_raise_keeps_its_text_when_the_connection_is_gone() raises:
+    """The statement keeps its database open (O2), and the text with it.
 
     covers: O19
     """
     var message = _boom_after_the_last_mention()
+    assert_true("boom from mojo" in message, message)
     assert_equal(error_code(message), SQLITE_ERROR, message)
-    assert_false(
-        "boom from mojo" in message,
-        "the function's text, so the connection was open at the step: " + message,
-    )
-    assert_equal(
-        message, "sqlite3_step failed: " + errstr(SQLITE_ERROR) + " (rc=1)"
-    )
 
 
 def test_sqlite_holds_the_arity_and_args_holds_the_index() raises:
@@ -1049,10 +1033,9 @@ def test_sqlite_destroys_the_state_exactly_once() raises:
 
 def test_the_state_lives_until_the_last_statement_is_finalized() raises:
     """"Destroyed when the connection closes" is exact only with no statement
-    outstanding. Every close here is `sqlite3_close_v2`, so a connection
-    closed under a statement of its own lives on until that statement is
-    finalized: the function still answers from it after `close()`, and the
-    instance is destroyed at the finalize, not before.
+    outstanding. A statement keeps its database open (O2): the function still
+    answers from it after `close()`, and the instance is destroyed at the
+    finalize, not before.
 
     covers: O21
     """
@@ -1075,6 +1058,9 @@ def test_the_state_lives_until_the_last_statement_is_finalized() raises:
 
     q.finalize()
     assert_equal(_read(destroyed), 1, "the last finalize destroys it")
+    # Mentioned again, or Mojo destroys `q` at the finalize and that is what
+    # is tested.
+    q.finalize()
 
 
 def test_a_refusal_before_sqlite_and_a_refusal_in_its_own_words() raises:

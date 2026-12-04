@@ -237,6 +237,18 @@ comptime _column_bytes = ExternalFunction[
 comptime _column_name = ExternalFunction[
     "sqlite3_column_name", def (Int, c_int) thin abi("C") -> Int
 ]
+comptime _stmt_readonly = ExternalFunction[
+    "sqlite3_stmt_readonly", def (Int) thin abi("C") -> c_int
+]
+comptime _bind_parameter_count = ExternalFunction[
+    "sqlite3_bind_parameter_count", def (Int) thin abi("C") -> c_int
+]
+comptime _bind_parameter_index = ExternalFunction[
+    "sqlite3_bind_parameter_index", def (Int, CStr) thin abi("C") -> c_int
+]
+comptime _bind_parameter_name = ExternalFunction[
+    "sqlite3_bind_parameter_name", def (Int, c_int) thin abi("C") -> Int
+]
 comptime _declare_vtab = ExternalFunction[
     "sqlite3_declare_vtab", def (Int, CStr) thin abi("C") -> c_int
 ]
@@ -649,6 +661,10 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
     var _column_blob: _column_blob.type
     var _column_bytes: _column_bytes.type
     var _column_name: _column_name.type
+    var _stmt_readonly: _stmt_readonly.type
+    var _bind_parameter_count: _bind_parameter_count.type
+    var _bind_parameter_index: _bind_parameter_index.type
+    var _bind_parameter_name: _bind_parameter_name.type
     var _declare_vtab: _declare_vtab.type
     var _malloc64: _malloc64.type
     var _free: _free.type
@@ -725,6 +741,10 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
         self._column_blob = _checked[_column_blob.name, _column_blob.type](handle, path)
         self._column_bytes = _checked[_column_bytes.name, _column_bytes.type](handle, path)
         self._column_name = _checked[_column_name.name, _column_name.type](handle, path)
+        self._stmt_readonly = _checked[_stmt_readonly.name, _stmt_readonly.type](handle, path)
+        self._bind_parameter_count = _checked[_bind_parameter_count.name, _bind_parameter_count.type](handle, path)
+        self._bind_parameter_index = _checked[_bind_parameter_index.name, _bind_parameter_index.type](handle, path)
+        self._bind_parameter_name = _checked[_bind_parameter_name.name, _bind_parameter_name.type](handle, path)
         self._declare_vtab = _checked[_declare_vtab.name, _declare_vtab.type](handle, path)
         self._malloc64 = _checked[_malloc64.name, _malloc64.type](handle, path)
         self._free = _checked[_free.name, _free.type](handle, path)
@@ -924,6 +944,22 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
         """`sqlite3_column_bytes`."""
         return Int(self._column_bytes(stmt, c_int(index)))
 
+    def stmt_readonly(self, stmt: Int) -> Bool:
+        """`sqlite3_stmt_readonly`."""
+        return self._stmt_readonly(stmt) != 0
+
+    def bind_parameter_count(self, stmt: Int) -> Int:
+        """`sqlite3_bind_parameter_count`."""
+        return Int(self._bind_parameter_count(stmt))
+
+    def bind_parameter_index(self, stmt: Int, name: CStr) -> Int:
+        """`sqlite3_bind_parameter_index`; 0 for a name the SQL doesn't have."""
+        return Int(self._bind_parameter_index(stmt, name))
+
+    def bind_parameter_name(self, stmt: Int, index: Int) -> Int:
+        """`sqlite3_bind_parameter_name`: an address, or 0 without a name."""
+        return self._bind_parameter_name(stmt, c_int(index))
+
     def column_name(self, stmt: Int, index: Int) -> CharPtr:
         """`sqlite3_column_name`; NULL for an index out of range."""
         return CharPtr(unsafe_from_address=Int(self._column_name(stmt, c_int(index))))
@@ -935,17 +971,11 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
         statement, so a `Statement` gets SQLite's real message without
         storing a connection handle.
 
-        The corroboration check is not paranoia. Mojo destroys a value at
-        its last use, so a `Connection` whose last mention was `prepare()`
-        is already closed by the time the statement fails — the statement
-        keeps working (close_v2 leaves the connection alive until its
-        statements finalize) but the closed connection answers
-        SQLITE_MISUSE to every question. Reporting that would turn a true
-        "UNIQUE constraint failed: u.name" into a false "bad parameter or
-        other API misuse". So the message is used only when the
-        connection's own error code agrees with the code being described;
-        otherwise the caller falls back to `errstr`, which is less specific
-        but always true.
+        The message is the connection's LAST one, which another statement
+        may have set since. So it is used only when the connection's own
+        error code agrees with the code being described; otherwise the
+        caller falls back to `errstr`, which is less specific but always
+        true.
 
         That comparison assumes **primary** result codes on both sides,
         which holds only because nothing here calls

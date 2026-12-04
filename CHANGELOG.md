@@ -15,6 +15,15 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **`m0_sqlite.Read`, `Write` and `prepared`: queries checked when the database
+  opens** (SPEC O35).
+  - A query is a type: the row it answers, its SQL and what it takes.
+    `prepared[Queries](db)` makes a struct of them, or raises an error naming
+    every query that can't work.
+  - Each is compiled once. Against preparing on each call, one row by id takes
+    0.46 times as long, 100 rows 0.90 and an update 0.65 (an M4, 2026-12-04,
+    mojo 1.2.0, a WAL file of 100 rows, medians of 600 interleaved rounds).
+  - `datastar_todo` and `m0 new --template live` use them.
 - **`m0_sqlite.migrate(db, steps)`: a schema that can change** (SPEC O34).
   - It runs the steps a file has not had, once each and in one transaction,
     however many workers start together. `PRAGMA user_version` is the count.
@@ -67,6 +76,12 @@ default is listed under **Behaviour changes**
 
 ### Fixed
 
+- **A statement whose connection is gone still works after a table changes**
+  (SPEC O2).
+  - It failed with `SQLITE_MISUSE`, and its errors lost their own text.
+  - The database now closes when the connection and every statement it
+    prepared are gone. `Statement`'s constructor takes that open database in
+    place of the library's entry points; `Connection.prepare` is unchanged.
 - **A note whose id comes back is one row on a live page** (SPEC N50).
   - A note deleted and inserted again under its id, both above a
     subscriber's stamp, is one stamp entry, born above it. The feed
