@@ -95,14 +95,19 @@ struct SessionVerdict(Movable):
     var subject: String
     var csrf: String
     var reason: String
+    var by_api_key: Bool
+    """A program's, by `PREFIX_API_KEY`, and not a browser's: its writes need no
+    CSRF token."""
 
     def __init__(
-        out self, ok: Bool, var subject: String, var csrf: String, var reason: String
+        out self, ok: Bool, var subject: String, var csrf: String, var reason: String,
+        by_api_key: Bool = False,
     ):
         self.ok = ok
         self.subject = subject^
         self.csrf = csrf^
         self.reason = reason^
+        self.by_api_key = by_api_key
 
 
 def session_refused(var reason: String) -> SessionVerdict:

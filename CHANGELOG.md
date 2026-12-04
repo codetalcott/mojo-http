@@ -15,6 +15,11 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **An agent can sign in to an application with a login** (SPEC N60).
+  - Set `PREFIX_API_KEY`, and the agent sends it as `Authorization: Bearer KEY`.
+    Views don't change, and its writes need no CSRF token.
+  - A program with no session that sends a key or asks for JSON gets a 401
+    instead of a redirect to the login page. A browser's answers don't change.
 - **`m0_sqlite.Read`, `Write` and `prepared`: queries checked when the database
   opens** (SPEC O35).
   - A query is a type: the row it answers, its SQL and what it takes.

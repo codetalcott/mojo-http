@@ -21,7 +21,8 @@ JAR=smoke.jar
 APP_KEY="smoke-$$-0123456789abcdef0123456789abcdef"
 APP_PASSWORD="smoke-$$"
 APP_SECURE=0
-export APP_KEY APP_PASSWORD APP_SECURE
+APP_API_KEY="smoke-api-$$-0123456789abcdef0123456789abcdef"
+export APP_KEY APP_PASSWORD APP_SECURE APP_API_KEY
 unset APP_USER APP_TTL APP_KEY_PREV
 
 fail() {
@@ -95,6 +96,13 @@ got=$(curl -s --max-time 5 -o /dev/null -b "$JAR" -c "$JAR" -w '%{http_code} %{r
 [ "$got" = "303 $BASE/login" ] || fail "signing out answered $got"
 code=$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' -b "$JAR" "$BASE/items")
 [ "$code" = 303 ] || fail "after signing out GET /items answered $code, not 303"
+
+# An agent: the API key is the session, and a write needs no token.
+curl -s --max-time 5 -H "Authorization: Bearer $APP_API_KEY" -d 'title=bread' "$BASE/items" \
+    | grep -q 'bread' || fail "POST /items with the API key did not answer the list"
+code=$(curl -s --max-time 5 -o /dev/null -w '%{http_code}' \
+    -H 'Authorization: Bearer wrong' -d 'title=bread' "$BASE/items")
+[ "$code" = 401 ] || fail "POST /items with a wrong API key answered $code, not 401"
 
 kill "$PID"
 wait "$PID" 2>/dev/null

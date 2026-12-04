@@ -341,6 +341,95 @@ def test_a_write_passes_only_with_this_sessions_token() raises:
     assert_true("no session to hold a token" in _body(closed.value()))
 
 
+comptime API_KEY = "api-0123456789abcdef0123456789abcdef"
+
+
+def _program(authorization: String, accept: String = "*/*", cookie: String = "") raises -> HTTPRequest:
+    """A POST with no CSRF token, as a program sends one."""
+    var req = _request(cookie=cookie, method="POST", body="title=milk")
+    req.headers["accept"] = accept
+    req.headers["authorization"] = authorization
+    return req^
+
+
+def test_a_program_signs_in_with_the_api_key() raises:
+    """The key is a session with no cookie, and its writes need no CSRF
+    token. Nothing but the whole key is, and with none set nothing is.
+
+    covers: N60
+    """
+    _put("APP_API_KEY", API_KEY)
+    var login = _login()
+    _put("APP_API_KEY", "")
+    for scheme in ["Bearer ", "bearer "]:
+        var req = _program(scheme + API_KEY)
+        var session = login.session_of(req)
+        assert_true(session.ok)
+        assert_equal(session.subject, "admin")
+        assert_false(Bool(csrf_refusal(req, form(req), session, "/items")))
+    var wrong: List[String] = [
+        "", "Bearer", "Bearer ", API_KEY, "Digest " + API_KEY, "Bearer  " + API_KEY,
+        "Bearer " + API_KEY + "x", "Bearer " + String(API_KEY[byte=0:10]), "Bearer hunter2", "Bearer " + KEY,
+    ]
+    for sent in wrong:
+        assert_false(login.session_of(_program(sent)).ok, sent)
+    var none = _login()
+    for sent in ["Bearer " + API_KEY, "Bearer ", "Bearer", ""]:
+        assert_false(none.session_of(_program(sent)).ok, sent)
+
+
+def test_an_authorization_header_never_excuses_a_cookie() raises:
+    """A cookie's write needs its CSRF token whatever else is sent, and a
+    wrong key beside a good cookie changes nothing: a proxy may add one.
+
+    covers: N60
+    """
+    _put("APP_API_KEY", API_KEY)
+    var login = _login()
+    _put("APP_API_KEY", "")
+    var signed = _sign_in(login)
+    var resp = html("")
+    signed.set_cookie(resp)
+    var cookie = String(COOKIE, "=", _value(resp.cookies.raw[0]))
+    for sent in ["", "Bearer ", "Bearer wrong", "Basic YWRtaW46aHVudGVyMg=="]:
+        var req = _program(sent, cookie=cookie)
+        var session = login.session_of(req)
+        assert_true(session.ok, sent)
+        var refused = csrf_refusal(req, form(req), session, "/items")
+        assert_true(Bool(refused), sent)
+        assert_equal(refused.value().status_code, 403)
+
+
+def test_a_program_signed_out_is_told_so_and_a_browser_is_not() raises:
+    """A redirect to a login page reads as success to a program, which a
+    form that worked answers too.
+
+    covers: N60
+    """
+    for sent in [("Bearer wrong", "*/*"), ("", "application/json"), ("", "application/json, text/event-stream")]:
+        var resp = refuse_signed_out(_program(sent[0], sent[1]), "/login", "<form>")
+        assert_equal(resp.status_code, 401, sent[1])
+        assert_equal(_header(resp, "WWW-Authenticate"), "Bearer")
+        assert_equal(_header(resp, "Cache-Control"), "no-store")
+        assert_true("Authorization: Bearer" in _body(resp))
+    for sent in [("", "*/*"), ("Bearer proxy", "text/html,application/xhtml+xml"), ("", "text/html, application/json")]:
+        assert_equal(refuse_signed_out(_program(sent[0], sent[1]), "/login", "<form>").status_code, 303, sent[1])
+
+
+def test_an_api_key_that_cannot_work_is_refused() raises:
+    """Too short to be safe, or not what a header can carry.
+
+    covers: N60
+    """
+    for bad in [("short", "must be at least 32"), (API_KEY + " ", "can't carry"), (API_KEY + "\n", "can't carry")]:
+        _env()
+        _put("APP_API_KEY", bad[0])
+        var said = _refusal()
+        _put("APP_API_KEY", "")
+        assert_true("APP_API_KEY" in said, said)
+        assert_true(bad[1] in said, said)
+
+
 def test_the_token_goes_in_a_hidden_field_or_a_header() raises:
     """The two places a page puts the token, each spelled once: a field for
     a write with a body, a header for one without."""
