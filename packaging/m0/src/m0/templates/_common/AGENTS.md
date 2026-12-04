@@ -204,6 +204,10 @@ what a `views`, `board` or `live` application adds the day it needs one.
   changes it**, so the answer the client sees is a committed row. A
   producer that writes state back on its poll loses whatever landed
   between its last poll and SIGTERM.
+- **Change a table with a new step at the end of `migrate(db, [...])`**,
+  and never edit a step that has shipped: a file runs only the steps it has
+  not had. `CREATE TABLE IF NOT EXISTS` does nothing to a table that is
+  there.
 - Two workers over one file are fine under WAL. A mutation that then
   BROADCASTS holds the write lock (`db.begin_immediate()` … `db.commit()`)
   from its change until its frame is numbered, or a stale render can take

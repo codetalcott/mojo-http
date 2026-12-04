@@ -15,6 +15,14 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **`m0_sqlite.migrate(db, steps)`: a schema that can change** (SPEC O34).
+  - It runs the steps a file has not had, once each and in one transaction,
+    however many workers start together. `PRAGMA user_version` is the count.
+  - A step that fails undoes them all and is named. A file a newer version
+    has migrated is refused.
+  - `datastar_todo` and `m0 new --template live` make their tables with it.
+    Both had `CREATE TABLE IF NOT EXISTS`, which never adds a column to a
+    table that is there.
 - **`m0_sqlite.TableWitness`: whether a table's pages were written**
   (SPEC O32, [DECISIONS](docs/DECISIONS.md) D71).
   - It reads the wal-index header and the headers of the WAL frames

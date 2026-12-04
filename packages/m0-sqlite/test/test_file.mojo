@@ -28,6 +28,7 @@ from src import (
     open_memory,
     open_serialized,
     error_code,
+    migrate,
     MEMORY,
     DEFAULT_BUSY_TIMEOUT_MS,
     SQLITE_BUSY,
@@ -513,6 +514,44 @@ def test_two_processes_open_one_fresh_database() raises:
                 _describe_exit(ra), ", ", _describe_exit(rb), ")",
             ),
         )
+    _cleanup(p)
+
+
+def _migrate_and_exit(db_path: String):
+    """`_open_and_exit`, with a step that fails if it runs twice."""
+    var code = 0
+    try:
+        var db = open(db_path)
+        migrate(db, ["CREATE TABLE t (x)", "INSERT INTO t VALUES (1)"])
+        db.close()
+    except:
+        code = 1
+    _ = external_call["_exit", c_int](c_int(code))
+
+
+def test_two_processes_migrate_one_fresh_database() raises:
+    """Two workers starting on one new file run each step once, and both start.
+    With the count read before the write lock and not again under it, the
+    second runs `CREATE TABLE` over the first's.
+
+    covers: O34
+    """
+    var p = _fresh("concurrent-migrate")
+    for round in range(12):
+        _cleanup(p)
+        var a = Int(external_call["fork", c_int]())
+        if a == 0:
+            _migrate_and_exit(p)
+        var b = Int(external_call["fork", c_int]())
+        if b == 0:
+            _migrate_and_exit(p)
+        var ra = _wait_exit(a)
+        var rb = _wait_exit(b)
+        assert_equal(
+            ra + rb, 0,
+            String("round ", round, ": ", _describe_exit(ra), ", ", _describe_exit(rb)),
+        )
+        assert_equal(open(p).query_scalar("SELECT count(*) FROM t"), "1")
     _cleanup(p)
 
 
