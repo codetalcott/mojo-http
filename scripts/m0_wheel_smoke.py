@@ -22,6 +22,8 @@ The phases, each of which names the rule it holds (SPEC N23-N26):
   build      m0 build; serve; a changed literal rebuilt WHILE the old
              binary serves (it survives, its inode untouched), timed; a build that fails
              leaves the old binary byte-identical
+  check      m0 check green; then red for a misspelled method in a function
+             nothing calls, named as the project spells it, bin/ untouched
   test       m0 test green -- a file that opens SQLite through the
              wheel's m0_sqlite among them, since the storage packages
              ride and link nothing -- red with a failing file, 78 with none
@@ -497,6 +499,34 @@ def run(work, whl, pin, max_pin, m0v, port, servers):
     emit("m0.build_first_s", "%.1f" % cold, "--unit", "s")
     emit("m0.build_after_edit_s", "%.1f" % edit, "--unit", "s")
 
+    phase("check")
+    t0 = time.time()
+    done = real.m0("check")
+    expect(done, 0, "m0 check")
+    took = time.time() - t0
+    if marker.exists():
+        fail("m0 check ran the `mojo` first on PATH, not the one in its own prefix")
+    # A module may have any name, the temporary package's old one included.
+    (proj / "src/app.mojo").write_text("def here() -> Int:\n    return 1\n")
+    (proj / "src/uses_app.mojo").write_text("from app import here\n")
+    expect(real.m0("check"), 0, "m0 check of an application with a module named app")
+    (proj / "src/app.mojo").unlink()
+    (proj / "src/uses_app.mojo").unlink()
+    # The function below is never called and its module never imported, so a
+    # build has nothing to say about it.
+    before = sha(binary)
+    (proj / "src/uncalled.mojo").write_text(
+        "def never_called(s: String) -> Int:\n    return s.byte_lenth()\n")
+    done = real.m0("check")
+    expect(done, 1, "m0 check of a misspelled method nothing calls")
+    if "src/uncalled.mojo:2:" not in done.stderr or "m0-check-" in done.stderr:
+        fail("m0 check does not name the project's own file:\n" + done.stderr[-2000:])
+    if sha(binary) != before:
+        fail("m0 check touched bin/server")
+    (proj / "src/uncalled.mojo").unlink()
+    print("check: green in %.1f s; a misspelled method nothing calls is named in src/" % took)
+    emit("m0.check_s", "%.1f" % took, "--unit", "s")
+
     phase("test")
     t0 = time.time()
     done = real.m0("test")
@@ -588,6 +618,7 @@ def run(work, whl, pin, max_pin, m0v, port, servers):
     pair = "m0: m0 %s is gated on mojo %s and this environment has mojo 9.9.9 (%s)" % (m0v, pin, fix)
     expect_refusal(stub.m0("build"), pair, "m0 build beside mojo 9.9.9")
     expect_refusal(stub.m0("test"), pair, "m0 test beside mojo 9.9.9")
+    expect_refusal(stub.m0("check"), pair, "m0 check beside mojo 9.9.9")
     done = stub.m0("doctor", "--json")
     expect(done, 78, "m0 doctor beside mojo 9.9.9")
     doc = json.loads(done.stdout.strip().splitlines()[-1])
@@ -672,6 +703,7 @@ def run(work, whl, pin, max_pin, m0v, port, servers):
         fail("a refused build touched bin/server")
     # ...and m0 test needs none: mojo run links nothing.
     expect(real.m0("test", path=stripped), 0, "m0 test with no cc on PATH")
+    expect(real.m0("check", path=stripped), 0, "m0 check with no cc on PATH")
     if marker.exists():
         fail("a refused command ran mojo")
     print("refusals: the pair, the MAX pair, the foreign prefix, no mojo, no project, no cc -- each its sentence, 78, and nothing run")

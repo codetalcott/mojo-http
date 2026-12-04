@@ -68,6 +68,7 @@ What an application is written with, and the page that holds each piece.
 |---|---|
 | `m0 new NAME` | writes a project from the `views`, `live`, `board` or `auth` template, into `./NAME`, or into the empty current directory as `m0 new .`; needs no toolchain |
 | `m0 build` | `src/server.mojo` to `bin/server`; with the release option, a relocatable `dist/` |
+| `m0 check` | type-checks every function under `src/`, called or not; links nothing |
 | `m0 test` | runs `test/test_*.mojo`; links nothing |
 | `m0 dev` | builds, serves, rebuilds on save; swaps only after a build succeeds |
 | `m0 doctor` | the toolchain's checks, the binary's resolved configuration, and which files `m0 new` wrote differ from what this `m0` writes |

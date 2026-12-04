@@ -16,6 +16,7 @@ Always `uv run m0 …` (the project's own venv; `uvx` is for `m0 new` alone).
 
 | command | what it does | time |
 |---|---|---|
+| `uv run m0 check` | type-checks every function under `src/`, called or not; builds nothing | < 1 s with an error, 3 s without |
 | `uv run m0 test` | runs `test/test_*.mojo`; no link, no server | 2–4 s |
 | `uv run m0 build` | compiles `src/server.mojo` to `bin/server` | 10–13 s after an edit |
 | `uv run m0 dev` | builds, serves, and rebuilds when `src/` or `pyproject.toml` changes; the old server keeps serving until a build SUCCEEDS, so a syntax error costs a compiler message and not the page; `-- --port 8080` goes to the binary | a build per save |
@@ -26,10 +27,11 @@ Always `uv run m0 …` (the project's own venv; `uvx` is for `m0 new` alone).
 
 The test loop is three to five times faster than the build loop. **Put
 logic in functions a test can reach**, such as a renderer that takes values
-or a state struct with methods, and keep views thin. A test is also the
-only thing that vouches for a function nothing calls yet: in an imported
-module the compiler does not diagnose one, malformed signature included, so
-a green build says nothing about it.
+or a state struct with methods, and keep views thin. Run `m0 check` after an
+edit: in the modules `server.mojo` imports, a build does not look at a
+function nothing calls, malformed signature included, so a green build says
+nothing about one. A failing `comptime assert` is the reverse: only a build
+finds it.
 `bin/server --host 127.0.0.1 --port 8080` runs the app on this machine
 alone, as it does without `--host`;
 `--host 0.0.0.0` takes every interface, which the image sets; `--doctor`
