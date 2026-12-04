@@ -78,6 +78,51 @@ def test_non_ascii_mixed_with_metacharacters() raises:
     assert_equal(escape_html("<b>café</b>"), "&lt;b&gt;café&lt;/b&gt;")
 
 
+def _one_byte_at_a_time(b: List[UInt8]) -> List[UInt8]:
+    """The escaper as it was before it looked at eight bytes at once: the
+    rule, with nothing in it to get an offset wrong."""
+    var out = List[UInt8]()
+    for c in b:
+        if c == UInt8(ord("&")):
+            out.extend("&amp;".as_bytes())
+        elif c == UInt8(ord("<")):
+            out.extend("&lt;".as_bytes())
+        elif c == UInt8(ord(">")):
+            out.extend("&gt;".as_bytes())
+        elif c == UInt8(ord('"')):
+            out.extend("&quot;".as_bytes())
+        elif c == UInt8(ord("'")):
+            out.extend("&#x27;".as_bytes())
+        else:
+            out.append(c)
+    return out^
+
+
+def test_every_length_and_offset_matches_the_byte_loop() raises:
+    """Every length to 40 with each of the five at every offset, alone and
+    beside a second one, among bytes one away from a special character (`%`
+    is 0x25, `=` 0x3D) and bytes above 0x7F: what a word-at-a-time scan gets
+    wrong is a borrow from the byte below, or the tail."""
+    var special: List[UInt8] = [38, 60, 62, 34, 39]
+    var filler: List[UInt8] = [0x25, 0x3D, 0x61, 0xA6, 0xBC, 0x00, 0x21, 0xFF]
+    for n in range(41):
+        for at in range(n):
+            for s in special:
+                for second in range(2):
+                    var b = List[UInt8]()
+                    for i in range(n):
+                        b.append(filler[(i + at) % len(filler)])
+                    b[at] = s
+                    if second == 1 and at + 1 < n:
+                        b[at + 1] = s
+                    var got = List[UInt8]()
+                    escape_html_into(got, Span(b))
+                    assert_true(
+                        got == _one_byte_at_a_time(b),
+                        String("length ", n, ", byte ", s, " at ", at),
+                    )
+
+
 def test_into_form_appends_without_clobbering() raises:
     """The buffer form is what a page builder uses across many values."""
     var out = List[UInt8]()

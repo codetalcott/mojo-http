@@ -32,6 +32,9 @@ loop safe here — no continuation byte can collide with an ASCII value — so
 copying non-ASCII bytes verbatim is both correct and the fast path.
 """
 
+from .hashing import _load_u64
+from .json_escape import _HIGHS, _ONES
+
 
 def escape_html(s: String) -> String:
     """Escape `s` for use as HTML text or inside a quoted attribute.
@@ -53,26 +56,63 @@ def escape_html_into(mut out: List[UInt8], s: String):
     The buffer-appending form, for a caller assembling a page out of many
     values — the same reason `escape_json_string_into` exists.
     """
-    var b = s.as_bytes()
-    for i in range(len(b)):
-        var c = b[i]
-        if c == UInt8(ord("&")):
-            _append_ascii(out, "&amp;")
-        elif c == UInt8(ord("<")):
-            _append_ascii(out, "&lt;")
-        elif c == UInt8(ord(">")):
-            _append_ascii(out, "&gt;")
-        elif c == UInt8(ord('"')):
-            _append_ascii(out, "&quot;")
-        elif c == UInt8(ord("'")):
-            # `&apos;` is XML; `&#x27;` is what HTML 4 documents understand
-            # too, and every escaper settled on it for that reason.
-            _append_ascii(out, "&#x27;")
-        else:
-            # Every other byte, ASCII or UTF-8 continuation, verbatim.
-            out.append(c)
+    escape_html_into(out, s.as_bytes())
 
 
-def _append_ascii(mut out: List[UInt8], lit: String):
+def escape_html_into(mut out: List[UInt8], b: Span[UInt8, _]):
+    """The same, of bytes the caller holds: a database column read into a
+    buffer needs no String made of it.
+
+    Eight bytes with none of the five among them are copied with their
+    neighbours; a word holding one is written byte by byte.
+    """
+    var ptr = b.unsafe_ptr()
+    var n = len(b)
+    var i = 0
+    while i + 8 <= n:
+        var start = i
+        while i + 8 <= n and not _has_special(_load_u64(ptr, i)):
+            i += 8
+        if i != start:
+            out.extend(b[start:i])
+        if i + 8 <= n:
+            for k in range(i, i + 8):
+                _escape_byte(out, b[k])
+            i += 8
+    for k in range(i, n):
+        _escape_byte(out, b[k])
+
+
+def _has_special(w: UInt64) -> Bool:
+    """Whether any byte of `w` is one of the five."""
+    var m: UInt64 = 0
+    comptime for c in [ord("&"), ord("<"), ord(">"), ord('"'), ord("'")]:
+        # A byte equal to `c` is zero in `x`, and only a zero byte borrows
+        # first: the has-zero-byte test `_swar_escape_mask` uses.
+        var x = w ^ (_ONES * UInt64(c))
+        m |= (x - _ONES) & ~x
+    return m & _HIGHS != 0
+
+
+@inline(.always)
+def _escape_byte(mut out: List[UInt8], c: UInt8):
+    if c == UInt8(ord("&")):
+        _append_ascii(out, "&amp;")
+    elif c == UInt8(ord("<")):
+        _append_ascii(out, "&lt;")
+    elif c == UInt8(ord(">")):
+        _append_ascii(out, "&gt;")
+    elif c == UInt8(ord('"')):
+        _append_ascii(out, "&quot;")
+    elif c == UInt8(ord("'")):
+        # `&apos;` is XML; `&#x27;` is what HTML 4 documents understand
+        # too, and every escaper settled on it for that reason.
+        _append_ascii(out, "&#x27;")
+    else:
+        # Every other byte, ASCII or UTF-8 continuation, verbatim.
+        out.append(c)
+
+
+def _append_ascii(mut out: List[UInt8], lit: StaticString):
     for c in lit.as_bytes():
         out.append(c)

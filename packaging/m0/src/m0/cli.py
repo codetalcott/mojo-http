@@ -20,7 +20,7 @@ interpreter in it.
 import argparse
 from pathlib import Path
 
-from m0 import build, checks, dev, doctor, image, include, new, test
+from m0 import build, check, checks, dev, doctor, image, include, new, test
 
 
 def _parser():
@@ -60,6 +60,13 @@ def _parser():
         help="print the include root: the framework's source, for an editor or a reader",
     )
     p.set_defaults(run=include.run)
+
+    p = sub.add_parser(
+        "check", allow_abbrev=False,
+        help="type-check every function under src/, called or not; links nothing and "
+        "writes no binary",
+    )
+    p.set_defaults(run=check.run)
 
     p = sub.add_parser(
         "build", allow_abbrev=False,
