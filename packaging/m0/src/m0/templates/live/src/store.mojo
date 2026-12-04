@@ -20,16 +20,14 @@ this file keeps, all the framework's:
   `__M0_APP__.db` in the working directory, which the image points at its
   data volume (deploy/Dockerfile).
 
-Two workers open one file. The schema is created inside an IMMEDIATE
-transaction because `CREATE TABLE IF NOT EXISTS` reads first and upgrades
-to a write, and SQLite answers that upgrade with "database is locked" at
-once rather than through the busy handler; taking the write lock up front
-waits instead (apps/datastar_todo found this at two workers).
+To change the schema, add a step at the end of `migrate`'s list and leave the
+others as they are: each file runs the steps it has not had, once each,
+whichever worker opens it first.
 """
 
 from std.os import getenv
 
-from m0_sqlite import Connection, open, open_memory
+from m0_sqlite import Connection, migrate, open, open_memory
 
 comptime DB_ENV = "M0_DB"
 comptime DB_DEFAULT = "__M0_APP__.db"
@@ -46,14 +44,10 @@ struct KickStore(Movable):
     var db: Connection
 
     def __init__(out self, var db: Connection) raises:
-        db.begin_immediate()
-        db.execute(
-            "CREATE TABLE IF NOT EXISTS counters ("
-            "  name TEXT PRIMARY KEY,"
-            "  value INTEGER NOT NULL)"
-        )
-        db.execute("INSERT OR IGNORE INTO counters (name, value) VALUES ('kicks', 0)")
-        db.commit()
+        migrate(db, [
+            "CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL);"
+            "INSERT INTO counters (name, value) VALUES ('kicks', 0)",
+        ])
         self.db = db^
 
     @staticmethod

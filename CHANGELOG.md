@@ -22,6 +22,14 @@ default is listed under **Behaviour changes**
   - Only a field the struct's `fields` names can be sent. One the request
     leaves out keeps its value, and an unticked checkbox is told apart.
   - A misspelled field, or one of the wrong type, doesn't compile.
+- **`m0_sqlite.migrate(db, steps)`: a schema that can change** (SPEC O34).
+  - It runs the steps a file has not had, once each and in one transaction,
+    however many workers start together. `PRAGMA user_version` is the count.
+  - A step that fails undoes them all and is named. A file a newer version
+    has migrated is refused.
+  - `datastar_todo` and `m0 new --template live` make their tables with it.
+    Both had `CREATE TABLE IF NOT EXISTS`, which never adds a column to a
+    table that is there.
 - **`m0 check` type-checks every function under `src/`, called or not**
   (SPEC N58).
   - A build skips a function nothing calls in the modules `server.mojo`
