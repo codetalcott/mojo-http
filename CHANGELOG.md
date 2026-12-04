@@ -15,6 +15,13 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **`Draft[T]`: a form's fields, named once in the struct they fill**
+  (SPEC N59).
+  - It reads a sent form into the struct, says what is wrong with each field,
+    and writes the inputs again with what was typed and the same limits.
+  - Only a field the struct's `fields` names can be sent. One the request
+    leaves out keeps its value, and an unticked checkbox is told apart.
+  - A misspelled field, or one of the wrong type, doesn't compile.
 - **`m0_sqlite.migrate(db, steps)`: a schema that can change** (SPEC O34).
   - It runs the steps a file has not had, once each and in one transaction,
     however many workers start together. `PRAGMA user_version` is the count.

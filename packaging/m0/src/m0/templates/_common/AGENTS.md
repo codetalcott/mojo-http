@@ -69,6 +69,24 @@ functions in `test/test_*.mojo`; adding one needs no registration.
   (`pool-vs-application`). Move the state out (a database, the shared
   page) before raising `M0_WORKERS`.
 - `form(req)` is `None` unless the body is a urlencoded form. Check it.
+- A form of several fields, or one that edits a stored row, is a struct:
+
+  ```mojo
+  struct Task(Fields):
+      var id: Int            # not named below, so no request can set it
+      var title: String
+      var done: Bool
+
+      @staticmethod
+      def fields(mut d: Draft[Self]):
+          d.text["title"]("Title", required="Give it a title", maxlength=80)
+          d.checkbox["done"]("Done")
+  ```
+
+  `Draft[Task](f.take())` reads a new one and `Draft(f.take(), stored^)` a
+  change. Save `d.value` when `d.ok()`; otherwise render `d` again, which
+  keeps what was typed: `c.label`, `c.input()` and `c.error` for each `c` in
+  `d.controls`. Also `textarea`, `number` and `select`.
 - `reply.html(body)`, `reply.json(status, text, body)`, `reply.redirect(status,
   url)`, `reply.no_content()`, and `reply.problem(status, title, detail,
   instance)`, which takes all four: `instance` is the request's path.

@@ -96,7 +96,8 @@ so a missing form cannot be read as an empty one. The `Form` keeps every
 value of a repeated key; `first("title")` is the usual read. htmx and
 Datastar both send a DELETE's fields in the query string, which
 `parse_form(req.uri.query_string)` reads into the same `Form`. Multipart
-is not parsed.
+is not parsed. For more than a field or two, see
+[A form's fields](#a-forms-fields).
 
 A view answers with an `HTTPResponse`, and `reply` builds the usual ones:
 
@@ -112,6 +113,58 @@ A view answers with an `HTTPResponse`, and `reply` builds the usual ones:
 `reply.problem` is for a route no browser swaps; how an error reaches a
 person depends on the library ([Vocabularies](#vocabularies)).
 `reply.param_int(s)` reads a `:id` capture, -1 for anything but a number.
+
+## A form's fields
+
+A struct says once what its form holds. `Draft` reads a form into it, says
+what is wrong, and writes the inputs again with what was typed:
+
+```mojo
+struct Task(Fields):
+    var id: Int              # not named below, so no request can set it
+    var title: String
+    var hours: Int
+    var done: Bool
+
+    @staticmethod
+    def fields(mut d: Draft[Self]):
+        d.text["title"]("Title", required="Give it a title", maxlength=80)
+        d.number["hours"]("Hours", 1, 60)
+        d.checkbox["done"]("Done")
+
+# in the view that saves
+var d = Draft(f.take(), stored^)         # or Draft[Task](f.take()) for a new one
+if d.ok() and store.title_taken(d.value.title):
+    d["title"].error = "There is one already"
+if not d.ok():
+    return page_or_fragment(req, render_form(d), Site("task"), 422, "Unprocessable Content")
+store.save(d.value)
+
+# in render_form, which a GET calls with Draft(stored^) or Draft[Task]()
+for c in d.controls:                     # or d["title"], to place one yourself
+    out += el("label", "", text(c.label), c.input()) + el("p", "", text(c.error))
+```
+
+| method | fills | arguments |
+|---|---|---|
+| `text`, `textarea` | a `String` | `required=` (the message), `maxlength=` |
+| `number` | an `Int` | `min`, `max` |
+| `checkbox` | a `Bool` | |
+| `select` | a `String` | `options`, `required=` |
+
+Each also takes `name=`, for a field that is sent under another name.
+`input()` takes more attributes: `c.input(attr("type", "email"))`.
+
+- **A field the request leaves out keeps its value**, so an agent can send
+  only what it changes. A browser leaves out an unticked checkbox, and
+  `input()` writes the hidden field that tells the two apart. Write a
+  checkbox with `input()`, or add that field yourself.
+- A field the struct doesn't have, or of the wrong type, doesn't compile.
+  `m0 check` can't see it; a build does.
+- What `fields` doesn't name is read from `d.form`: `d.form.all("tag")` for a
+  group of checkboxes.
+- There is no optional number, date or file, and the built-in messages are in
+  English. Set `d["hours"].error` for another.
 
 ## Fragments
 
@@ -576,7 +629,7 @@ The view starts the way every write does: the session, then
 A template engine, middleware, named route parameters, multipart parsing, a
 session store and a password KDF. Each is a row of
 [Decisions](DECISIONS.md) with the condition that would retire it. For an
-application that needs an ORM, an admin and a form library, Django behind
+application that needs an ORM and an admin, Django behind
 [m0serve](RUNNING.md) is the answer, and [the ramp](MOJO_RAMP.md) is how
 the two share a process.
 

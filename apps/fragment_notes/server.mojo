@@ -40,10 +40,14 @@ of those lifts, and the smoke has not changed:
   no edit form, so those slots are empty and register nothing.
 
 - **the form is parsed once, by the framework.** `form(req)` is an
-  ordered multimap — `f.all("tag")` is every ticked checkbox — and is
+  ordered multimap — `d.form.all("tag")` is every ticked checkbox — and is
   None for any content type but the form's, so a JSON body posted here
   is refused rather than read as a field named after itself, and the
   check cannot be forgotten.
+- **a field is written down once.** `NewNote.fields` names the title and the
+  body with their limits. `Draft` checks what was sent against them and
+  writes the same inputs back, so a refused note returns as it was typed,
+  with the message beside it.
 - **the guard is an early return.** There is no middleware (D3): a view
   that needs a session calls `store.login.session_of(req)` on its first
   line and returns `_refuse(req, verdict)` when it is not ok. A write view
@@ -85,7 +89,9 @@ What the app promises on the wire, and the gate asserts:
                          whole document otherwise — and `Vary` naming
                          every header that decision reads on both
     POST /notes          a urlencoded form: `title`, `body`, `tag` repeated
-                         once per ticked checkbox, and `csrf`; answers the list
+                         once per ticked checkbox, and `csrf`; answers the
+                         list, as a 400 with the form still filled in when
+                         the title is empty
     GET  /notes/:id      one note, page or fragment the same way
     DELETE /notes/:id    removes it, answers the list; needs the token,
                          as an `X-CSRF-Token` HEADER — a DELETE has no body
@@ -122,6 +128,8 @@ from m0_host.flags import host_config
 
 from m0_http import reply
 from m0_http import (
+    Draft,
+    Fields,
     Fragment,
     Html,
     Htmx,
@@ -211,6 +219,19 @@ def notes_login() raises -> Login:
 
 
 # --- state --------------------------------------------------------------------
+
+
+struct NewNote(Fields):
+    """A note as the form has it. The tags are a group of checkboxes under one
+    name, which `create` reads from the form itself."""
+
+    var title: String
+    var body: String
+
+    @staticmethod
+    def fields(mut d: Draft[Self]):
+        d.text["title"]("title", required="a note needs a title")
+        d.textarea["body"]("body")
 
 
 struct NoteStore(ViewState):
@@ -360,8 +381,11 @@ def render_login(error: String) raises -> String:
     return f^.finish()
 
 
-def render_list(store: NoteStore, subject: String, csrf: String) raises -> String:
-    """The `notes` fragment: the form, then every note with its actions.
+def render_list(
+    store: NoteStore, subject: String, csrf: String, d: Draft[NewNote] = Draft[NewNote]()
+) raises -> String:
+    """The `notes` fragment: the form, as `d` has it, then every note with its
+    actions.
 
     Written in the expression tier — an element per expression, the
     escaping named at each hole (`text` for data, `attr` for a value, a
@@ -377,13 +401,21 @@ def render_list(store: NoteStore, subject: String, csrf: String) raises -> Strin
     all and sends the token as a header.
     """
     var f = Frag(NOTES_ID)
+    var ticked = d.form.all("tag")
     var boxes = String()
     for tag in ["work", "home", "later"]:
-        boxes += el("label", "", void("input", attr("type", "checkbox") + attr("name", "tag") + attr("value", tag)), text(String(" ", tag))) + " "
+        var box = attr("type", "checkbox") + attr("name", "tag") + attr("value", tag)
+        if tag in ticked:
+            box += flag("checked")
+        boxes += el("label", "", void("input", box), text(String(" ", tag))) + " "
+    var fields = String()
+    for c in d.controls:
+        fields += c.input(attr("placeholder", c.label))
+        if c.error.byte_length() > 0:
+            fields += el("p", attr("class", "error"), text(c.error))
     f.raw(f.el("form", "post", NOTES, "",
         csrf_input(csrf),
-        void("input", attr("name", "title") + attr("placeholder", "title") + flag("required")),
-        el("textarea", attr("name", "body") + attr("placeholder", "body")),
+        fields,
         el("div", "", boxes),
         el("button", "", "Add"),
     ))
@@ -559,13 +591,16 @@ def create(
     var refused = csrf_refusal(req, maybe, session, NOTES)
     if refused:
         return refused.take()
-    var f = maybe.take()
-    var title = f.first("title")
-    if title.byte_length() == 0:
-        return reply.problem(
-            400, "Invalid Note", 'the form must carry a non-empty "title"', NOTES
-        )
-    store.add(title, f.first("body"), f.all("tag"))
+    var d = Draft[NewNote](maybe.take())
+    if not d.ok():
+        return no_store(page_or_fragment(
+            req,
+            render_list(store, session.subject, session.csrf, d),
+            Site("notes"),
+            400,
+            String("Bad Request"),
+        ))
+    store.add(d.value.title, d.value.body, d.form.all("tag"))
     return no_store(page_or_fragment(
         req, render_list(store, session.subject, session.csrf), Site("notes")
     ))
