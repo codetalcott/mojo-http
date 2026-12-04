@@ -60,6 +60,10 @@ takes every interface.
   that names them, read by `Draft[Task](f.take())`. Save it when `d.ok()`,
   else render `d` again: `c.input()` and `c.error` for each `c` in
   `d.controls`.
+- An agent calls a route as a tool, at `POST /mcp`, once the table says
+  `v.tool("find_tasks", "Find tasks by title", "GET", TASKS, "q")`, or
+  `v.tool[Task](name, about, "POST", TASKS)` for a view that reads a
+  `Draft[Task]`. The view doesn't change.
 - `void("input", attrs)` writes a void element; `el` closes its tag.
   `text(x)` and `attr(name, x)` escape; a bare string does not.
 - `Fragment[Htmx]` or `Fragment[Datastar]` writes the swap attributes from

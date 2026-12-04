@@ -208,6 +208,20 @@ def has_json_field(body: String, field: String) -> Bool:
     return _find_value_start(body, field) != -1
 
 
+def parse_json_raw(body: String, field: String) -> Optional[String]:
+    """Top-level `field` as the JSON it was written in, whatever its type: an
+    object to read the fields of in turn, or a value to send back as it came.
+    None if it is absent or never ends."""
+    var start = _find_value_start(body, field)
+    if start == -1:
+        return None
+    var bytes = body.as_bytes()
+    var end = _skip_value(bytes, len(bytes), start)
+    if end == -1:
+        return None
+    return String(unsafe_from_utf8=bytes[start:end])
+
+
 def parse_json_string(body: String, field: String) -> Optional[String]:
     """Top-level `field` as a string, or None if it is not one.
 

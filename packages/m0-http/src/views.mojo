@@ -169,8 +169,10 @@ from m0_server.header import HeaderKey
 from m0_server.http import HTTPRequest, HTTPResponse
 from m0_server.service import HTTPService
 
+from .draft import Draft, Fields, text_control
 from .reply import empty, problem
-from .router import Mount, Router, _list_contains
+from .router import Mount, Router, _list_contains, reverse
+from .tools import MCP_PATH, Tool, answer_tools
 
 
 comptime RESOURCE_NEW = "/new"
@@ -191,6 +193,8 @@ comptime LOOP_READ: UInt8 = 1
 loop instance's state borrowed, by a host whose loop handler holds it."""
 comptime LOOP_WRITE: UInt8 = 2
 """An `add_write(..., on_loop=True)` view: the same, state `mut`."""
+comptime LOOP_TOOLS: UInt8 = 3
+"""`POST /mcp`, when the route of one of its tools is a loop route."""
 
 
 struct Views[S: Movable]:
@@ -275,6 +279,8 @@ struct Views[S: Movable]:
     `on_loop`: the views a pool thread answers with a state of its own
     (`pool_state_routes`)."""
 
+    var _tools: List[Tool]
+
     var mount: Mount
     """Where this table is mounted; every pattern registers under it."""
 
@@ -291,6 +297,7 @@ struct Views[S: Movable]:
         self._loop_slot = List[Int32]()
         self._not_found = None
         self._pool_routes = List[String]()
+        self._tools = List[Tool]()
 
     def add_read(
         mut self,
@@ -389,6 +396,36 @@ struct Views[S: Movable]:
         if delete:
             self.add_write("DELETE", item, delete.value())
 
+    def tool(mut self, name: String, about: String, method: String, pattern: String, *arguments: String) raises:
+        """Let an agent call a route that is already in the table, over MCP at
+        `POST /mcp` (`tools.mojo`). `arguments` are the fields its view reads
+        from the query or the form, the pattern's captures being arguments
+        without being named."""
+        self._add_tool(Tool(name, about, method, self.mount.join(pattern), [text_control(a) for a in arguments]))
+
+    def tool[T: Fields](mut self, name: String, about: String, method: String, pattern: String) raises:
+        """The same for a view that reads a `Draft[T]`: the arguments, and
+        what each may be, are what `T.fields` says of a form."""
+        self._add_tool(Tool(name, about, method, self.mount.join(pattern), Draft[T]().controls.copy()))
+
+    def _add_tool(mut self, var tool: Tool) raises:
+        # What a URL would escape is what a client refuses in a name.
+        if reverse("/:name", [tool.name]) != "/" + tool.name or tool.name in [t.name for t in self._tools]:
+            raise Error("a tool needs a name of its own, of letters, digits, `_` and `-`: `", tool.name, "`")
+        var on_loop = self._loop_router.match(tool.method, tool.pattern).matched
+        if not on_loop and not self._router.match(tool.method, tool.pattern).matched:
+            raise Error("the tool `", tool.name, "` needs a route first: ", tool.method, " ", tool.pattern)
+        var path = self.mount.join(MCP_PATH)
+        if len(self._tools) == 0:
+            if self._router.match("POST", path).matched:
+                raise Error("tools are answered at POST ", path, ", which has a view")
+            self._router.add("POST", path, len(self._is_read))
+            self._is_read.append(False)
+            self._slot.append(-1)
+        if on_loop and not self._loop_router.match("POST", path).matched:
+            self._place_on_loop("POST", MCP_PATH, LOOP_TOOLS, -1)
+        self._tools.append(tool^)
+
     def _place_on_loop(mut self, method: String, pattern: String, kind: UInt8, slot: Int):
         """Register the route in the loop router too, naming which table
         and slot its view lives in."""
@@ -456,6 +493,11 @@ struct Views[S: Movable]:
         if kind == LOOP_STATELESS:
             return self._loops[slot](req, m.params)
         try:
+            if kind == LOOP_TOOLS:
+                def run(call: HTTPRequest) raises {imm self, mut state} -> Optional[HTTPResponse]:
+                    return self.answer_on_loop(call, state)
+
+                return answer_tools(self._tools, req, run)
             if kind == LOOP_READ:
                 return self._reads[slot](req, m.params, state)
             return self._writes[slot](req, m.params, state)
@@ -505,7 +547,7 @@ struct Views[S: Movable]:
         self._not_found = view
 
     def route_count(self) -> Int:
-        """How many routes are registered. One per `add_read`/`add_write`."""
+        """How many routes are registered: each view's, and one for all the tools."""
         return len(self._is_read)
 
     def loop_route_count(self) -> Int:
@@ -529,6 +571,12 @@ struct Views[S: Movable]:
 
         if m.matched:
             var slot = Int(self._slot[m.handler_id])
+            if slot < 0:
+                def run(call: HTTPRequest) raises {imm self, mut state} -> Optional[HTTPResponse]:
+                    return self.dispatch(call, state)
+
+                var answer = answer_tools(self._tools, req, run)
+                return answer.take()
             if self._is_read[m.handler_id]:
                 return self._reads[slot](req, m.params, state)
             return self._writes[slot](req, m.params, state)

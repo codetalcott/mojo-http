@@ -55,6 +55,7 @@ What an application is written with, and the page that holds each piece.
 | `serve[H, P](config)`, `AppHandler`, `ViewsApp[S]`, `Producer`, `HostContext` | `main`, the handler built per worker, work on a cadence | [The host](MOJO_HOST.md) |
 | `Views[S]`: `add_read`, `add_write`, `add_loop`, `resource` | the table of views, each a free function | [Views](MOJO_VIEWS.md#views) |
 | `Draft[T]`, `Fields` | a form's fields, named once in the struct they fill | [A form's fields](MOJO_VIEWS.md#a-forms-fields) |
+| `Views.tool` | a route an agent can call, over MCP | [An agent's tools](MOJO_VIEWS.md#an-agents-tools) |
 | `form(req)`, `reply` | a urlencoded form; `html`, `json`, `redirect`, `no_content`, `problem` | [Views](MOJO_VIEWS.md#views) |
 | `Fragment[Htmx]`, `Fragment[Datastar]`, `Html`, `el`, `void`, `attr`, `text` | rendering, with the swap attributes generated from the fragment's id | [Fragments](MOJO_VIEWS.md#fragments) |
 | `page_or_fragment`, `PageShell` | a document or the bare fragment from one view | [A page or a fragment](MOJO_VIEWS.md#a-page-or-a-fragment) |
