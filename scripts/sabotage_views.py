@@ -26,6 +26,10 @@ have read as a pass.
 The fourth closes the other direction — the two tables must not accept
 each other's views, or the split is a naming convention rather than a
 type.
+
+A form's fields are the same kind of claim (SPEC N59): one the struct does
+not have, or that the control cannot fill, must fail, and the compiler must
+say which. The control is the form written right.
 """
 
 import shutil
@@ -75,6 +79,32 @@ CASES = [
     ("a mut view registered as a read", "mut ", "    st.n += 1", "add_read", False),
 ]
 
+FORM = """
+from m0_http import Draft, Fields
+
+
+struct Task(Fields):
+    var title: String
+    var hours: Int
+
+    @staticmethod
+    def fields(mut d: Draft[Self]):
+        d.text["title"]("Title")
+        {field}("Hours", 1, 60)
+
+
+def main() raises:
+    print({read}.label)
+"""
+
+FORM_CASES = [
+    # label, the field, what a page reads, what the compiler must say
+    ("a form whose fields the struct has", 'd.number["hours"]', 'Draft[Task]()["hours"]', ""),
+    ("a field the struct doesn't have", 'd.number["huors"]', 'Draft[Task]()["hours"]', "Task has no field `huors`"),
+    ("a number read into a String", 'd.number["title"]', 'Draft[Task]()["hours"]', "`title` is not an Int"),
+    ("a page that misspells a field", 'd.number["hours"]', 'Draft[Task]()["huors"]', "Task has no field `huors`"),
+]
+
 
 def compile_case(source: str, out_dir: Path, name: str) -> tuple[bool, str]:
     src = out_dir / f"{name}.mojo"
@@ -112,10 +142,20 @@ def main() -> int:
                     print(f"            {first}")
                 failures.append(label)
 
+        for i, (label, field, read, says) in enumerate(FORM_CASES):
+            ok, err = compile_case(FORM.format(field=field, read=read), out, f"form{i}")
+            if ok == (not says) and says in err:
+                print(f"  ok        {label} -> {'refused, saying so' if says else 'compiles'}")
+            else:
+                print(f"  MISMATCH  {label} -> {'compiles' if ok else 'refused'}, expected "
+                      f"{says if says else 'to compile'!r}")
+                print(f"            {err.strip()[:300]}")
+                failures.append(label)
+
     if failures:
-        print(f"sabotage-views: FAIL ({len(failures)} of {len(CASES)})")
+        print(f"sabotage-views: FAIL ({len(failures)} of {len(CASES) + len(FORM_CASES)})")
         return 1
-    print("sabotage-views: a reading view cannot write, and a writing one can")
+    print("sabotage-views: a reading view cannot write, and a form names only fields its struct has")
     return 0
 
 

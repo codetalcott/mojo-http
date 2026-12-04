@@ -15,6 +15,13 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **`Draft[T]`: a form's fields, named once in the struct they fill**
+  (SPEC N59).
+  - It reads a sent form into the struct, says what is wrong with each field,
+    and writes the inputs again with what was typed and the same limits.
+  - Only a field the struct's `fields` names can be sent. One the request
+    leaves out keeps its value, and an unticked checkbox is told apart.
+  - A misspelled field, or one of the wrong type, doesn't compile.
 - **`m0 check` type-checks every function under `src/`, called or not**
   (SPEC N58).
   - A build skips a function nothing calls in the modules `server.mojo`

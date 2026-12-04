@@ -56,6 +56,10 @@ takes every interface.
 - `form(req)` is `Optional`: `None` unless the body is urlencoded.
   `var f = form(req)`, then `if not f:` refuses, then
   `f.take().first("text")` reads a field.
+- A form of several fields is a struct: `struct Task(Fields)` with a `fields`
+  that names them, read by `Draft[Task](f.take())`. Save it when `d.ok()`,
+  else render `d` again: `c.input()` and `c.error` for each `c` in
+  `d.controls`.
 - `void("input", attrs)` writes a void element; `el` closes its tag.
   `text(x)` and `attr(name, x)` escape; a bare string does not.
 - `Fragment[Htmx]` or `Fragment[Datastar]` writes the swap attributes from
