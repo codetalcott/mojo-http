@@ -100,8 +100,9 @@ struct Connection(Movable):
     """
 
     var _handle: Int
-    var _lib: SqliteLib
+    # Before the library: fields go in this order, and closing calls into it.
     var _db: Optional[ArcPointer[OpenDatabase]]
+    var _lib: SqliteLib
 
     def __init__(out self, path: String, flags: Int) raises:
         """Open a database with explicit flags.
