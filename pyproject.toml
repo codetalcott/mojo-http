@@ -1382,7 +1382,7 @@ mojo run -I packages/m0-core/ -I packages/m0-http/ -I packages/m0-sqlite/ apps/t
 # controls, because a stale .mojoc fails every case and would read as a
 # pass without them.
 [tool.poe.tasks.sabotage-views]
-help = "A reading view must not compile if it writes"
+help = "A reading view must not compile if it writes, nor a form that names a field its struct lacks"
 cmd = "python3 scripts/sabotage_views.py"
 deps = ["build-core", "build-http"]
 
@@ -10690,8 +10690,12 @@ grep -q '<h1>Café au lait</h1>' "$out/page.html" || fail "the pushed URL $href 
 # A form with no title is refused too.
 code=$(curl -s -o /dev/null -w '%{http_code}' -b "$out/jar.txt" -H 'Content-Type: application/json' -d 'title=json' $B/notes)
 [ "$code" = "400" ] || fail "expected 400 for a body declared application/json, got $code"
-code=$(curl -s -o /dev/null -w '%{http_code}' -b "$out/jar.txt" -d "csrf=$CSRF&title=&body=b" $B/notes)
+code=$(curl -s -o "$out/frag.html" -w '%{http_code}' -b "$out/jar.txt" -H 'HX-Request: true' -d "csrf=$CSRF&title=&body=as+typed&tag=home" $B/notes)
 [ "$code" = "400" ] || fail "expected 400 for an empty title, got $code"
+# N59: the form comes back with what was typed, and says what is wrong.
+grep -q 'a note needs a title' "$out/frag.html" || fail 'a refused note did not say why'
+grep -q '>as typed</textarea>' "$out/frag.html" || fail 'a refused note lost what was typed'
+grep -q 'value="home" checked' "$out/frag.html" || fail 'a refused note lost its ticked tag'
 curl -s -b "$out/jar.txt" -H 'HX-Request: true' $B/notes -o "$out/frag.html"
 grep -q 'json' "$out/frag.html" && fail 'a refused body still created a note'
 # Two notes were created above; a refused one must not have become a third.
@@ -10816,6 +10820,7 @@ python3 scripts/emit.py --covers N18 --task smoke-fragment-notes
 python3 scripts/emit.py --covers N37 --task smoke-fragment-notes
 python3 scripts/emit.py --covers N43 --task smoke-fragment-notes
 python3 scripts/emit.py --covers N44 --task smoke-fragment-notes
+python3 scripts/emit.py --covers N59 --task smoke-fragment-notes
 """
 
 # A resource over a SQLite table (SPEC N46-N48): `Views.resource`'s routes

@@ -3346,6 +3346,14 @@
       "evidence": "`Smoke test the m0 wheel` (every PR) \u2014 in the project outside the tree: green on `apps/fragment_notes` and a module tree beside it; a misspelled method in a function nothing calls, in a module nothing imports, is exit 1 naming `src/uncalled.mojo` and its line and no temporary path, with `bin/server`'s hash unchanged; run with the stub `mojo` first on `PATH`, marker absent; refused with the pair's sentence beside mojo 9.9.9; and green with no `cc` on `PATH`. Seconds are recorded, never gated"
     },
     {
+      "id": "N59",
+      "section": "N",
+      "category": "N. Writing an application in Mojo",
+      "capability": "A form's fields are named once, in the struct they fill: `Draft[T]` reads a sent form into a `T` whose `fields` names each one, checks it, and writes its input again with what was typed and the same limits as attributes. A member `fields` doesn't name can't be sent; a field the request leaves out keeps its value, and an unticked checkbox is told apart by the hidden field `input()` writes before it. A field the struct lacks, or of another type, is a compile error naming it",
+      "status": "verified",
+      "evidence": "`test_draft.mojo:test_a_stored_checkbox_can_be_unticked` (every PR) \u2014 beside it the fifteen cases of `test_draft.mojo`, wrong numbers and bytes that are not UTF-8 among them; `sabotage-views` compiles the form written right and three written wrong, and checks what the compiler says; `smoke-fragment-notes` posts a note with no title and gets the form back, filled in. Driven once in Chromium and WebKit (playwright 1.64.1, macOS, 2026-12-04): a stored box unticks, an unchanged form saves the same values, and a text that opens with a blank line keeps it"
+    },
+    {
       "id": "O1",
       "section": "O",
       "category": "O. Storage packages",
