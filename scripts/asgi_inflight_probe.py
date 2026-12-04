@@ -24,14 +24,15 @@ gone, and the caller bounds the exit.
 
 `blocked` (L44): the application blocks its own asyncio loop for 5 s
 (`/block`, a `time.sleep` in an `async def`), so the executor stops reading
-its submit channel, and a request arrives on each of N-1 open connections
-half a millisecond apart, so each loop pass submits one or two and the
-channel fills with one-job datagrams. Where N is more than the channel holds
-the loop's submits are refused. Over the block the server's own CPU time
-(M0_PID) must stay under `BLOCKED_CPU_LIMIT` of one core, and the health
-path must answer; afterwards every request is answered. The caller checks
-the log for the refusal's line, which is what says the run reached the
-path at all.
+its submit channel, and a request arrives on each of N-1 open connections,
+each sent once the loop has answered a health request sent behind the one
+before. A pass submits what it read as one datagram, so every datagram holds
+one job and N-1 of them fill the channel whatever the machine's speed. Where N
+is more than the channel holds the loop's submits are refused. Over the block
+the server's own CPU time (M0_PID) must stay under `BLOCKED_CPU_LIMIT` of one
+core, and the health path must answer; afterwards every request is answered.
+The caller checks the log for the refusal's line, which is what says the run
+reached the path at all.
 """
 
 import http.client
@@ -153,15 +154,16 @@ def blocked():
     began = time.monotonic()
     socks[0].sendall(b"GET /block?ms=%d HTTP/1.1\r\nHost: probe\r\n\r\n" % BLOCK_MS)
     time.sleep(0.1)
-    # Half a millisecond apart by the clock, spun for rather than slept:
-    # `time.sleep(0.0005)` slept about 4 ms on the macOS CI runner, so the
-    # 2599 sends took 11.1 s and left nothing of the block to measure.
-    due = time.perf_counter()
+    # One at a time, by the loop's own word. Half a millisecond apart by the
+    # clock was one or two a pass on a fast machine and more on a slow one:
+    # on 2026-12-04 the macOS runner's 2599 requests made fewer than the 2048
+    # datagrams its channel holds, twice, and nothing was refused.
+    loop = http.client.HTTPConnection("127.0.0.1", PORT, timeout=10)
     for s in socks[1:]:
         s.sendall(get_root)
-        due += 0.0005
-        while time.perf_counter() < due:
-            pass
+        loop.request("GET", "/health")
+        loop.getresponse().read()
+    loop.close()
     sent = time.monotonic()
     w0, w1 = sent + 0.2, began + BLOCK_MS / 1000.0 - 0.3
     if w1 - w0 < 1.0:
