@@ -1,0 +1,16 @@
+package main
+
+import "strconv"
+
+type Task struct {
+	ID    int
+	Title string
+}
+
+templ Tasks(tasks []Task) {
+	<ul id="tasks">
+		for _, t := range tasks {
+			<li id={ "t" + strconv.Itoa(t.ID) }>{ t.Title }</li>
+		}
+	</ul>
+}

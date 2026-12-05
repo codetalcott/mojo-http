@@ -36,6 +36,7 @@ from m0_server.offload import OffloadPool
 from m0_server.ring import atomic_at
 from m0_http.config import AppConfig
 from m0_http.mojo_pool import MojoPool, PoolContext
+from m0_http.live import LIVE_WAKE
 from m0_http.views import Views
 from m0_http.multiworker import SharedAtomics, shared_fetch_add, shared_load
 from m0_http.parallel_runtime import PARALLEL_RUNTIME_IMAGE, parallel_runtime_linked
@@ -770,6 +771,88 @@ def test_a_stop_stamped_by_the_loop_shortens_the_join() raises:
     var took_ms = (perf_counter_ns() - t0) // 1_000_000
     assert_equal(left, 1, "the step should still be running")
     assert_true(took_ms < 500, String("the join waited ", took_ms, " ms, not the ~100 left"))
+
+
+struct Shelf(ViewState):
+    """One title, a live page of it, and the POST that renames it."""
+
+    var title: String
+
+    def __init__(out self):
+        self.title = "first"
+
+    @staticmethod
+    def make(ctx: HostContext) raises -> Self:
+        return Shelf()
+
+    @staticmethod
+    def urls() raises -> Views[Self]:
+        var v = Views[Shelf]()
+        v.add_read("GET", "/shelf", _shelf)
+        v.add_write("POST", "/shelf", _rename)
+        v.live("/shelf")
+        return v^
+
+
+def _shelf(req: HTTPRequest, params: List[String], s: Shelf) raises -> HTTPResponse:
+    return OK(String('<p id="shelf">', s.title, "</p>"))
+
+
+def _rename(req: HTTPRequest, params: List[String], mut s: Shelf) raises -> HTTPResponse:
+    s.title = String(from_utf8_lossy=Span(req.body_raw))
+    return OK("renamed")
+
+
+def test_a_write_on_any_thread_reaches_every_loops_live_pages() raises:
+    """A GET for a live route that takes only `text/event-stream` opens on
+    the loop; a write handled there marks its pages to be asked for again
+    and wakes the other loop, and one on a pool thread wakes every loop. The
+    loop asks at its pass's end, and drains the new page to the tab.
+
+    covers: N62
+    """
+    var page = _page(1)
+    var ctx = _ctx(2, page)
+    var app = ViewsApp[Shelf].make(ctx)
+    var open = _get("/shelf")
+    open.headers["accept"] = "text/event-stream"
+    open.slot_id = 2
+    var opened = app.before_request(open)
+    var stream = opened.take()
+    assert_true(stream.sse_streaming)
+    assert_true("first" in String(from_utf8_lossy=Span(stream.body_raw)))
+    assert_true(app.sse_is_streaming(2))
+
+    _ = app.func(_get("/shelf"))
+    assert_false(app.live.pending(), "a GET woke the pages")
+    assert_equal(len(drain_bus_channel(ctx.bus.read_fd(1))), 0)
+
+    var rename = HTTPRequest(URI.parse("http://127.0.0.1/shelf"), method="POST", body=List[UInt8](String("second").as_bytes()))
+    _ = app.func(rename)
+    assert_true(app.live.pending())
+    var woken = drain_bus_channel(ctx.bus.read_fd(1))
+    assert_equal(len(woken), 1)
+    assert_equal(woken[0].url, LIVE_WAKE)
+    assert_equal(len(drain_bus_channel(ctx.bus.read_fd(0))), 0)
+
+    var slots = List[Int]()
+    assert_true(app.take_ready_streams(slots))
+    assert_equal(slots, [2])
+    assert_true("second" in String(from_utf8_lossy=Span(app.sse_drain_slot(2))))
+    assert_equal(len(app.sse_drain_slot(2)), 0)
+
+    var ctx_ptr = Pointer(to=ctx)
+    var addr = Pointer(to=ctx_ptr).unsafe_bitcast[Int]()[]
+    var lane = PoolLane[ViewsApp[Shelf]].make(PoolContext(0, addr))
+    _ = lane.func(rename)
+    assert_equal(len(drain_bus_channel(ctx.bus.read_fd(0))), 1)
+    assert_equal(len(drain_bus_channel(ctx.bus.read_fd(1))), 1)
+    app.sse_peer_frame(LIVE_WAKE, 0, List[UInt8]())
+    assert_true(app.live.pending())
+
+    app.sse_slot_disconnected(2)
+    assert_false(app.sse_is_streaming(2))
+    _ = ctx
 
 
 def main() raises:

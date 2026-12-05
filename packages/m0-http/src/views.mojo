@@ -281,6 +281,8 @@ struct Views[S: Movable]:
 
     var _tools: List[Tool]
 
+    var _live: Router
+
     var mount: Mount
     """Where this table is mounted; every pattern registers under it."""
 
@@ -298,6 +300,7 @@ struct Views[S: Movable]:
         self._not_found = None
         self._pool_routes = List[String]()
         self._tools = List[Tool]()
+        self._live = Router()
 
     def add_read(
         mut self,
@@ -395,6 +398,16 @@ struct Views[S: Movable]:
             self.add_write("POST", item_edit, update.value())
         if delete:
             self.add_write("DELETE", item, delete.value())
+
+    def live(mut self, pattern: String):
+        """Keep an open page of this `GET` route up to date (`live.mojo`)."""
+        self._live.add("GET", self.mount.join(pattern), 0)
+
+    def has_live(self) -> Bool:
+        return self._live.route_count() > 0
+
+    def is_live(self, path: String) -> Bool:
+        return self._live.match("GET", path).matched
 
     def tool(mut self, name: String, about: String, method: String, pattern: String, *arguments: String) raises:
         """Let an agent call a route that is already in the table, over MCP at
@@ -570,6 +583,20 @@ struct Views[S: Movable]:
         var m = self._router.match(req.method, path)
 
         if m.matched:
+            if (
+                req.method == "GET"
+                and self.has_live()
+                and req.headers.value_equals_ignore_case(HeaderKey.ACCEPT, "text/event-stream")
+                and self.is_live(path)
+            ):
+                # `m0_host`'s `ViewsApp` opens the stream before dispatch; a
+                # page answered here instead would be fetched again forever.
+                return problem(
+                    501,
+                    String("Not Implemented"),
+                    String("a live page is served by m0_host's ViewsApp, which this server isn't"),
+                    path,
+                )
             var slot = Int(self._slot[m.handler_id])
             if slot < 0:
                 def run(call: HTTPRequest) raises {imm self, mut state} -> Optional[HTTPResponse]:

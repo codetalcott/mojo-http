@@ -15,6 +15,18 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **A page can follow the data while it is open** (SPEC N62).
+  - `v.live(TASKS)` after the page's GET route, and
+    `attr("data-init", LIVE_INIT)` in its shell. Views don't change.
+  - After any write, each open page's view runs again, once for the tabs that
+    sent the same request, and goes to them if it changed. A tab is sent only
+    the newest page.
+  - With 1,000 tabs and ten writes a second on an M4, it used 0.084 times the
+    CPU of Go with Datastar's SDK used as its examples use it. Go that renders
+    only the page a write touched used 0.14 times m0's (2026-12-05,
+    `experiments/live-pages/`).
+  - Datastar only, and only under `ViewsApp`. A write by another program
+    reaches no tab.
 - **An agent can call an application's routes as tools** (SPEC N61).
   - `v.tool("find_tasks", "Find tasks by title", "GET", TASKS, "q")` after the
     route is the whole of it. The table answers MCP at `POST /mcp`, and the

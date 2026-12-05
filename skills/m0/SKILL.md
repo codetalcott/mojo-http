@@ -64,6 +64,10 @@ takes every interface.
   `v.tool("find_tasks", "Find tasks by title", "GET", TASKS, "q")`, or
   `v.tool[Task](name, about, "POST", TASKS)` for a view that reads a
   `Draft[Task]`. The view doesn't change.
+- A page follows the data once `v.live(TASKS)` marks its GET route and its
+  shell's body carries `attr("data-init", LIVE_INIT)`. After any write every
+  open page is asked for again and sent if it changed. The fragment's root
+  needs an `id`; a write by another program reaches no tab.
 - `void("input", attrs)` writes a void element; `el` closes its tag.
   `text(x)` and `attr(name, x)` escape; a bare string does not.
 - `Fragment[Htmx]` or `Fragment[Datastar]` writes the swap attributes from

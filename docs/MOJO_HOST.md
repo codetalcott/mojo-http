@@ -49,6 +49,13 @@ header, so a stream here is opened on the loop with a `DatastarStream` or
 a `Feed`. A handler of the application's own, `live`'s among them,
 answers what it returns.
 
+`ViewsApp` also opens the streams of the routes its table marks live
+(`v.live`, [A live page](MOJO_VIEWS.md#a-live-page)) itself: their slots
+are drained before the state's, a write it answers wakes every loop over
+the bus, and the loop asks for those pages again at the end of each pass.
+With live routes and no stream of the state's own, it answers
+`take_ready_streams` True by itself.
+
 **`P: Producer`** is work on a cadence, off the event loop: `make(ctx)`, and
 `step(mut self, mut out: Publisher) -> Int`, which returns the nanoseconds
 until the next step. One producer runs, on a thread of worker 0, and

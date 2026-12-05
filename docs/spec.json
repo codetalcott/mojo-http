@@ -3370,6 +3370,14 @@
       "evidence": "`test_tools.mojo:test_a_call_reaches_the_view_as_a_request` (every PR) \u2014 with the ten cases after it, each refusal and status among them. Driven once (Apple M4, macOS, 2026-12-04): the official TypeScript client 2.4.0 listed and called a tool in each era; Claude Code with Haiku 5.5 found an answer in one application and added rows to another, whose form refused a taken email, nine runs of nine; and 200 calls to an application that keeps its rows in memory, under `--blocking-threads 4`, left 200 rows. Connectors on claude.ai are not tested"
     },
     {
+      "id": "N62",
+      "section": "N",
+      "category": "N. Writing an application in Mojo",
+      "capability": "A page open in a browser follows the data with no code of its own: `Views.live` marks a `GET` route of the table, and the page's `data-init` is `LIVE_INIT`, a Datastar action that asks for the page's own address as a stream and opens it again whenever it ends. `m0_host`'s `ViewsApp` answers that request (a `GET` on the loop whose `Accept` is `text/event-stream` alone) with a stream whose first event is the page: the view's answer to the same request as a fragment, without the tab's Datastar signals, in a `datastar-patch-elements` event. After a write (any request but a `GET`, `HEAD` or `OPTIONS`, answered by a view on any loop or pool thread, which wakes every other loop over the bus) each loop asks for its open pages again, once for all the tabs that sent the same request (its path and query, every header and the cookies), a millisecond at a time between its other requests, and names the tabs whose page's bytes changed. A tab is sent only the newest page, when its socket can take one, and nothing is replayed. An answer that isn't a 200 is not sent, and when the stream opens is given as it is. A table that anything else dispatches answers the stream's request 501. A write by another program reaches no tab until the application answers one",
+      "status": "verified",
+      "evidence": "`test_live.mojo:test_a_live_page_opens_as_a_stream_that_starts_with_it` (every PR) \u2014 with the fourteen tests after it, and `test_host.mojo:test_a_write_on_any_thread_reaches_every_loops_live_pages` (two loops and a pool thread). Measured once (`experiments/live-pages/`, Apple M4, macOS 27.2.1, 2026-12-05; 1,000 tabs on 100 pages, ten writes a second, the load generator on the same machine): 0.095 of a core and a p99 of 14.12 ms from a write to the tab, against 1.1373 cores and 24.12 ms for Go with Datastar's SDK as its examples use it (m0 0.084 times its CPU), and 0.0133 cores and 1.63 ms for Go that renders only the page a write touched (0.14 times m0's). Phoenix LiveView, writes by another program, more than one loop and Linux are not measured"
+    },
+    {
       "id": "O1",
       "section": "O",
       "category": "O. Storage packages",

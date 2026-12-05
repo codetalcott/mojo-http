@@ -96,6 +96,18 @@ functions in `test/test_*.mojo`; adding one needs no registration.
   ```
 
   Answer a form that has errors with 422, so the agent is told it failed.
+- **A page follows the data** once its GET route is marked live and its
+  shell opens the stream. Neither view changes:
+
+  ```mojo
+  v.live(TASKS)                                     # after its add_read
+  String("<body ", attr("data-init", LIVE_INIT), ">", fragment)   # in wrap
+  ```
+
+  After any write (not a GET, HEAD or OPTIONS) every open page's view runs
+  again, once for the tabs that sent the same request, and goes to them if it
+  changed. The fragment's root needs an `id`. Only `ViewsApp` serves it, and
+  a write by another program reaches no tab.
 - `reply.html(body)`, `reply.json(status, text, body)`, `reply.redirect(status,
   url)`, `reply.no_content()`, and `reply.problem(status, title, detail,
   instance)`, which takes all four: `instance` is the request's path.

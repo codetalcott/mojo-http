@@ -223,6 +223,7 @@ from m0_http.prefork import (
     spawned_worker_index,
 )
 from m0_http.signal import install_shutdown_signals
+from m0_http.live import LIVE_WAKE, Live, wants_live
 from m0_http.views import Views
 from m0_core.json_escape import escape_json_string
 
@@ -510,14 +511,30 @@ struct ViewsApp[S: ViewState](AppHandler):
 
     var views: Views[Self.S]
     var state: Self.S
+    var live: Live
+    var _peers: List[Int]
+    """The bus channels that a write on this thread wakes, once for each loop."""
+    var _self_loop: Int
+    """This loop's own channel, which needs no waking; -1 on a pool thread."""
+    var _own_streams: Bool
+    """Whether a view has opened a stream of the state's own."""
 
     def __init__(out self, var views: Views[Self.S], var state: Self.S):
         self.views = views^
         self.state = state^
+        self.live = Live(0)
+        self._peers = List[Int]()
+        self._self_loop = -1
+        self._own_streams = False
 
     @staticmethod
     def make(ctx: HostContext) raises -> Self:
-        return Self(Self.S.urls(), Self.S.make(ctx))
+        var app = Self(Self.S.urls(), Self.S.make(ctx))
+        if app.views.has_live():
+            app.live = Live(ctx.capacity)
+            app._peers = ctx.bus.write_fds.copy()
+            app._self_loop = ctx.worker if ctx.on_loop() else -1
+        return app^
 
     @staticmethod
     def page_slots(workers: Int) -> Int:
@@ -539,30 +556,59 @@ struct ViewsApp[S: ViewState](AppHandler):
     def before_request(mut self, req: HTTPRequest) -> Optional[HTTPResponse]:
         # With the state: an `on_loop` route is answered here, on the loop
         # instance, before the request becomes a pool job.
+        if wants_live(req) and self.views.is_live(req.uri.path):
+            try:
+                return self.live.open(req, self.views, self.state)
+            except e:
+                print("live:", req.uri.path, "raised:", e, file=stderr)
+                return InternalError()
         var answer = self.views.answer_on_loop(req, self.state)
         if not answer:
             return None
         var resp = answer.take()
         _refuse_hold(req, resp)
+        self._answered(req, resp)
         return resp^
 
     def func(mut self, req: HTTPRequest) raises -> HTTPResponse:
         # On the loop, or on a pool thread through `PoolLane.func`.
         var resp = self.views.dispatch(req, self.state)
         _refuse_hold(req, resp)
+        self._answered(req, resp)
         return resp^
 
+    def _answered(mut self, req: HTTPRequest, resp: HTTPResponse):
+        """After a request that may have written, have every loop ask for its
+        live pages again."""
+        self._own_streams = self._own_streams or resp.sse_streaming
+        if len(self._peers) == 0 or req.method in ["GET", "HEAD", "OPTIONS"]:
+            return
+        self.live.wrote()
+        _ = publish_to_channels(self._peers, self._self_loop, LIVE_WAKE, 0, List[UInt8]())
+
     def sse_drain_slot(mut self, slot: Int) -> List[UInt8]:
+        if self.live.holds(slot):
+            return self.live.drain(slot)
         return self.state.sse_drain_slot(slot)
 
     def sse_is_streaming(self, slot: Int) -> Bool:
-        return self.state.sse_is_streaming(slot)
+        return self.live.holds(slot) or self.state.sse_is_streaming(slot)
 
     def sse_slot_disconnected(mut self, slot: Int):
+        self.live.closed(slot)
         self.state.sse_slot_disconnected(slot)
 
+    def sse_peer_frame(mut self, url: String, event_id: Int, frame: List[UInt8]):
+        if url == LIVE_WAKE and event_id == 0:
+            self.live.wrote()
+
     def take_ready_streams(mut self, mut slots: List[Int]) -> Bool:
-        return self.state.take_ready_streams(slots)
+        # The loop's last act in a pass, so one look covers all its writes.
+        if not self.live.refresh(self.views, self.state):
+            # More to ask for: come round again at once.
+            _ = publish_to_channels([self._peers[self._self_loop]], -1, LIVE_WAKE, 1, List[UInt8]())
+        self.live.take_ready(slots)
+        return self.state.take_ready_streams(slots) or (self.views.has_live() and not self._own_streams)
 
     def tick(mut self, now_ms: Int):
         self.state.tick(now_ms)
