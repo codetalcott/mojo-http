@@ -87,6 +87,15 @@ functions in `test/test_*.mojo`; adding one needs no registration.
   change. Save `d.value` when `d.ok()`; otherwise render `d` again, which
   keeps what was typed: `c.label`, `c.input()` and `c.error` for each `c` in
   `d.controls`. Also `textarea`, `number` and `select`.
+- **An agent calls a route as a tool** (MCP, at `POST /mcp`) once the table
+  names it, after the route itself. The view doesn't change:
+
+  ```mojo
+  v.tool("find_tasks", "Find tasks by title", "GET", TASKS, "q", "page")
+  v.tool[Task]("add_task", "Add a task", "POST", TASKS)    # a view that reads a Draft[Task]
+  ```
+
+  Answer a form that has errors with 422, so the agent is told it failed.
 - `reply.html(body)`, `reply.json(status, text, body)`, `reply.redirect(status,
   url)`, `reply.no_content()`, and `reply.problem(status, title, detail,
   instance)`, which takes all four: `instance` is the request's path.

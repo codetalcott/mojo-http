@@ -32,6 +32,8 @@ wants another, or knows something a field can't, sets `d["email"].error`.
 
 from std.reflection import reflect
 
+from m0_core.json_escape import escape_json_string
+
 from .form import Form
 from .html import attr, el, flag, text, void
 
@@ -56,15 +58,28 @@ struct Control(Copyable, Movable):
     """What it shows: what was typed, right or wrong. A ticked checkbox is `1`."""
     var error: String
     """What is wrong with it, or the empty string."""
+    var required: Bool
+    """Whether it can't be left empty."""
     var _kind: StaticString
-    var _limits: String
+    var _min: Int
+    var _max: Int
+    """A number's largest, or a text's most characters (0 for any)."""
     var _options: List[String]
     var _prompt: String
 
     def input(self, more: String = "") raises -> String:
         """Its element, with `more` attributes: the `<input>`, `<textarea>` or
         `<select>` that `fields` named it as."""
-        var attrs = attr("name", self.name) + self._limits + more
+        var attrs = attr("name", self.name)
+        if self._kind == "number":
+            attrs += attr("type", "number") + attr("min", String(self._min)) + attr("max", String(self._max))
+        elif self._kind == "checkbox":
+            attrs += attr("type", "checkbox")
+        elif self._max > 0:
+            attrs += attr("maxlength", String(self._max))
+        if self.required:
+            attrs += flag("required")
+        attrs += more
         if self.error.byte_length() > 0:
             attrs += attr("aria-invalid", "true")
         if self._kind == "textarea":
@@ -86,6 +101,25 @@ struct Control(Copyable, Movable):
                 "input", attr("type", "hidden") + attr("name", self.name) + attr("value", "0")
             ) + void("input", attrs + attr("value", "1") + ticked)
         return void("input", attrs + attr("value", self.value))
+
+    def schema(self) -> String:
+        """The same limits as JSON Schema, which is how a program reads them."""
+        var out = String('{"title":', escape_json_string(self.label))
+        if self._kind == "number":
+            return String(out, ',"type":"integer","minimum":', self._min, ',"maximum":', self._max, "}")
+        if self._kind == "checkbox":
+            return out + ',"type":"boolean"}'
+        out += ',"type":"string"'
+        if self._kind == "select":
+            var options = [escape_json_string(o) for o in self._options]
+            if not self.required and "" not in self._options:
+                options.append('""')
+            return String(out, ',"enum":[', String(",").join(options), "]}")
+        if self.required:
+            out += ',"minLength":1'
+        if self._max > 0:
+            out += String(',"maxLength":', self._max)
+        return out + "}"
 
 
 struct Draft[T: Deinitable & Movable](Movable):
@@ -187,8 +221,7 @@ struct Draft[T: Deinitable & Movable](Movable):
                 error = String()
         except:
             pass
-        var limits = attr("type", "number") + attr("min", String(min)) + attr("max", String(max)) + flag("required")
-        self._add[field](Control(name, label, shown^, error^, "number", limits^, List[String](), ""))
+        self._add[field](Control(name, label, shown^, error^, True, "number", min, max, List[String](), ""))
 
     def checkbox[field: StaticString](mut self, label: String, *, name: String = ""):
         """A `Bool`."""
@@ -197,7 +230,7 @@ struct Draft[T: Deinitable & Movable](Movable):
         if sent:
             held = sent.value() not in ["", "0", "false", "off"]
         var shown = "1" if held else ""
-        self._add[field](Control(name, label, shown, "", "checkbox", attr("type", "checkbox"), List[String](), ""))
+        self._add[field](Control(name, label, shown, "", False, "checkbox", 0, 0, List[String](), ""))
 
     def select[field: StaticString](
         mut self, label: String, var options: List[String], *, name: String = "", required: String = ""
@@ -213,8 +246,8 @@ struct Draft[T: Deinitable & Movable](Movable):
             error = required
         elif held not in options:
             error = "Choose one of these"
-        var limits = flag("required") if required.byte_length() > 0 else String()
-        self._add[field](Control(name, label, held, error^, "select", limits^, options^, required))
+        var must = required.byte_length() > 0
+        self._add[field](Control(name, label, held, error^, must, "select", 0, 0, options^, required))
 
     # ---
 
@@ -244,21 +277,22 @@ struct Draft[T: Deinitable & Movable](Movable):
         self._members.append(field)
 
 
+def text_control(name: String) -> Control:
+    """A field with no struct behind it."""
+    return _written("text", name, name, "", "", 0)
+
+
 def _written(
     kind: StaticString, name: String, label: String, value: String, required: String, maxlength: Int
 ) -> Control:
     var error = String()
-    var limits = String()
-    if maxlength > 0:
-        limits += attr("maxlength", String(maxlength))
-        # Never stricter than a browser, which counts UTF-16 units.
-        if value.count_codepoints() > maxlength:
-            error = String("Use at most ", maxlength, " characters")
-    if required.byte_length() > 0:
-        limits += flag("required")
-        if value.byte_length() == 0:
-            error = required
-    return Control(name, label, value, error^, kind, limits^, List[String](), "")
+    # Never stricter than a browser, which counts UTF-16 units.
+    if maxlength > 0 and value.count_codepoints() > maxlength:
+        error = String("Use at most ", maxlength, " characters")
+    var must = required.byte_length() > 0
+    if must and value.byte_length() == 0:
+        error = required
+    return Control(name, label, value, error^, must, kind, 0, maxlength, List[String](), "")
 
 
 comptime _same[A: AnyType, B: AnyType] = reflect[A].name[qualified_builtins=True]() == reflect[B].name[

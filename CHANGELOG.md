@@ -15,6 +15,11 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **An agent can call an application's routes as tools** (SPEC N61).
+  - `v.tool("find_tasks", "Find tasks by title", "GET", TASKS, "q")` after the
+    route is the whole of it. The table answers MCP at `POST /mcp`, and the
+    view gets an ordinary request.
+  - `v.tool[Task](...)` describes the arguments from the form's own fields.
 - **An agent can sign in to an application with a login** (SPEC N60).
   - Set `PREFIX_API_KEY`, and the agent sends it as `Authorization: Bearer KEY`.
     Views don't change, and its writes need no CSRF token.

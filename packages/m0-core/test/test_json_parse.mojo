@@ -9,6 +9,7 @@ from src.json_parse import (
     parse_json_field,
     parse_json_int,
     parse_json_number,
+    parse_json_raw,
     parse_json_string,
 )
 
@@ -458,6 +459,19 @@ def test_parse_string_tells_empty_from_absent_and_wrong_typed() raises:
     assert_false(has_json_field('{"other":"x"}', "data"))
     assert_true(has_json_field('{"data":{"n":1}}', "data"))
     assert_true(has_json_field('{"data":null}', "data"))
+
+
+def test_parse_raw_is_the_value_as_it_was_written() raises:
+    """Of any type, to read in turn or to send back."""
+    var body = '{"id": 1.50 ,"in":{"a":"}\\"","b":[1,{"c":2}]},"none":null,"s":"x\\ny"}'
+    assert_equal(parse_json_raw(body, "id").value(), "1.50")
+    assert_equal(parse_json_raw(body, "none").value(), "null")
+    assert_equal(parse_json_raw(body, "s").value(), '"x\\ny"')
+    var inner = parse_json_raw(body, "in").value()
+    assert_equal(inner, '{"a":"}\\"","b":[1,{"c":2}]}')
+    assert_equal(parse_json_raw(inner, "b").value(), '[1,{"c":2}]')
+    for bad in ['{"x":1}', '{"in":{"a":1', '{"in":"a', "", "[]"]:
+        assert_false(Bool(parse_json_raw(bad, "in")), bad)
 
 
 def main() raises:

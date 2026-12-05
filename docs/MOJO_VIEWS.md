@@ -466,6 +466,42 @@ if refused:
 channel, bound to a session cookie. It is how a Python application behind
 `m0serve` authorizes a held stream it does not serve itself.
 
+## An agent's tools
+
+An agent can call the routes you choose, over MCP. Name each one after its
+route is in the table:
+
+```mojo
+v.resource(TASKS, list=index, create=create, show=show, update=update)
+v.tool("find_tasks", "Find tasks by title", "GET", TASKS, "q", "page")
+v.tool("read_task", "One task", "GET", TASKS + RESOURCE_ITEM)
+v.tool[Task]("add_task", "Add a task", "POST", TASKS)
+v.tool[Task]("change_task", "Change a task", "PUT", TASKS + RESOURCE_ITEM)
+```
+
+`find_tasks` sends `q` and `page`, which its view reads from the query. The
+last two send [a form's fields](#a-forms-fields), and the agent is told the
+limits a browser is. A `:id` is an argument without being named. The view gets
+an ordinary request and doesn't change; what it answers is the tool's result.
+
+```bash
+claude mcp add --transport http tasks http://localhost:8080/mcp --header "Authorization: Bearer $APP_API_KEY"
+```
+
+- **Answer a form that has errors with 422**, as above, and the agent is told
+  that the call failed. One sent as 200 isn't marked as a failure.
+- Behind [a login](#a-login), a call needs the API key. The list of tools
+  doesn't: their names and descriptions are public.
+- Without a login, anyone who can reach the server can call its tools, as they
+  can its pages. Another site's page can't: a request with an `Origin` is refused.
+- The view is asked for a fragment, which is shorter than a page. A tool can't
+  answer with a file or a stream.
+- A hook of your own, such as `before_request`, sees `POST /mcp` and not the
+  tool's route. Check a session in the view.
+
+Claude Code and the official TypeScript client (2.4.0) were tried on 2026-12-04.
+Connectors on claude.ai weren't.
+
 ## Streams
 
 A view opens a Server-Sent Events stream by subscribing the connection's

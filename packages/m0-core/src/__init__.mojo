@@ -22,5 +22,6 @@ from .json_parse import (
     parse_json_field,
     parse_json_int,
     parse_json_number,
+    parse_json_raw,
     parse_json_string,
 )
