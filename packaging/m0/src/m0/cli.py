@@ -49,7 +49,10 @@ def _parser():
     # A closed set of what exists and is gated on the wire; it grows by a
     # value, never by a flag per feature (docs/DECISIONS.md D44).
     # No argparse default: `new` says when it took one.
-    p.add_argument("--template", choices=new.TEMPLATES, default=None,
+    # An old name (`new.RENAMED`) is taken but not shown: the metavar spells
+    # the set the help lists.
+    p.add_argument("--template", choices=new.TEMPLATES + tuple(new.RENAMED), default=None,
+                   metavar="{" + ",".join(new.TEMPLATES) + "}",
                    help="; ".join(
                        f"{t}: {new.ABOUT[t]}" + (" (the default)" if t == new.DEFAULT else "")
                        for t in new.TEMPLATES))

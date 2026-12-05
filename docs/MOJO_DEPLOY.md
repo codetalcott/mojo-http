@@ -109,7 +109,7 @@ fly scale count 1 -a NAME
 - Give the database a volume: `fly volumes create data --size 1 -a NAME
   -r iad`, then the `[mounts]` block the scaffold's `fly.toml` carries
   commented out: it names the volume, and a deploy naming one that does
-  not exist fails. Without it the `live` scaffold's kick count, and
+  not exist fails. Without it the `producer` scaffold's kick count, and
   anything else under `/app/data`, starts empty on every deploy.
 
 The health check is `GET /health`, which every scaffold answers on the event

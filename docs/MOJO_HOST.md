@@ -41,12 +41,12 @@ stream (a `Feed`, a `DatastarStream`) forwards them to it. The fourth,
 `take_ready_streams`, is for a loop that holds many streams. A state that
 forwards it to its stream's `take_ready` and answers True has each pass
 drain only the streams with something to send. The `views`, `board` and
-`auth` scaffolds are `ViewsApp`; `live`, whose handler owns a
+`auth` scaffolds are `ViewsApp`; `producer`, whose handler owns a
 `DatastarStream` and a producer, is an `AppHandler` of its own. Under
 `ViewsApp`, a view that answers m0serve's hold instruction, `M0-Hold`, is
 answered 500 and named on stderr: the host holds no connection for that
 header, so a stream here is opened on the loop with a `DatastarStream` or
-a `Feed`. A handler of the application's own, `live`'s among them,
+a `Feed`. A handler of the application's own, `producer`'s among them,
 answers what it returns.
 
 `ViewsApp` also opens the streams of the routes its table marks live

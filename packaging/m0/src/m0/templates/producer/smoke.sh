@@ -39,7 +39,7 @@ done
 
 # The document holds the fragment and opens the stream.
 curl -s --max-time 5 "$BASE/" >smoke.body
-grep -q '<section id="live"' smoke.body || fail "GET / does not hold the live fragment"
+grep -q '<section id="wave"' smoke.body || fail "GET / does not hold the wave fragment"
 grep -q '/events' smoke.body || fail "GET / does not open the stream"
 
 # The stream: a stream never ends, so --max-time IS the read, and curl's
@@ -47,7 +47,7 @@ grep -q '/events' smoke.body || fail "GET / does not open the stream"
 curl -sN --max-time 3 "$BASE/events" >smoke.body
 frames=$(grep -c '^event: datastar-patch-elements' smoke.body)
 [ "$frames" -ge 2 ] || fail "$frames frame(s) in 3 s, expected at least 2"
-distinct=$(grep '^data: elements <section id="live"' smoke.body | sort -u | wc -l)
+distinct=$(grep '^data: elements <section id="wave"' smoke.body | sort -u | wc -l)
 [ "$distinct" -ge 2 ] || fail "the frames do not differ"
 
 # A kick is counted, and nothing was refused by the bus.

@@ -55,7 +55,7 @@ one home; `0.x` until the condition docs/MOJO.md opens with). Rules:
   the image states none — `smoke-scaffold`'s deploy phase signs in under
   that file's `[env]` and requires a `Secure` cookie) `board` (a list every tab shares: a POST view appends, renders and
   publishes the whole fragment through the state's `DatastarStream`, no
-  producer, no database, `max_workers() -> 1`) and `live` (a
+  producer, no database, `max_workers() -> 1`) and `producer` (a
   producer and Datastar frames, its kick count kept
   in SQLite by a store the handler opens in `make` — once per worker, loop
   or pool thread, after the fork — and counted inside the kick's own

@@ -48,7 +48,7 @@ default is listed under **Behaviour changes**
   - Each is compiled once. Against preparing on each call, one row by id takes
     0.46 times as long, 100 rows 0.90 and an update 0.65 (an M4, 2026-12-04,
     mojo 1.2.0, a WAL file of 100 rows, medians of 600 interleaved rounds).
-  - `datastar_todo` and `m0 new --template live` use them.
+  - `datastar_todo` and `m0 new --template producer` use them.
 - **`Draft[T]`: a form's fields, named once in the struct they fill**
   (SPEC N59).
   - It reads a sent form into the struct, says what is wrong with each field,
@@ -61,7 +61,7 @@ default is listed under **Behaviour changes**
     however many workers start together. `PRAGMA user_version` is the count.
   - A step that fails undoes them all and is named. A file a newer version
     has migrated is refused.
-  - `datastar_todo` and `m0 new --template live` make their tables with it.
+  - `datastar_todo` and `m0 new --template producer` make their tables with it.
     Both had `CREATE TABLE IF NOT EXISTS`, which never adds a column to a
     table that is there.
 - **`m0 check` type-checks every function under `src/`, called or not**
@@ -195,6 +195,17 @@ default is listed under **Behaviour changes**
   silent answer back. A handler of the application's own is unchanged.
   It reaches applications built with `m0` in its next release.
 ### Changed
+
+- **`m0 new --template live` is now `--template producer`**
+  ([DECISIONS](docs/DECISIONS.md) D74).
+  - `v.live` keeps a page following the data. The template steps a state on
+    a clock, with no write involved. "Live" now names only the first.
+  - The written application's names change with it: `ProducerHandler`,
+    `ProducerState`, `producer_urls`, `render_wave`, the fragment id `wave`,
+    and `test/test_producer.mojo`.
+  - `--template live` still writes it in this release, and says the new
+    name on stderr. Neither help lists it. A later release drops it.
+  - An application already written is unchanged.
 
 - **HTML escaping copies eight bytes at a time.** Per value on an M4
   (2026-12-03, mojo 1.2.0): 61 to 34 ns for a 90-byte sentence with two

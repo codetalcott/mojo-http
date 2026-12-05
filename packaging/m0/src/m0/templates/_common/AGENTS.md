@@ -153,7 +153,7 @@ functions in `test/test_*.mojo`; adding one needs no registration.
 
 `--template auth` has one: the list behind a signed session, every write
 carrying a CSRF token. `m0_http.login` is the glue it is written on, and
-what a `views`, `board` or `live` application adds the day it needs one.
+what a `views`, `board` or `producer` application adds the day it needs one.
 
 - `Login.from_env("APP", "NAME-session")` reads `APP_KEY` (at least 32
   bytes), `APP_PASSWORD` and `APP_SECURE`, and raises naming what is
@@ -216,7 +216,7 @@ what a `views`, `board` or `live` application adds the day it needs one.
   writes what a stream sends is `on_loop=True`: under
   `--blocking-threads` each pool thread builds a state of its own, and
   nothing drains its stream. The `board` template sends from a view;
-  `live` from a producer.
+  `producer` from a producer.
 - Other workers' subscribers are reached through the bus: `make` calls
   `stream.enable_bus(ctx.bus, ctx.worker, ctx.id_addr)` and the handler's
   `sse_peer_frame` forwards to `deliver_peer`. `ViewsApp` does not forward
@@ -274,7 +274,7 @@ what a `views`, `board` or `live` application adds the day it needs one.
   the newer id and every tab shows the older list.
 - `M0_DB` names the file; the image points it at `/app/data`, the one
   directory the container may write, and a deploy keeps it only on a
-  volume mounted there. The `live` template's `store.mojo` is the worked
+  volume mounted there. The `producer` template's `store.mojo` is the worked
   example.
 
 ## Mojo traps

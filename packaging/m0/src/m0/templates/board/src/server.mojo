@@ -11,7 +11,7 @@
 
 A VIEW sends here, not a producer: `post` in `views.mojo` appends to the
 list and publishes the whole board through the state's `DatastarStream`.
-A producer is for work on a cadence (`m0 new --template live`).
+A producer is for work on a cadence (`m0 new --template producer`).
 
 The list lives in this process, so `max_workers() -> 1`, and every view
 that touches it runs on the event loop (`on_loop=True`): under

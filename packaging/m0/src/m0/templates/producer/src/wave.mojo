@@ -1,5 +1,5 @@
 """The state the producer steps. Pure — no clock, no I/O — so
-`test/test_live.mojo` can step it in a `uv run m0 test`."""
+`test/test_producer.mojo` can step it in a `uv run m0 test`."""
 
 from std.math import sin
 
