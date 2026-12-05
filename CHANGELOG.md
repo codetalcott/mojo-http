@@ -27,6 +27,9 @@ default is listed under **Behaviour changes**
     `experiments/live-pages/`).
   - Datastar only, and only under `ViewsApp`. A write by another program
     reaches no tab.
+  - On macOS, run `--workers` where many tabs may connect at once, as after a
+    restart: one loop fell behind a burst of 1,000, and macOS resets
+    connections past a listener's queue of 128. Four workers refused none.
 - **An agent can call an application's routes as tools** (SPEC N61).
   - `v.tool("find_tasks", "Find tasks by title", "GET", TASKS, "q")` after the
     route is the whole of it. The table answers MCP at `POST /mcp`, and the

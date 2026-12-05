@@ -41,6 +41,7 @@ Datastar, with updates arriving as soon?
 | **m0** | `m0app/server.mojo`: the view, `v.live("/tasks")`, and `LIVE_INIT` in the page's shell |
 | **GO** | `goapp/`, `MODE=docs`: Datastar's Go SDK as its examples use it. Each tab renders its page again on any change, and is sent it |
 | **GO+** | `goapp/`, `MODE=hand`: one rendering a write, for the tabs of the project written, sent to them alone |
+| **m0w** | m0 with `--workers 4`, added on 2026-12-05 to test the advice below |
 
 `client/` opens the tabs and makes the writes, and `seed.py` writes the
 database again before every run.
@@ -51,19 +52,35 @@ database again before every run.
 |---|---|
 | `results-2026-12-04.json` | **The registered run: a provisional pass.** An earlier build of `live.mojo`, which framed every answer and compared the frames, where the code as merged hashes the answer and frames only one that changed. Medians: m0 used 0.115 cores, GO 1.3095 and GO+ 0.0157; p99 m0 16.82 ms, GO 28.24, GO+ 2.04. No tab missed a title |
 | `results-2026-12-05.json` | **The code as committed, run again** on the same machine and workload, and the figures the docs cite. Medians: m0 used 0.095 cores, GO 1.1373 and GO+ 0.0133; p99 m0 14.12 ms, GO 24.12, GO+ 1.63. m0 used 0.084 times GO's CPU, and GO+ 0.14 times m0's. No tab missed a title |
+| `results-2026-12-05-workers.json` | **m0 on one loop and on four workers,** one round each, after `run.py` began counting the workers' CPU and memory (it had counted the parent's alone, which the earlier runs, on one process, didn't need). m0w used 0.2333 cores against m0's 0.1117, at a p99 of 12.14 ms against 15.93; its worst sample was 81.45 ms. No tab missed a title |
+| `results-burst-2026-12-05.json` | **1,000 tabs connecting at once** (`burst.py`, below): five bursts of each arm, each way of connecting |
 
 ## What was found along the way
 
 - **m0 refused 252 of 1,000 connections opened at once,** for plain pages
   as well as streams. Go refused none. With 0.2 ms between connections m0
-  refused none, so the client waits that long for every arm. The likely
-  cause is the listen backlog (macOS `somaxconn` is 128), not yet checked,
-  and Linux was not tried. Every tab connects again at once after a deploy,
-  so this matters.
+  refused none, so the client waits that long for every arm. Every tab
+  connects again at once after a deploy, so `burst.py` was written to find
+  out why (`results-burst-2026-12-05.json`):
+  - On macOS every listener's queue holds 128 connections, Go's too, and
+    the kernel resets those that arrive past it (SPEC C12).
+  - m0 on one loop renders each tab's page as it takes the connection, and
+    falls behind 1,000 connections opened back to back: it refused 102 to
+    316 of them in each of five bursts. Go on one core (`GOMAXPROCS=1`)
+    refused 173 to 221. Go on all ten cores refused none.
+  - The batch that admits new connections 16 at a time is not the cause:
+    with it off (`M0_ACCEPT_BATCH=0`) m0 refused 155 to 200.
+  - With `--workers 4`, m0 refused none in each of five bursts, for a
+    stream or a whole page.
+  - 1,000 connections started all together were refused in part by every
+    server in some bursts, Go on ten cores included (0 to 26).
+  - Linux's queue is 4,096 (C12), so there a burst of 1,000 should wait in
+    it; not tried.
 - **One sample of 9,000 took 329 ms,** in m0's second registered round.
   Unexplained.
-- **Not run:** a write by another program, which reaches no tab; more than
-  one loop, or pool threads; Linux; htmx; pages that differ per user.
+- **Not run:** a write by another program, which reaches no tab; pool
+  threads; Linux; htmx; pages that differ per user. More than one loop was
+  run once, as four workers (`m0w`).
 
 ## Running them
 
@@ -78,3 +95,13 @@ python3 -I experiments/live-pages/run.py "$out" 3 300 mine    # rounds, writes, 
 
 `run.py` writes `results-mine.json` and a log for each arm into `$out`, and
 prints the medians.
+
+The bursts take about five minutes for five rounds of every arm:
+
+```bash
+python3 -I experiments/live-pages/burst.py "$out" 5 mine          # rounds, a name
+```
+
+`burst.py` starts a fresh server for each burst and writes
+`results-burst-mine.json`. Its client closes each connection with a reset,
+so no burst leaves the next one short of local ports.

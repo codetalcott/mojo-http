@@ -2,12 +2,20 @@
 import subprocess as sp, time, json, os, statistics as st, sys
 HERE = os.path.dirname(os.path.abspath(__file__))
 os.chdir(sys.argv.pop(1))
+def tree(pid):
+    # The server and its children: `--workers N` forks N workers, whose CPU and memory the parent's own figures leave out.
+    rows = [l.split() for l in sp.check_output(['ps','-A','-o','pid=,ppid=,cputime=,rss='],text=True).splitlines()]
+    return [r for r in rows if r[0] == str(pid) or r[1] == str(pid)]
 def cpu(pid):
-    s = 0.0
-    for part in sp.check_output(['ps','-o','cputime=','-p',str(pid)],text=True).strip().split(':'): s = s*60 + float(part)
-    return s
-def rss(pid): return int(sp.check_output(['ps','-o','rss=','-p',str(pid)],text=True))//1024
+    t = 0.0
+    for r in tree(pid):
+        s = 0.0
+        for part in r[2].split(':'): s = s*60 + float(part)
+        t += s
+    return t
+def rss(pid): return sum(int(r[3]) for r in tree(pid))//1024
 ARMS = {'m0': (['./server','--port','{port}'], {'M0_DB':'run.db'}),
+        'm0w': (['./server','--port','{port}','--workers','4'], {'M0_DB':'run.db'}),
         'go': (['./goapp'], {'MODE':'docs','DB':'run.db','PORT':'{port}'}),
         'go+': (['./goapp'], {'MODE':'hand','DB':'run.db','PORT':'{port}'})}
 rounds, writes, name = int(sys.argv[1]), sys.argv[2], sys.argv[3]

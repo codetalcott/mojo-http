@@ -554,6 +554,11 @@ The limits:
   htmx doesn't read.
 - **The host's `ViewsApp` only.** A table that anything else dispatches
   answers the stream's request 501.
+- **On macOS, run `--workers` if many tabs may connect at once,** as they do
+  after a restart. One loop renders each tab's page as it takes the
+  connection, a burst can outrun it, and macOS resets the connections past
+  a listener's queue of 128 (SPEC C12). Workers cost more CPU under writes
+  (measured below), since each asks again for the pages its own tabs hold.
 
 Measured once on an Apple M4 (macOS 27.2.1, Mojo 1.2.0, 2026-12-05), with
 1,000 tabs open on 100 projects' pages, ten renames a second, and the load
@@ -567,6 +572,11 @@ generator on the same machine:
 - <!-- observed: experiments/live-pages/results-2026-12-05.json -->Go written to render once a write, only for the tabs of the project
   written, used 0.0133 cores, 0.14 times m0's, at a p99 of 1.63 ms. That is
   what knowing which pages a write affects is worth.
+- <!-- observed: experiments/live-pages/results-burst-2026-12-05.json -->With 1,000 tabs connecting back to back, one loop refused 102 to 316
+  of them in each of five bursts, and `--workers 4` refused none. Go on one
+  core refused 173 to 221, and on ten, none.
+- <!-- observed: experiments/live-pages/results-2026-12-05-workers.json -->Under `--workers 4`, run once, every tab had every title, at a p99 of
+  12.14 ms, and the workers used 0.2333 cores against one loop's 0.1117.
 - Phoenix LiveView wasn't measured. The programs and every run are in
   `experiments/live-pages/`.
 
