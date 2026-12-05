@@ -37,7 +37,7 @@ uv run m0 include                 # where the framework's source is: read it
 The templates, for `m0 new NAME --template T`:
 
 - `views` (the default): a server-rendered list swapped by htmx 4.
-- `live`: a producer pushing state to every tab over SSE, with Datastar.
+- `producer`: a producer pushing state to every tab over SSE, with Datastar.
 - `board`: a list every tab shares, a message one tab posts pushed to
   every open tab the same way.
 - `auth`: the `views` list behind a login, with a signed session and a

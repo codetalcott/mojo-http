@@ -814,6 +814,36 @@ class New(unittest.TestCase):
                 for name in new.TEMPLATES:
                     self.assertNotIn(new.ABOUT[name], out, (chosen, name))
 
+    def test_a_renamed_template_writes_the_new_one_and_says_so(self):
+        """`live` became `producer` (DECISIONS D74). The old name still
+        writes the template for one release, says the new name on stderr,
+        and appears in neither the help nor the usage."""
+        self.assertEqual(new.RENAMED, {"live": "producer"})
+        for old, current in new.RENAMED.items():
+            self.assertNotIn(old, new.TEMPLATES)
+            self.assertIn(current, new.TEMPLATES)
+            with tempfile.TemporaryDirectory() as tmp:
+                was = Path(tmp) / "corner-was"
+                code, out, err = self._new([str(was), "--template", old])
+                self.assertEqual(code, 0)
+                self.assertIn(f"(template: {current})\n", out)
+                self.assertIn(f"the `{old}` template is now `{current}`", err)
+                now = Path(tmp) / "corner-now"
+                self.assertEqual(self._new([str(now), "--template", current])[0], 0)
+                self.assertEqual(
+                    sorted(str(p.relative_to(was)) for p in was.rglob("*")),
+                    sorted(str(p.relative_to(now)) for p in now.rglob("*")))
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said), self.assertRaises(SystemExit):
+            cli.main(["new", "--help"])
+        new_help = said.getvalue()
+        self.assertIn("--template {" + ",".join(new.TEMPLATES) + "}", new_help)
+        for text in (cli._parser().format_help(), new_help):
+            for old in new.RENAMED:
+                self.assertNotIn(f"{old}:", text)
+                self.assertNotIn(f",{old}", text)
+                self.assertNotIn(f"{{{old},", text)
+
     def test_a_failing_early_check_is_said_and_new_still_exits_0(self):
         """`new` runs before a venv exists, so it asks only what it can --
         and a machine with no C compiler still gets its application."""
@@ -879,7 +909,7 @@ class New(unittest.TestCase):
         remembering to say so, and nothing guesses it anywhere else.
 
         Every template's `deploy/fly.toml` states the login's `SECURE` as 1
-        beside `force_https` -- a `views` or `live` app that adds a login
+        beside `force_https` -- a `views` or `producer` app that adds a login
         later has it already -- under the prefix the `auth` template's
         login reads. The image states none: a platform that says nothing is
         then refused by the login (exit 78, naming it), never served in

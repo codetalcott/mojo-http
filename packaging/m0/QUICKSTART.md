@@ -42,7 +42,7 @@ shop/
 
 `--template board` writes another: a list every tab shares, where a message
 one tab posts reaches every open tab over Server-Sent Events, with
-Datastar. `--template live` writes a producer thread that pushes its whole
+Datastar. `--template producer` writes a producer thread that pushes its whole
 state the same way, on a cadence. `--template
 auth` writes the `views` list behind a login, a CSRF token on every write,
 and prints the variables it will not start without.

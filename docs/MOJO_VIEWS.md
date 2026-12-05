@@ -6,7 +6,7 @@ and a fragment, URLs built from the routes, and signed sessions. The
 `views` scaffold uses the table, fragments and the page-or-fragment answer
 in three files, and the examples start from it; the `auth` scaffold is the
 same list behind a login, on `m0_http.login`. Both use htmx; `board` and
-`live` use Datastar, and what changes with the library is under
+`producer` use Datastar, and what changes with the library is under
 [Vocabularies](#vocabularies).
 
 ## Views
@@ -548,6 +548,8 @@ The limits:
 - **A write by another program,** such as a script or a second server on the
   same database, reaches no tab until the application answers a write of its
   own.
+- **A change with no write behind it,** such as a clock's, reaches no tab.
+  That is a producer's work: `m0 new --template producer` writes one.
 - **Datastar only.** The stream's events are `datastar-patch-elements`, which
   htmx doesn't read.
 - **The host's `ViewsApp` only.** A table that anything else dispatches
@@ -630,7 +632,7 @@ applying each row's `hx-swap-oob`.
 
 **A `DatastarStream`** is for state the server computes and publishes. A
 `Producer` ([the host](MOJO_HOST.md)) publishes frames to every worker.
-The rules the `live` scaffold follows:
+The rules the `producer` scaffold follows:
 
 - Every frame is the whole state. A slow reader's outbox drops frames, and
   the next whole frame heals it.
@@ -659,7 +661,7 @@ sends: a pool thread's state has a stream that nothing drains
 bus, which takes an `AppHandler` of the application's own
 ([the host](MOJO_HOST.md#what-an-application-supplies)). The `board`
 scaffold sends from a view and keeps its list in one process
-(`max_workers() -> 1`); `live` sends from a producer.
+(`max_workers() -> 1`); `producer` sends from a producer.
 
 ## A delete button
 
