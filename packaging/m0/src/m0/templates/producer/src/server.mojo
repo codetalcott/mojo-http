@@ -9,7 +9,7 @@
 The kick count survives a restart: the kick view counts it in SQLite
 (`store.mojo`; `M0_DB`, else `__M0_APP__.db`) inside its own request, so
 the count is a committed row when the 204 is answered, and `/stats` reads
-it back from the file. `LiveHandler.make` opens the connection -- once per
+it back from the file. `ProducerHandler.make` opens the connection -- once per
 worker, loop or pool thread, after the fork.
 
 Two pieces the host runs for you (`uv run m0 doctor` prints the topology):
@@ -18,7 +18,7 @@ Two pieces the host runs for you (`uv run m0 doctor` prints the topology):
   worker 0 alone. `step` returns the nanoseconds to the next step and
   publishes through the host's `Publisher`, which reaches every worker.
   Never do this work in the loop's `tick`: that stalls every connection.
-- `LiveHandler`, an `AppHandler`: a `Views` table that also owns the four
+- `ProducerHandler`, an `AppHandler`: a `Views` table that also owns the four
   SSE hooks, wired to the state's `DatastarStream`.
 
 Build it:  uv run m0 build      Test it:  uv run m0 test
@@ -33,7 +33,7 @@ from m0_http import Views
 from board import B_KICKS, B_PAUSED, B_REFUSED, B_STEPS, Board, board_slots
 from pages import BARS, EVENTS, state_frame
 from store import KickStore, db_path
-from views import LiveState, live_urls
+from views import ProducerState, producer_urls
 from wave import Wave
 
 comptime STEP_NS = 500_000_000
@@ -88,13 +88,13 @@ struct Ticker(Producer):
         return STEP_NS
 
 
-struct LiveHandler(AppHandler):
+struct ProducerHandler(AppHandler):
     """A `Views` table that also owns the four SSE hooks."""
 
-    var views: Views[LiveState]
-    var state: LiveState
+    var views: Views[ProducerState]
+    var state: ProducerState
 
-    def __init__(out self, var views: Views[LiveState], var state: LiveState):
+    def __init__(out self, var views: Views[ProducerState], var state: ProducerState):
         self.views = views^
         self.state = state^
 
@@ -102,9 +102,9 @@ struct LiveHandler(AppHandler):
     def make(ctx: HostContext) raises -> Self:
         # `make` runs once per worker, loop or pool thread, after the fork:
         # the one place a connection may be opened (store.mojo).
-        return LiveHandler(
-            live_urls(),
-            LiveState(
+        return ProducerHandler(
+            producer_urls(),
+            ProducerState(
                 ctx.capacity, Board(ctx.page), ctx.worker, ctx.workers,
                 KickStore.open_file(db_path()),
             ),
@@ -145,4 +145,4 @@ def main() raises:
         String("__M0_APP__ on ", config.base_url, " — ", config.workers, " worker(s)"),
         flush=True,
     )
-    serve[LiveHandler, Ticker](config)
+    serve[ProducerHandler, Ticker](config)

@@ -8970,7 +8970,7 @@ deps = ["build-core", "build-http", "build-datastar", "build-sqlite"]
 # (a scaffold's sync cannot resolve offline from a locked sync's cache,
 # measured); `m0` itself is `<version>+tree`, which no index can serve.
 [tool.poe.tasks.smoke-scaffold]
-help = "m0 new outside the tree, per template: the written manifest, uv run m0 build/test/doctor (the scaffold matching itself, an edit named), the wire (a 422 fragment; two differing Datastar frames, and a kick lifting every bar of a later one; behind a handler pool, a post reaching two open streams; a login, a CSRF token on every write and the DELETE's in a header), the scaffold's own smoke.sh (live: the kick count back after a restart)"
+help = "m0 new outside the tree, per template: the written manifest, uv run m0 build/test/doctor (the scaffold matching itself, an edit named), the wire (a 422 fragment; two differing Datastar frames, and a kick lifting every bar of a later one; behind a handler pool, a post reaching two open streams; a login, a CSRF token on every write and the DELETE's in a header), the scaffold's own smoke.sh (producer: the kick count back after a restart)"
 deps = ["build-m0-wheel"]
 shell = """
 . scripts/smoke/lib.sh

@@ -155,11 +155,11 @@ SABOTAGES = [
      '"""`__M0_APP__` — a server-rendered list',
      '"""__M0_APP__ — a server-rendered list',
      "the first build of a fresh views scaffold warns", NEW),
-    ("new: the app's name opens the entry file's docstring bare [live]", "live",
-     T + "live/src/server.mojo",
+    ("new: the app's name opens the entry file's docstring bare [producer]", "producer",
+     T + "producer/src/server.mojo",
      '"""`__M0_APP__` — one shared state',
      '"""__M0_APP__ — one shared state',
-     "the first build of a fresh live scaffold warns", NEW),
+     "the first build of a fresh producer scaffold warns", NEW),
 
     # --- views, on the wire ---------------------------------------------------
     ("views: a bad form is a 200", "views", T + "views/src/views.mojo",
@@ -277,47 +277,47 @@ SABOTAGES = [
      '  APP_SECURE = "0"\n',
      "the session cookie has no Secure", WIRE),
 
-    # --- live, on the wire ----------------------------------------------------
-    ("live: the state never steps", "live", T + "live/src/server.mojo",
+    # --- producer, on the wire ------------------------------------------------
+    ("producer: the state never steps", "producer", T + "producer/src/server.mojo",
      "        self.wave.advance(kicks - self.kicks_seen)\n",
      "",
      "differing patch-elements frame(s)", WIRE),
-    ("live: the frame patches another id", "live", T + "live/src/pages.mojo",
-     "        elements=render_live(step, heights, viewers),\n",
-     '        elements=render_live(step, heights, viewers).replace(\'id="live"\', \'id="other"\'),\n',
+    ("producer: the frame patches another id", "producer", T + "producer/src/pages.mojo",
+     "        elements=render_wave(step, heights, viewers),\n",
+     '        elements=render_wave(step, heights, viewers).replace(\'id="wave"\', \'id="other"\'),\n',
      "differing patch-elements frame(s)", WIRE),
-    ("live: the kick view does not count in the database", "live", T + "live/src/views.mojo",
+    ("producer: the kick view does not count in the database", "producer", T + "producer/src/views.mojo",
      "    st.store.add_kick()\n    st.board.add(B_KICKS, 1)\n",
      "    st.board.add(B_KICKS, 1)\n",
      "after one kick /stats says", WIRE),
     # The store counts and then forgets: only the restart can see it, which
     # is what the scaffold's own smoke.sh holds.
-    ("live: the kick count is not kept across a restart", "live", T + "live/src/server.mojo",
+    ("producer: the kick count is not kept across a restart", "producer", T + "producer/src/server.mojo",
      "                KickStore.open_file(db_path()),\n",
      "                KickStore.in_memory(),\n",
      "after a restart /stats does not carry the kick", WIRE),
     # The board's word no longer counts anything /stats shows -- the database
     # does -- so only the wave can see it go: MISSED against /stats on the
     # 2026-09-26 pre-release run, until the wire watched a frame after the kick.
-    ("live: a kick never reaches the wave", "live", T + "live/src/views.mojo",
+    ("producer: a kick never reaches the wave", "producer", T + "producer/src/views.mojo",
      "    st.board.add(B_KICKS, 1)\n",
      "",
      "no frame lifted the wave", WIRE),
     # Served under --blocking-threads 2: either half of the stream's place
     # on the loop, reverted, is a 409 from a pool thread.
-    ("live: the stream opens off the loop", "live", T + "live/src/views.mojo",
+    ("producer: the stream opens off the loop", "producer", T + "producer/src/views.mojo",
      '    v.add_write("GET", EVENTS, events, on_loop=True)\n',
      '    v.add_write("GET", EVENTS, events)\n',
      "GET /events answered 409", WIRE),
-    ("live: the handler answers only stateless loop routes", "live", T + "live/src/server.mojo",
+    ("producer: the handler answers only stateless loop routes", "producer", T + "producer/src/server.mojo",
      "        return self.views.answer_on_loop(req, self.state)\n",
      "        return self.views.answer_on_loop(req)\n",
      "GET /events answered 409", WIRE),
-    ("live: Datastar floats", "live", T + "live/src/pages.mojo",
+    ("producer: Datastar floats", "producer", T + "producer/src/pages.mojo",
      "datastar@v1.0.4/bundles", "datastar@main/bundles",
      "lacks the fragment or the pinned Datastar tag", WIRE),
-    ("live: the document paints no fragment", "live", T + "live/src/pages.mojo",
-     "        render_live(0, still, 0),\n",
+    ("producer: the document paints no fragment", "producer", T + "producer/src/pages.mojo",
+     "        render_wave(0, still, 0),\n",
      # `still` stays USED: dropping its one use makes the build warn, and
      # N34's no-warning check then fails first -- MISSED (failed elsewhere).
      '        String("<!-- ", len(still), " -->"),\n',
@@ -478,9 +478,9 @@ TEMPLATE_SABOTAGES = [
     ("check-templates: the name outside a string literal", T + "views/src/server.mojo",
      "def main() raises:\n", "def main() raises:\n    __M0_APP__-main()\n",
      "build src/server.mojo failed"),
-    ("check-templates: a template test that fails", T + "live/test/test_live.mojo",
+    ("check-templates: a template test that fails", T + "producer/test/test_producer.mojo",
      "    assert_equal(board.viewers(2), 5)\n", "    assert_equal(board.viewers(2), 6)\n",
-     "run test_live.mojo failed"),
+     "run test_producer.mojo failed"),
 ]
 
 

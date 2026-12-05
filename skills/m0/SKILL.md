@@ -27,7 +27,7 @@ named `cc`; macOS arm64 and glibc Linux. Every command inside a project is
 |---|---|
 | `views` (default) | a server-rendered list that htmx 4 swaps in place |
 | `board` | a list every tab shares: a POST view appends and pushes the board to every open tab over SSE, with Datastar |
-| `live` | a producer thread steps a state on a cadence and pushes it to every tab; a count kept in SQLite |
+| `producer` | a producer thread steps a state on a cadence and pushes it to every tab; a count kept in SQLite |
 | `auth` | the `views` list behind a login, with a CSRF token on every write |
 
 ```bash
@@ -89,7 +89,7 @@ takes every interface.
 - State in one process declares `max_workers() -> 1`. Reaching other
   workers' tabs takes the bus and an `AppHandler` of your own that
   forwards `sse_peer_frame`; `ViewsApp` does not.
-- Work on a cadence is a `Producer` (`live`), never the loop's `tick`. A
+- Work on a cadence is a `Producer` (`producer`), never the loop's `tick`. A
   `Feed` fans out from `tick`, which runs only once `--app-tick-ms` gives
   it a period (the views page, Streams).
 - Datastar 1.0 applies an action's answer only on a 200: a 4xx is

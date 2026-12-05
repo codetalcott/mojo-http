@@ -20,7 +20,7 @@ from pages import EVENTS, HEALTH, KICK, PAGE, STATS, render_page
 from store import KickStore
 
 
-struct LiveState(Movable):
+struct ProducerState(Movable):
     """What the views read and write, and what the SSE hooks drive."""
 
     var stream: DatastarStream
@@ -55,12 +55,12 @@ def health(req: HTTPRequest, params: List[String]) -> HTTPResponse:
     return reply.json(200, "OK", '{"status":"ok"}')
 
 
-def page(req: HTTPRequest, params: List[String], st: LiveState) raises -> HTTPResponse:
+def page(req: HTTPRequest, params: List[String], st: ProducerState) raises -> HTTPResponse:
     return reply.html(st.page_html)
 
 
 def events(
-    req: HTTPRequest, params: List[String], mut st: LiveState
+    req: HTTPRequest, params: List[String], mut st: ProducerState
 ) raises -> HTTPResponse:
     """GET /events — the state stream."""
     var resp = st.stream.open(req, EVENTS)
@@ -69,7 +69,7 @@ def events(
 
 
 def kick(
-    req: HTTPRequest, params: List[String], mut st: LiveState
+    req: HTTPRequest, params: List[String], mut st: ProducerState
 ) raises -> HTTPResponse:
     """POST /kick — for everyone. Counted in the database first, so the
     count is a committed row by the time the 204 is answered and a restart
@@ -81,7 +81,7 @@ def kick(
     return reply.no_content()
 
 
-def stats(req: HTTPRequest, params: List[String], st: LiveState) raises -> HTTPResponse:
+def stats(req: HTTPRequest, params: List[String], st: ProducerState) raises -> HTTPResponse:
     """GET /stats — the counters. `kicks` is read back from the database:
     every kick ever posted, across restarts and across workers."""
     var b = st.board
@@ -96,8 +96,8 @@ def stats(req: HTTPRequest, params: List[String], st: LiveState) raises -> HTTPR
     ))
 
 
-def live_urls() raises -> Views[LiveState]:
-    var v = Views[LiveState]()
+def producer_urls() raises -> Views[ProducerState]:
+    var v = Views[ProducerState]()
     v.add_loop("GET", HEALTH, health)
     v.add_read("GET", PAGE, page)
     v.add_write("GET", EVENTS, events, on_loop=True)

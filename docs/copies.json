@@ -353,11 +353,11 @@
   },
   {
    "page": "docs/MOJO.md",
-   "opens": "writes a project from the `views`, `live`, `board` or `auth` template",
+   "opens": "writes a project from the `views`, `producer`, `board` or `auth` template",
    "rows": {
-    "N27": "61a04e0a3119",
+    "N27": "3e63c4c0242b",
     "N45": "fc56890e35d0",
-    "N52": "739de37031d1"
+    "N52": "1b4a9e4b00e3"
    }
   },
   {
@@ -554,7 +554,7 @@
    "page": "llms.txt",
    "opens": "the empty current directory as `m0 new .`, and needs no toolchain and no",
    "rows": {
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -590,7 +590,7 @@
    "opens": "# the pair it pinned: m0, and the one exact mojo it is gated on",
    "rows": {
     "N25": "a0e9cbedf8ff",
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -604,7 +604,7 @@
    "page": "packaging/m0/README.md",
    "opens": "# writes ./shop; needs no toolchain and no network",
    "rows": {
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -656,9 +656,9 @@
    "page": "packaging/m0/README.md",
    "opens": "Writes an application into `./NAME`, or into the empty current directory",
    "rows": {
-    "N27": "61a04e0a3119",
+    "N27": "3e63c4c0242b",
     "N45": "fc56890e35d0",
-    "N52": "739de37031d1"
+    "N52": "1b4a9e4b00e3"
    }
   },
   {
@@ -703,7 +703,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "**A connection belongs to one thread, opened where that thread runs**",
    "rows": {
-    "N40": "dac9021bdca8",
+    "N40": "3e4d0dbcf2ca",
     "N48": "6f0c368be5e7"
    }
   },
@@ -725,14 +725,14 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "**A value that must survive a restart is written in the request that changes it**",
    "rows": {
-    "N40": "dac9021bdca8"
+    "N40": "3e4d0dbcf2ca"
    }
   },
   {
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "**Datastar 1.0 applies an action's answer only on a 200**",
    "rows": {
-    "N52": "739de37031d1"
+    "N52": "1b4a9e4b00e3"
    }
   },
   {
@@ -838,7 +838,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "A view sends through the state's stream: `st.stream.patch_elements(url,",
    "rows": {
-    "N52": "739de37031d1"
+    "N52": "1b4a9e4b00e3"
    }
   },
   {
@@ -967,7 +967,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "`M0_DB` names the file; the image points it at `/app/data`",
    "rows": {
-    "N40": "dac9021bdca8"
+    "N40": "3e4d0dbcf2ca"
    }
   },
   {
@@ -1027,7 +1027,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "`src/server.mojo` is `main` and imports its siblings by bare name",
    "rows": {
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -1056,7 +1056,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "build, serve on its own port, probe the wire, stop",
    "rows": {
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -1092,7 +1092,7 @@
    "page": "packaging/m0/src/m0/templates/_common/README.md",
    "opens": "./smoke.sh # build, serve, probe the wire, stop",
    "rows": {
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -1148,7 +1148,7 @@
    "page": "packaging/m0/src/m0/templates/_common/README.md",
    "opens": "uv sync # the pinned mojo toolchain and m0, into .venv",
    "rows": {
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -1162,7 +1162,7 @@
    "page": "packaging/m0/src/m0/templates/_common/deploy/README.md",
    "opens": "Data that must outlive a deploy needs a volume at `/app/data`",
    "rows": {
-    "N40": "dac9021bdca8"
+    "N40": "3e4d0dbcf2ca"
    }
   },
   {
@@ -1185,7 +1185,7 @@
    "page": "packaging/m0/src/m0/templates/_common/deploy/README.md",
    "opens": "The image sets `M0_DB` to `/app/data/__M0_APP__.db`",
    "rows": {
-    "N40": "dac9021bdca8"
+    "N40": "3e4d0dbcf2ca"
    }
   },
   {
@@ -1302,14 +1302,14 @@
    "page": "skills/m0/SKILL.md",
    "opens": "A view sends: `st.stream.patch_elements(EVENTS, html)` on a",
    "rows": {
-    "N52": "739de37031d1"
+    "N52": "1b4a9e4b00e3"
    }
   },
   {
    "page": "skills/m0/SKILL.md",
    "opens": "Datastar 1.0 applies an action's answer only on a 200",
    "rows": {
-    "N52": "739de37031d1"
+    "N52": "1b4a9e4b00e3"
    }
   },
   {
@@ -1317,7 +1317,7 @@
    "opens": "Every view that opens a stream, or reads or writes what one sends, is",
    "rows": {
     "N19": "c8e4498e6c64",
-    "N52": "739de37031d1"
+    "N52": "1b4a9e4b00e3"
    }
   },
   {
@@ -1351,7 +1351,7 @@
   },
   {
    "page": "skills/m0/SKILL.md",
-   "opens": "Work on a cadence is a `Producer` (`live`), never the loop's `tick`.",
+   "opens": "Work on a cadence is a `Producer` (`producer`), never the loop's `tick`.",
    "rows": {
     "E21": "c56ec10e6f4d",
     "N15": "1031c65ab21a"
@@ -1361,7 +1361,7 @@
    "page": "skills/m0/SKILL.md",
    "opens": "`./smoke.sh` builds, serves on its own port, probes the wire",
    "rows": {
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -1384,7 +1384,7 @@
    "opens": "`m0` writes a project, builds it against the framework's source",
    "rows": {
     "N25": "a0e9cbedf8ff",
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -1412,22 +1412,22 @@
    "page": "skills/m0/SKILL.md",
    "opens": "a list every tab shares: a POST view appends",
    "rows": {
-    "N52": "739de37031d1"
+    "N52": "1b4a9e4b00e3"
    }
   },
   {
    "page": "skills/m0/SKILL.md",
    "opens": "a producer thread steps a state on a cadence",
    "rows": {
-    "N27": "61a04e0a3119",
-    "N40": "dac9021bdca8"
+    "N27": "3e63c4c0242b",
+    "N40": "3e4d0dbcf2ca"
    }
   },
   {
    "page": "skills/m0/SKILL.md",
    "opens": "a server-rendered list that htmx 4 swaps in place",
    "rows": {
-    "N27": "61a04e0a3119"
+    "N27": "3e63c4c0242b"
    }
   },
   {
@@ -1455,8 +1455,8 @@
    "page": "skills/m0/SKILL.md",
    "opens": "uvx m0 new . --template board # the empty current directory, named for it",
    "rows": {
-    "N27": "61a04e0a3119",
-    "N52": "739de37031d1"
+    "N27": "3e63c4c0242b",
+    "N52": "1b4a9e4b00e3"
    }
   },
   {

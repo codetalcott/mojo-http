@@ -1,4 +1,4 @@
-"""`m0 new NAME [--template views|live|board|auth]`: write an application.
+"""`m0 new NAME [--template views|producer|board|auth]`: write an application.
 
 `m0 new .` writes the current directory, which must be empty, and names
 the application after it.
@@ -33,11 +33,15 @@ from m0 import checks, paths
 # then `m0 new .` before it knew a name, took `views`, and wrote again.
 ABOUT = {
     "views": "a server-rendered list swapped by htmx 4",
-    "live": "a producer pushing state to every tab over SSE, with Datastar",
+    "producer": "a producer pushing state to every tab over SSE, with Datastar",
     "board": "a list every tab shares, a message one tab posts reaching every open tab",
     "auth": "the views list behind a login, with a signed session and a CSRF token on every write",
 }
 TEMPLATES = tuple(ABOUT)
+# Old names still taken, said on stderr and listed nowhere, until a later
+# release drops them. `live` became `producer` so that "live" names one
+# thing in m0: a page `v.live` keeps following the data (docs/DECISIONS.md D74).
+RENAMED = {"live": "producer"}
 DEFAULT = "views"
 
 # A letter first and a letter or digit last: a trailing hyphen is no
@@ -82,7 +86,7 @@ MANIFEST = {
         "src/views.mojo",
         "test/test_views.mojo",
     ),
-    "live": (
+    "producer": (
         "smoke.sh",
         "src/board.mojo",
         "src/pages.mojo",
@@ -90,7 +94,7 @@ MANIFEST = {
         "src/store.mojo",
         "src/views.mojo",
         "src/wave.mojo",
-        "test/test_live.mojo",
+        "test/test_producer.mojo",
     ),
     "board": (
         "smoke.sh",
@@ -174,6 +178,11 @@ def run(args):
     # None when `--template` was not given: a default taken is said, with
     # the others, and a template chosen is not second-guessed.
     template = args.template or DEFAULT
+    if template in RENAMED:
+        print(f"m0 new: the `{template}` template is now `{RENAMED[template]}`; "
+              f"`--template {template}` will stop working in a later release",
+              file=sys.stderr)
+        template = RENAMED[template]
     target = Path(args.name)
     # `.` names the directory it is: `m0 new .` writes the current directory
     # and takes its name, which the agent runs asked for -- every run wrote

@@ -1,6 +1,6 @@
-"""Rendering: the routes, the live fragment, the frame and the document.
+"""Rendering: the routes, the wave fragment, the frame and the document.
 
-ONE renderer serves both transports: `render_live` is what the document
+ONE renderer serves both transports: `render_wave` is what the document
 holds at first paint and, verbatim, the `elements` of every frame the
 producer publishes. Datastar morphs a patch into the element whose id it
 carries, so the fragment's own id is the whole of the targeting.
@@ -23,7 +23,7 @@ comptime KICK = "/kick"
 comptime STATS = "/stats"
 comptime HEALTH = "/health"
 
-comptime ROOT_ID = "live"
+comptime ROOT_ID = "wave"
 comptime BARS = 12
 
 comptime Frag = Fragment[Datastar]
@@ -36,8 +36,8 @@ body{font-family:system-ui,sans-serif;max-width:36rem;margin:2rem auto;padding:0
 </style>"""
 
 
-def render_live(step: Int, heights: List[Int], viewers: Int) raises -> String:
-    """The `live` fragment: the bars, the readout, the button.
+def render_wave(step: Int, heights: List[Int], viewers: Int) raises -> String:
+    """The `wave` fragment: the bars, the readout, the button.
 
     `heights` are percentages, clamped here: a renderer is the last place
     to trust a number that becomes CSS.
@@ -62,7 +62,7 @@ def state_frame(
 ) raises -> String:
     """One `datastar-patch-elements` SSE frame carrying the whole fragment."""
     return patch_elements(
-        elements=render_live(step, heights, viewers),
+        elements=render_wave(step, heights, viewers),
         event_id=String(event_id),
     )
 
@@ -83,6 +83,6 @@ def render_page() raises -> String:
         ">\n<main>\n",
         el("h1", "", text("__M0_APP__")),
         "\n",
-        render_live(0, still, 0),
+        render_wave(0, still, 0),
         "\n</main>\n</body>\n</html>\n",
     )

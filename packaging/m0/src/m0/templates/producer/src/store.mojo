@@ -5,7 +5,7 @@ and `uv run m0 test` can open a database like any other test. Three rules
 this file keeps, all the framework's:
 
 - **A connection belongs to one thread, opened where that thread runs.**
-  `LiveHandler.make` opens this store, and the host runs `make` once per
+  `ProducerHandler.make` opens this store, and the host runs `make` once per
   worker, per loop and per handler-pool thread -- always after it forks,
   never before: a SQLite connection carried across `fork()` is the one
   thing SQLite's own documentation says never to do.

@@ -8,7 +8,7 @@ from std.testing import TestSuite, assert_equal, assert_false, assert_true
 from m0_http.multiworker import SharedAtomics
 
 from board import B_KICKS, Board, board_slots
-from pages import BARS, render_live, render_page, state_frame
+from pages import BARS, render_wave, render_page, state_frame
 from store import DB_DEFAULT, KickStore, db_path
 from wave import Wave
 
@@ -45,8 +45,8 @@ def test_the_frame_is_the_fragment_under_its_own_id() raises:
     the document paints first, so Datastar morphs it by id."""
     var w = Wave()
     w.advance(0)
-    var html = render_live(w.step_no, w.heights(), 2)
-    assert_true(html.startswith('<section id="live"'))
+    var html = render_wave(w.step_no, w.heights(), 2)
+    assert_true(html.startswith('<section id="wave"'))
     var frame = state_frame(7, w.step_no, w.heights(), 2)
     assert_true(frame.startswith("event: datastar-patch-elements\n"))
     assert_true("id: 7\n" in frame)
@@ -54,7 +54,7 @@ def test_the_frame_is_the_fragment_under_its_own_id() raises:
 
 
 def test_a_height_is_clamped_where_it_becomes_css() raises:
-    var html = render_live(1, [-5, 250], 0)
+    var html = render_wave(1, [-5, 250], 0)
     assert_true("height:0%" in html)
     assert_true("height:100%" in html)
     assert_false("250" in html)
