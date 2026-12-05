@@ -208,6 +208,18 @@ default is listed under **Behaviour changes**
     fails on the version bump to 0.17.0 until the old name is gone.
   - An application already written is unchanged.
 
+- **The `board` template keeps its page live with `v.live`** (SPEC N52,
+  N62).
+  - Its post only appends. `v.live(PAGE)` has the host send the board to
+    every open tab after the write. So the template has no `/events` route,
+    no `DatastarStream` and no stream hooks: its source is 248 lines, from
+    306.
+  - The byte budget went with the stream: a live page's frame isn't held to
+    a slot's 64 KB outbox.
+  - It is the first scaffold on `v.live`, so `smoke-scaffold` serves a live
+    page on every PR, on Linux and macOS, behind a handler pool.
+  - An application already written is unchanged.
+
 - **HTML escaping copies eight bytes at a time.** Per value on an M4
   (2026-12-03, mojo 1.2.0): 61 to 34 ns for a 90-byte sentence with two
   characters to escape, 133 to 21 ns for 200 bytes with none. A short value

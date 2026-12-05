@@ -32,6 +32,11 @@ application. This does, per template, as a user would:
             inside five seconds; a kick, posted with that stream open, lifts
             every bar of a later frame above the highest bar before it; the
             kick counted; nothing refused by the bus.
+            board: the document holds the form, the board and `LIVE_INIT`;
+            two streams of the page (`Accept: text/event-stream`) are each
+            sent the post, escaped and without the form; a stream opened
+            later is sent the board at once; an empty POST a 422
+            problem+json; the document holds the board as it stands.
             auth: signed out, a navigation is a 303 to /login and a swap a
             401 carrying the form, neither cacheable; the wrong password a
             401 with an alert and no cookie; the right one a 303 setting an
@@ -96,8 +101,8 @@ TEST_FILE = {"views": "test/test_views.mojo", "producer": "test/test_producer.mo
              "board": "test/test_board.mojo", "auth": "test/test_auth.mojo"}
 # What a template's server is started with beyond its port. `board` and
 # `producer` are served behind a handler pool: a view that opens a stream, or
-# touches what one sends, must run on the loop, and only a pool shows one
-# that does not (`producer`'s stream, the template then named `live`, was
+# touches what a stream or a live page sends, must run on the loop, and only a
+# pool shows one that does not (`producer`'s stream, the template then named `live`, was
 # refused 409 behind one until 2026-10-07). Their own smoke.sh serves them without one, so both shapes
 # are on the wire.
 SERVE_ARGS = {"views": ["--blocking-threads", "2"], "auth": ["--blocking-threads", "2"],
@@ -353,7 +358,7 @@ def wire_views(port):
 
 
 def stream_frames(stream, enough, seconds=5, root="wave"):
-    """The #ROOT patch-elements frames an open /events stream delivers, in
+    """The #ROOT patch-elements frames an open stream delivers, in
     order, until `enough(frames)` or `seconds` pass. A stream that ends or
     goes quiet for the socket's timeout ends the read, not the smoke: the
     caller's assertion names what was missing."""
@@ -547,18 +552,23 @@ def deploy_auth(project, env, port):
           "Secure session cookie")
 
 
-def open_stream(url):
-    """An open `/events` stream, or a failure naming its status: a stream
-    opened off the loop is refused 409, and that is an answer to report."""
+def open_stream(url, headers=None):
+    """An open stream, or a failure naming its status: a stream opened off
+    the loop is refused 409, and that is an answer to report."""
     try:
-        return urllib.request.urlopen(url, timeout=5)
+        return urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=5)
     except urllib.error.HTTPError as e:
         fail("GET %s answered %d, not a stream" % (urllib.parse.urlsplit(url).path, e.code))
 
 
+# What Datastar's `data-init="@get(location.href, ...)"` sends: the page's
+# own address, taking a stream and nothing else.
+LIVE_ASK = {"Accept": "text/event-stream"}
+
+
 def wire_board(port):
     """Served under `--blocking-threads 2`, so a view that touches the state
-    off the loop sends to a pool thread's stream, which nothing drains."""
+    off the loop writes a pool thread's list, which no live page reads."""
     status, _, _, body = request(port, "GET", "/")
     if status != 200 or DATASTAR_TAG not in body:
         fail("GET / is not the document with the pinned Datastar tag: %s" % body[:300])
@@ -566,11 +576,13 @@ def wire_board(port):
         fail("GET / lacks the board or the form: %s" % body[:600])
     if "contentType: &#x27;form&#x27;" not in body or " data-bind:text" not in body:
         fail("the form does not post its fields with its input bound to $text")
+    if 'data-init="@get(location.href' not in body:
+        fail("GET / does not ask for itself again as a stream (LIVE_INIT): %s" % body[:600])
 
-    events = "http://127.0.0.1:%d/events" % port
+    page = "http://127.0.0.1:%d/" % port
     # Two tabs, two streams open at once; `urlopen` returns once the head
-    # is in, by which time the slot is subscribed.
-    with open_stream(events) as one, open_stream(events) as two:
+    # is in, by which time the tab's page is held.
+    with open_stream(page, LIVE_ASK) as one, open_stream(page, LIVE_ASK) as two:
         status, _, headers, body = request(port, "POST", "/messages", DATASTAR_FORM,
                                            b"text=hello+%3Cb%3E")
         if (status, body) != (200, '{"text":""}') or \
@@ -581,14 +593,16 @@ def wire_board(port):
         for which, stream in (("first", one), ("second", two)):
             frames = stream_frames(stream, lambda fs: any(want in f for f in fs), root="board")
             if not any(want in f for f in frames):
-                fail("the %s stream did not receive the message, escaped, inside five seconds: "
+                fail("the %s stream was not sent the message, escaped, inside five seconds: "
                      "%d frame(s)" % (which, len(frames)))
+            if any('id="compose"' in f for f in frames):
+                fail("a frame carries the form, so it would clear another tab's draft")
 
-    # A tab that opens its stream after the post is sent the newest board at once.
-    with open_stream(events) as late:
+    # A tab that opens its stream after the post is sent the board as it stands at once.
+    with open_stream(page, LIVE_ASK) as late:
         frames = stream_frames(late, bool, seconds=3, root="board")
         if not frames or "<li>hello &lt;b&gt;</li>" not in frames[0]:
-            fail("a stream opened after the post was not sent the newest board at once")
+            fail("a stream opened after the post was not sent the board as it stands at once")
 
     status, reason, headers, body = request(port, "POST", "/messages", DATASTAR_FORM, b"text=")
     if (status, reason) != (422, "Unprocessable Content") or \
@@ -599,9 +613,9 @@ def wire_board(port):
     status, _, _, body = request(port, "GET", "/")
     if body.count("<li>") != 1 or "hello &lt;b&gt;" not in body:
         fail("the document does not hold the board as it stands: %s" % body[-600:])
-    print("wire[board]: under a handler pool, a post reaching two open streams escaped, "
-          "the poster's input emptied, a late stream sent the newest board, a 422 "
-          "problem+json, the document holding the board")
+    print("wire[board]: under a handler pool, the page live, a post reaching two open "
+          "streams escaped and without the form, the poster's input emptied, a late stream "
+          "sent the board as it stands, a 422 problem+json, the document holding the board")
 
 
 WIRE = {"views": wire_views, "producer": wire_producer, "board": wire_board, "auth": wire_auth}
