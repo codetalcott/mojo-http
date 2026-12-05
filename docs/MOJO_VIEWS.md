@@ -505,7 +505,8 @@ Connectors on claude.ai weren't.
 ## A live page
 
 A page open in a browser can follow the data with no code of its own. Mark
-its route, and give the page the attribute that opens its stream:
+its route, and give the page the attribute that opens its stream (the
+`board` scaffold is written this way):
 
 ```mojo
 v.add_read("GET", TASKS, index)     # index answers page_or_fragment(req, html, Site())
@@ -653,15 +654,16 @@ The rules the `producer` scaffold follows:
 - What workers and the producer share lives on the `page_slots` page.
 
 A view sends through the same stream:
-`st.stream.patch_elements(EVENTS, render_board(st.messages))` numbers one
-frame and queues it for this process's subscribers. The view runs
-`on_loop=True`, as does every view that reads or writes what the stream
-sends: a pool thread's state has a stream that nothing drains
-([Views](#views)). Other workers' subscribers are reached through the
-bus, which takes an `AppHandler` of the application's own
-([the host](MOJO_HOST.md#what-an-application-supplies)). The `board`
-scaffold sends from a view and keeps its list in one process
-(`max_workers() -> 1`); `producer` sends from a producer.
+`st.stream.patch_elements(EVENTS, render_list(st))` numbers one frame and
+queues it for this process's subscribers. The view runs `on_loop=True`,
+as does every view that reads or writes what the stream sends: a pool
+thread's state has a stream that nothing drains ([Views](#views)). Other
+workers' subscribers are reached through the bus, which takes an
+`AppHandler` of the application's own
+([the host](MOJO_HOST.md#what-an-application-supplies)). `producer` sends
+from a producer. A page that should follow every write needs no stream of
+the state's own: [a live page](#a-live-page) is sent again after any write,
+which is how the `board` scaffold reaches every tab.
 
 ## A delete button
 
@@ -708,16 +710,18 @@ its id. An id that is already gone gets the list too, so a tab rendered
 before another tab deleted the row catches up. A 404 would be dropped,
 and the deleted row would stay on that tab.
 
-**With a stream**, as in the `board` scaffold, every open tab is sent the
-list, including the one that clicked. So the view publishes, then
-answers 204, which Datastar ignores:
+**On a live page**, as in the `board` scaffold, every open tab is sent the
+list after the write, including the one that clicked. So the view answers
+204, which Datastar ignores:
 
 ```mojo
 def delete(req: HTTPRequest, params: List[String], mut st: Board) raises -> HTTPResponse:
-    if st.remove(reply.param_int(params[0])):     # the state's own: False if absent
-        _ = st.stream.patch_elements(EVENTS, render_board(st))
+    _ = st.remove(reply.param_int(params[0]))     # the state's own: False if absent
     return reply.no_content()
 ```
+
+With a stream of the state's own, the view publishes the list first:
+`_ = st.stream.patch_elements(EVENTS, render_list(st))`.
 
 **Behind a login** a Datastar delete is a POST. `Fragment[Datastar]`
 writes no header and a DELETE's fields go in the query string, so

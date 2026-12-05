@@ -26,7 +26,7 @@ named `cc`; macOS arm64 and glibc Linux. Every command inside a project is
 | template | what it is |
 |---|---|
 | `views` (default) | a server-rendered list that htmx 4 swaps in place |
-| `board` | a list every tab shares: a POST view appends and pushes the board to every open tab over SSE, with Datastar |
+| `board` | a list every tab shares: a POST view appends, and `v.live` sends the board to every open tab over SSE, with Datastar |
 | `producer` | a producer thread steps a state on a cadence and pushes it to every tab; a count kept in SQLite |
 | `auth` | the `views` list behind a login, with a CSRF token on every write |
 
@@ -67,7 +67,8 @@ takes every interface.
 - A page follows the data once `v.live(TASKS)` marks its GET route and its
   shell's body carries `attr("data-init", LIVE_INIT)`. After any write every
   open page is asked for again and sent if it changed. The fragment's root
-  needs an `id`; a write by another program reaches no tab.
+  needs an `id`; a write by another program reaches no tab. `board` is
+  written this way.
 - `void("input", attrs)` writes a void element; `el` closes its tag.
   `text(x)` and `attr(name, x)` escape; a bare string does not.
 - `Fragment[Htmx]` or `Fragment[Datastar]` writes the swap attributes from
@@ -82,9 +83,9 @@ takes every interface.
   `DatastarStream` the state holds reaches this process's open streams.
   Send the whole state in every frame; a dropped frame is healed by the
   next.
-- Every view that opens a stream, or reads or writes what one sends, is
-  `on_loop=True`. Under `--blocking-threads` each pool thread builds a
-  state of its own, and nothing drains its stream.
+- Every view that opens a stream, or reads or writes what one sends or a
+  live page shows, is `on_loop=True`. Under `--blocking-threads` each pool
+  thread builds a state of its own, which no stream or live page reads.
 - The registry's capacity is `ctx.capacity`.
 - State in one process declares `max_workers() -> 1`. Reaching other
   workers' tabs takes the bus and an `AppHandler` of your own that

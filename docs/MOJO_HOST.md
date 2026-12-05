@@ -54,7 +54,7 @@ answers what it returns.
 are drained before the state's, a write it answers wakes every loop over
 the bus, and the loop asks for those pages again at the end of each pass.
 With live routes and no stream of the state's own, it answers
-`take_ready_streams` True by itself.
+`take_ready_streams` True by itself. The `board` scaffold's page is one.
 
 **`P: Producer`** is work on a cadence, off the event loop: `make(ctx)`, and
 `step(mut self, mut out: Publisher) -> Int`, which returns the nanoseconds
@@ -71,8 +71,7 @@ called `stream.enable_bus(ctx.bus, ctx.worker, ctx.id_addr)` and the
 handler forwards `sse_peer_frame` to `deliver_peer`; `ViewsApp` forwards
 the other stream hooks and not that one, so this takes an
 `AppHandler` of the application's own, which `apps/datastar_todo` is.
-Without the bus a frame stays in its process, the `board` scaffold's
-shape (`max_workers() -> 1`).
+Without the bus a frame stays in its process.
 
 `HostContext`, the argument to every `make`:
 

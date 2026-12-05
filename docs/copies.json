@@ -357,7 +357,7 @@
    "rows": {
     "N27": "3e63c4c0242b",
     "N45": "fc56890e35d0",
-    "N52": "1b4a9e4b00e3"
+    "N52": "6ebb6577ca30"
    }
   },
   {
@@ -658,7 +658,7 @@
    "rows": {
     "N27": "3e63c4c0242b",
     "N45": "fc56890e35d0",
-    "N52": "1b4a9e4b00e3"
+    "N52": "6ebb6577ca30"
    }
   },
   {
@@ -732,7 +732,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "**Datastar 1.0 applies an action's answer only on a 200**",
    "rows": {
-    "N52": "1b4a9e4b00e3"
+    "N52": "6ebb6577ca30"
    }
   },
   {
@@ -838,7 +838,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "A view sends through the state's stream: `st.stream.patch_elements(url,",
    "rows": {
-    "N52": "1b4a9e4b00e3"
+    "N52": "6ebb6577ca30"
    }
   },
   {
@@ -1302,22 +1302,22 @@
    "page": "skills/m0/SKILL.md",
    "opens": "A view sends: `st.stream.patch_elements(EVENTS, html)` on a",
    "rows": {
-    "N52": "1b4a9e4b00e3"
+    "N52": "6ebb6577ca30"
    }
   },
   {
    "page": "skills/m0/SKILL.md",
    "opens": "Datastar 1.0 applies an action's answer only on a 200",
    "rows": {
-    "N52": "1b4a9e4b00e3"
+    "N52": "6ebb6577ca30"
    }
   },
   {
    "page": "skills/m0/SKILL.md",
-   "opens": "Every view that opens a stream, or reads or writes what one sends, is",
+   "opens": "Every view that opens a stream, or reads or writes what one sends or a",
    "rows": {
     "N19": "c8e4498e6c64",
-    "N52": "1b4a9e4b00e3"
+    "N52": "6ebb6577ca30"
    }
   },
   {
@@ -1412,7 +1412,7 @@
    "page": "skills/m0/SKILL.md",
    "opens": "a list every tab shares: a POST view appends",
    "rows": {
-    "N52": "1b4a9e4b00e3"
+    "N52": "6ebb6577ca30"
    }
   },
   {
@@ -1456,7 +1456,7 @@
    "opens": "uvx m0 new . --template board # the empty current directory, named for it",
    "rows": {
     "N27": "3e63c4c0242b",
-    "N52": "1b4a9e4b00e3"
+    "N52": "6ebb6577ca30"
    }
   },
   {

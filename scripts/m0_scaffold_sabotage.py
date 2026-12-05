@@ -324,37 +324,33 @@ SABOTAGES = [
      "lacks the fragment or the pinned Datastar tag", WIRE),
 
     # --- board, on the wire: served under --blocking-threads 2 ----------------
-    # A view is the sender. The board is one handler's memory, so each view
-    # moved off the loop is refused at startup with 78, naming its route
-    # (SPEC E42): the wire runs behind a handler pool, where every pool
-    # thread would build a state of its own.
-    ("board: a post reaches no stream", "board", T + "board/src/views.mojo",
-     "    _ = st.stream.patch_elements(EVENTS, render_board(st.messages))\n",
-     "    _ = render_board(st.messages)\n",
-     "stream did not receive the message", WIRE),
+    # Nothing sends: `v.live(PAGE)` has the host ask `page` again after a
+    # write. The board is one handler's memory, so each view moved off the
+    # loop is refused at startup with 78, naming its route (SPEC E42): the
+    # wire runs behind a handler pool, where every pool thread would build a
+    # state of its own.
+    ("board: the page is not live", "board", T + "board/src/views.mojo",
+     "    v.live(PAGE)\n", "",
+     "stream was not sent the message", WIRE),
+    ("board: the document does not keep itself live", "board", T + "board/src/pages.mojo",
+     '            attr("data-init", LIVE_INIT),\n', "",
+     "does not ask for itself again as a stream", WIRE),
     ("board: the post runs off the loop", "board", T + "board/src/views.mojo",
      '    v.add_write("POST", MESSAGES, post, on_loop=True)\n',
      '    v.add_write("POST", MESSAGES, post)\n',
      "but POST /messages read or write the state on a pool thread", WIRE),
-    ("board: the stream opens off the loop", "board", T + "board/src/views.mojo",
-     '    v.add_write("GET", EVENTS, events, on_loop=True)\n',
-     '    v.add_write("GET", EVENTS, events)\n',
-     "but GET /events read or write the state on a pool thread", WIRE),
     ("board: the document is rendered off the loop", "board", T + "board/src/views.mojo",
      '    v.add_read("GET", PAGE, page, on_loop=True)\n',
      '    v.add_read("GET", PAGE, page)\n',
      "but GET / read or write the state on a pool thread", WIRE),
-    ("board: the frame is not held to the outbox", "board", T + "board/src/pages.mojo",
-     "comptime BOARD_BUDGET = OUTBOX_BYTES - FRAME_MARGIN\n",
-     "comptime BOARD_BUDGET = OUTBOX_BYTES * 100\n",
-     "test_a_full_board_still_reaches_an_open_stream", TEST),
     ("board: a message is rendered raw", "board", T + "board/src/pages.mojo",
-     '        var row = el("li", "", text(messages[i]))\n',
-     '        var row = el("li", "", messages[i])\n',
-     "did not receive the message, escaped", WIRE),
-    ("board: a late stream is sent nothing", "board", T + "board/src/views.mojo",
-     "journal_entries=0, send_latest=True)", "journal_entries=0, send_latest=False)",
-     "was not sent the newest board at once", WIRE),
+     '        rows += el("li", "", text(messages[i]))\n',
+     '        rows += el("li", "", messages[i])\n',
+     "was not sent the message, escaped", WIRE),
+    ("board: the form is inside the streamed board", "board", T + "board/src/pages.mojo",
+     '    f.raw(el("ul", "", rows))\n',
+     '    f.raw(render_compose() + el("ul", "", rows))\n',
+     "a frame carries the form", WIRE),
     ("board: the poster's input is not emptied", "board", T + "board/src/views.mojo",
      "    return reply.json(200, \"OK\", '{\"text\":\"\"}')\n",
      "    return reply.no_content()\n",
@@ -365,8 +361,7 @@ SABOTAGES = [
      '"""__M0_APP__ — a list every tab shares',
      "the first build of a fresh board scaffold warns", NEW),
     ("board: the template's own test is what goes red", "board", T + "board/src/views.mojo",
-     "    _ = st.stream.patch_elements(EVENTS, render_board(st.messages))\n",
-     "    _ = render_board(st.messages)\n",
+     "    v.live(PAGE)\n", "",
      "uv run m0 test exited 1, not 0", TEST),
     ("board: smoke.sh's status is read", "board", T + "board/smoke.sh",
      '[ "$code" = 422 ] ||', '[ "$code" = 400 ] ||',

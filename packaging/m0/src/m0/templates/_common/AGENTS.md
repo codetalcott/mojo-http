@@ -107,7 +107,8 @@ functions in `test/test_*.mojo`; adding one needs no registration.
   After any write (not a GET, HEAD or OPTIONS) every open page's view runs
   again, once for the tabs that sent the same request, and goes to them if it
   changed. The fragment's root needs an `id`. Only `ViewsApp` serves it, and
-  a write by another program reaches no tab.
+  a write by another program reaches no tab. The `board` template is
+  written this way.
 - `reply.html(body)`, `reply.json(status, text, body)`, `reply.redirect(status,
   url)`, `reply.no_content()`, and `reply.problem(status, title, detail,
   instance)`, which takes all four: `instance` is the request's path.
@@ -210,13 +211,14 @@ what a `views`, `board` or `producer` application adds the day it needs one.
   healed by the next one.
   A full-state frame must also fit that 64 KB outbox: one larger is refused
   for every slot, and no viewer sees it. Render the newest that fit a byte
-  budget (`board` does, `BOARD_BUDGET` in `pages.mojo`).
+  budget.
 - A view sends through the state's stream: `st.stream.patch_elements(url,
   html)` reaches this process's subscribers. Every view that reads or
   writes what a stream sends is `on_loop=True`: under
   `--blocking-threads` each pool thread builds a state of its own, and
-  nothing drains its stream. The `board` template sends from a view;
-  `producer` from a producer.
+  nothing drains its stream. The `producer` template sends from a
+  producer. A page that should follow every write needs no stream of its
+  own: mark it live (above), as the `board` template does.
 - Other workers' subscribers are reached through the bus: `make` calls
   `stream.enable_bus(ctx.bus, ctx.worker, ctx.id_addr)` and the handler's
   `sse_peer_frame` forwards to `deliver_peer`. `ViewsApp` does not forward

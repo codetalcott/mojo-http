@@ -53,9 +53,9 @@ one home; `0.x` until the condition docs/MOJO.md opens with). Rules:
   `export`, `APP_SECURE=0` for `http://localhost`, and the common
   `deploy/fly.toml` states `APP_SECURE = "1"` beside `force_https` while
   the image states none — `smoke-scaffold`'s deploy phase signs in under
-  that file's `[env]` and requires a `Secure` cookie) `board` (a list every tab shares: a POST view appends, renders and
-  publishes the whole fragment through the state's `DatastarStream`, no
-  producer, no database, `max_workers() -> 1`) and `producer` (a
+  that file's `[env]` and requires a `Secure` cookie) `board` (a list every tab shares: a POST view appends, and `v.live` has
+  the host send the page's board to every open tab after the write; no
+  stream of its own, no producer, no database, `max_workers() -> 1`) and `producer` (a
   producer and Datastar frames, its kick count kept
   in SQLite by a store the handler opens in `make` — once per worker, loop
   or pool thread, after the fork — and counted inside the kick's own

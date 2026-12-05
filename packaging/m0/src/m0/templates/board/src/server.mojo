@@ -1,22 +1,21 @@
 """`__M0_APP__` — a list every tab shares: a message one tab posts reaches every open tab.
 
-    GET  /          the document: the form, and the board as it stands
-                    (Datastar opens /events from data-init)
-    GET  /events    the stream: the newest board at open, then one frame
-                    per message
-    POST /messages  a urlencoded form carrying `text`: adds it, sends the
-                    board to every open stream, and answers the signal
-                    patch that empties the poster's input
+    GET  /          the document: the form, and the board as it stands.
+                    Datastar asks for it again from `data-init`, as a
+                    stream, and is sent the board after every post
+    POST /messages  a urlencoded form carrying `text`: adds it, and answers
+                    the signal patch that empties the poster's input
     GET  /health    {"status":"ok"}, answered on the loop
 
-A VIEW sends here, not a producer: `post` in `views.mojo` appends to the
-list and publishes the whole board through the state's `DatastarStream`.
-A producer is for work on a cadence (`m0 new --template producer`).
+Nothing here sends. `v.live(PAGE)` in `views.mojo` marks the page live:
+after any write, the host runs `page` again for the open tabs and sends
+the board to those it changed for. Work on a cadence, with no write behind
+it, is a producer's (`m0 new --template producer`).
 
 The list lives in this process, so `max_workers() -> 1`, and every view
 that touches it runs on the event loop (`on_loop=True`): under
-`--blocking-threads N` each pool thread builds a state of its own, whose
-stream nothing drains.
+`--blocking-threads N` each pool thread builds a state of its own, which
+no live page reads.
 
 `views.mojo` holds the state and the table, `pages.mojo` the rendering.
 This file is the whole of `main`: the host owns the listener, the signals
