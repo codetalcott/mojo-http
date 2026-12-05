@@ -23,6 +23,7 @@ import sys
 import threading
 import time
 
+import m0
 from m0 import build, checks, cli, dev, doctor, image, new, paths
 
 
@@ -816,10 +817,11 @@ class New(unittest.TestCase):
 
     def test_a_renamed_template_writes_the_new_one_and_says_so(self):
         """`live` became `producer` (DECISIONS D74). The old name still
-        writes the template for one release, says the new name on stderr,
-        and appears in neither the help nor the usage."""
-        self.assertEqual(new.RENAMED, {"live": "producer"})
-        for old, current in new.RENAMED.items():
+        writes the template until the release it names, says the new name
+        and that release on stderr, and appears in neither the help nor the
+        usage."""
+        self.assertEqual(new.RENAMED, {"live": ("producer", "0.17.0")})
+        for old, (current, until) in new.RENAMED.items():
             self.assertNotIn(old, new.TEMPLATES)
             self.assertIn(current, new.TEMPLATES)
             with tempfile.TemporaryDirectory() as tmp:
@@ -827,7 +829,8 @@ class New(unittest.TestCase):
                 code, out, err = self._new([str(was), "--template", old])
                 self.assertEqual(code, 0)
                 self.assertIn(f"(template: {current})\n", out)
-                self.assertIn(f"the `{old}` template is now `{current}`", err)
+                self.assertIn(f"the `{old}` template is now `{current}`; "
+                              f"m0 {until} drops `--template {old}`", err)
                 now = Path(tmp) / "corner-now"
                 self.assertEqual(self._new([str(now), "--template", current])[0], 0)
                 self.assertEqual(
@@ -843,6 +846,18 @@ class New(unittest.TestCase):
                 self.assertNotIn(f"{old}:", text)
                 self.assertNotIn(f",{old}", text)
                 self.assertNotIn(f"{{{old},", text)
+
+    def test_an_old_template_name_is_gone_by_the_release_that_drops_it(self):
+        """The notice and the changelog name a release; the version bump
+        that reaches it fails here until the old name is out of
+        `new.RENAMED`, so the promise cannot lapse quietly."""
+        def release(v):
+            return tuple(int(n) for n in v.split("+")[0].split(".")[:3])
+        for old, (current, until) in new.RENAMED.items():
+            self.assertLess(
+                release(m0.__version__), release(until),
+                f"m0 {m0.__version__} is the release that drops `--template {old}`: "
+                f"take it out of new.RENAMED and say so in the changelog")
 
     def test_a_failing_early_check_is_said_and_new_still_exits_0(self):
         """`new` runs before a venv exists, so it asks only what it can --

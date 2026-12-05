@@ -38,10 +38,12 @@ ABOUT = {
     "auth": "the views list behind a login, with a signed session and a CSRF token on every write",
 }
 TEMPLATES = tuple(ABOUT)
-# Old names still taken, said on stderr and listed nowhere, until a later
-# release drops them. `live` became `producer` so that "live" names one
-# thing in m0: a page `v.live` keeps following the data (docs/DECISIONS.md D74).
-RENAMED = {"live": "producer"}
+# Old names still taken, said on stderr and listed nowhere: each maps to its
+# template and to the release that drops it, which test_m0 holds to (a
+# version bump that reaches it fails there until the name is gone). `live`
+# became `producer` so that "live" names one thing in m0: a page `v.live`
+# keeps following the data (docs/DECISIONS.md D74).
+RENAMED = {"live": ("producer", "0.17.0")}
 DEFAULT = "views"
 
 # A letter first and a letter or digit last: a trailing hyphen is no
@@ -179,10 +181,11 @@ def run(args):
     # the others, and a template chosen is not second-guessed.
     template = args.template or DEFAULT
     if template in RENAMED:
-        print(f"m0 new: the `{template}` template is now `{RENAMED[template]}`; "
-              f"`--template {template}` will stop working in a later release",
+        current, until = RENAMED[template]
+        print(f"m0 new: the `{template}` template is now `{current}`; "
+              f"m0 {until} drops `--template {template}`",
               file=sys.stderr)
-        template = RENAMED[template]
+        template = current
     target = Path(args.name)
     # `.` names the directory it is: `m0 new .` writes the current directory
     # and takes its name, which the agent runs asked for -- every run wrote

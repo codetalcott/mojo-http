@@ -200,8 +200,9 @@ default is listed under **Behaviour changes**
   - The written application's names change with it: `ProducerHandler`,
     `ProducerState`, `producer_urls`, `render_wave`, the fragment id `wave`,
     and `test/test_producer.mojo`.
-  - `--template live` still writes it in this release, and says the new
-    name on stderr. Neither help lists it. A later release drops it.
+  - `--template live` still writes it, and says on stderr the new name and
+    that m0 0.17.0 drops the old one. Neither help lists it. A unit test
+    fails on the version bump to 0.17.0 until the old name is gone.
   - An application already written is unchanged.
 
 - **HTML escaping copies eight bytes at a time.** Per value on an M4
