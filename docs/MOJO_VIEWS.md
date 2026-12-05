@@ -502,6 +502,72 @@ claude mcp add --transport http tasks http://localhost:8080/mcp --header "Author
 Claude Code and the official TypeScript client (2.4.0) were tried on 2026-12-04.
 Connectors on claude.ai weren't.
 
+## A live page
+
+A page open in a browser can follow the data with no code of its own. Mark
+its route, and give the page the attribute that opens its stream:
+
+```mojo
+v.add_read("GET", TASKS, index)     # index answers page_or_fragment(req, html, Site())
+v.live(TASKS)
+
+def wrap(self, fragment: String) raises -> String:    # Site, the page's PageShell
+    return String(
+        '<!doctype html><script type="module" src="', DATASTAR_CDN, '"></script>',
+        "<body ", attr("data-init", LIVE_INIT), ">", fragment,
+    )
+```
+
+`LIVE_INIT` is a Datastar action: it asks for the page's own address again,
+as a stream, and opens it again whenever it ends. That request is answered on
+the loop. The view runs as it would for a fragment, and the stream's first
+event is what it answered. After that:
+
+- **After every write, every loop asks again.** A write is any request but a
+  GET, HEAD or OPTIONS, answered by a view on any loop or pool thread. The
+  other loops and workers are woken over the bus. The view runs once for each
+  distinct request that tabs sent, and its answer goes to those tabs only if
+  its bytes changed.
+- **Tabs share an answer only when they sent the same request:** the same
+  path and query, every header, and the same cookies. Each signed-in user's
+  tabs are a page of their own.
+- **A tab is sent only the newest page,** when its socket can take one.
+  Nothing is queued for a tab, and nothing is replayed: a tab that comes back
+  is sent the page as it is now, after a restart too.
+- **An answer that isn't a 200 is not sent.** A tab signed out elsewhere
+  keeps what it shows. When the stream opens, such an answer (a redirect to
+  the login, a 404) is given as it is.
+- **The fragment's root needs an `id`.** Datastar morphs it into the page by
+  that id.
+
+The limits:
+
+- **Every open page is asked for again after every write,** whether the write
+  touched it or not, since nothing says which pages a write affects. Every
+  other request on the loop waits while it runs, a millisecond at a time.
+- **A write by another program,** such as a script or a second server on the
+  same database, reaches no tab until the application answers a write of its
+  own.
+- **Datastar only.** The stream's events are `datastar-patch-elements`, which
+  htmx doesn't read.
+- **The host's `ViewsApp` only.** A table that anything else dispatches
+  answers the stream's request 501.
+
+Measured once on an Apple M4 (macOS 27.2.1, Mojo 1.2.0, 2026-12-05), with
+1,000 tabs open on 100 projects' pages, ten renames a second, and the load
+generator on the same machine:
+
+- <!-- observed: experiments/live-pages/results-2026-12-05.json -->m0 used 0.095 of a core, and a tab had the new title at a p99 of 14.12 ms
+  after the rename was sent.
+- <!-- observed: experiments/live-pages/results-2026-12-05.json -->Go 1.26 with Datastar's SDK, used as its examples use it (every tab's page
+  rendered again on any change), used 1.1373 cores at a p99 of 24.12 ms. m0
+  used 0.084 times as much.
+- <!-- observed: experiments/live-pages/results-2026-12-05.json -->Go written to render once a write, only for the tabs of the project
+  written, used 0.0133 cores, 0.14 times m0's, at a p99 of 1.63 ms. That is
+  what knowing which pages a write affects is worth.
+- Phoenix LiveView wasn't measured. The programs and every run are in
+  `experiments/live-pages/`.
+
 ## Streams
 
 A view opens a Server-Sent Events stream by subscribing the connection's
