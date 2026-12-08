@@ -13,6 +13,24 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
+## [1.19.0] — 2026-12-08
+
+The third release on the two-weekly train ([Releases](docs/RELEASES.md)),
+with `m0 0.16.0` beside it, five days after its Thursday. m0serve's own
+code changed only in the fork's name, `m0_server`; its flags, headers and
+answers are as 1.18.0's. `m0 0.16.0` is most of the release. A page can
+follow the data while it is open (`v.live`). An agent can call an
+application's routes as tools (`v.tool`) and sign in with a key. A form's
+fields are named once, in the struct they fill (`Draft[T]`), and `m0
+check` type-checks every function under `src/`. `m0_sqlite` gains
+migrations, queries checked when the database opens, a witness that says
+whether a table's pages were written, and a floor a program can raise.
+Two changes break a Mojo application, both under Changed:
+`lightbug_http` is now `m0_server`, a one-line edit, and `m0 new
+--template live` is `--template producer`, the old name kept through this
+release. A view the Mojo host serves that answers `M0-Hold` is now a 500
+that names the fix (Behaviour changes).
+
 ### Added
 
 - **A page can follow the data while it is open** (SPEC N62).
@@ -100,6 +118,11 @@ default is listed under **Behaviour changes**
   - It sees every write path, a connection with triggers turned off and blob
     I/O included, which a stamp doesn't.
   - WAL mode only; it opens a read-only connection of its own.
+  - It keeps its `-shm` descriptor for the life of the process, one
+    descriptor per witness. A POSIX close of any of a file's descriptors
+    drops every lock the process holds on it, SQLite's WAL locks included,
+    and on a POSIX-locking libsqlite3 (Ubuntu's, Debian's, Homebrew's) a
+    checkpoint could then truncate the log under a reader still reading.
 - **`m0_sqlite.raise_floor(db)`: every client starts over** (SPEC O33,
   [DECISIONS](docs/DECISIONS.md) D72).
   - The head moves past every stamp given and the floor up to it, in a
@@ -131,18 +154,6 @@ default is listed under **Behaviour changes**
     id, which htmx skips when the id is not on the page.
   - `poe browser-table-notes` (pre-release, not in CI) counts the rows in
     Chromium under htmx 4.0.0.
-
-- **A destroyed `TableWitness` no longer drops this process's SQLite locks**
-  (SPEC O32).
-  - The witness closed its `-shm` descriptor when it was destroyed. A POSIX
-    close of any of a file's descriptors drops every lock the process holds
-    on that file, SQLite's WAL locks included.
-  - On a POSIX-locking libsqlite3 (Ubuntu's, Debian's, Homebrew's), another
-    process could then run a TRUNCATE checkpoint under a reader that was
-    still reading. That is the corruption SQLite's "How To Corrupt" page
-    describes. Apple's libsqlite3 is not affected.
-  - The descriptor is now kept for the life of the process, which costs one
-    descriptor per witness.
 
 - **`poe smoke-table-notes`' schema step no longer races the feed's tick**
   (SPEC N48, N57).
@@ -201,7 +212,8 @@ default is listed under **Behaviour changes**
   the request and the fix, to open the stream on the loop with a
   `DatastarStream` or a `Feed`. There is no switch: it would only put the
   silent answer back. A handler of the application's own is unchanged.
-  It reaches applications built with `m0` in its next release.
+  It reaches applications built with `m0 0.16.0`.
+
 ### Changed
 
 - **`m0 new --template live` is now `--template producer`**
@@ -9681,6 +9693,7 @@ First release. Everything below is new.
   persistence, and SSE replay across restarts.
 - `django_wsgi` — a real Django project served by the WSGI host.
 
+[1.19.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.19.0
 [1.18.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.18.0
 [1.17.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.17.0
 [1.16.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.16.0
