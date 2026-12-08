@@ -1,0 +1,55 @@
+soak: transcripts at http://127.0.0.1:8501 for 150s
+  baseline: /tmp/soak/transcripts-gunicorn.json (http://127.0.0.1:8411)
+  populations: burst(4) stream(2) bulk(1) abandon(1) ws(1)
+  churn: sigterm every 60s
+  [  5.1s] rss=116256kB fds=87 threads=13 conns=9 verified=1564 failures=0
+  [ 10.1s] rss=117616kB fds=85 threads=13 conns=9 verified=3145 failures=0
+  [ 15.2s] rss=118720kB fds=83 threads=13 conns=8 verified=4728 failures=0
+  [ 20.2s] rss=119696kB fds=84 threads=13 conns=9 verified=6291 failures=0
+  [ 25.3s] rss=120960kB fds=90 threads=13 conns=9 verified=7793 failures=0
+  [ 30.3s] rss=121600kB fds=89 threads=13 conns=9 verified=9336 failures=0
+  [ 35.4s] rss=122256kB fds=86 threads=13 conns=9 verified=10895 failures=0
+  [ 40.4s] rss=122768kB fds=82 threads=13 conns=8 verified=12455 failures=0
+  [ 45.5s] rss=123248kB fds=89 threads=13 conns=9 verified=13979 failures=0
+  [ 50.5s] rss=123616kB fds=88 threads=13 conns=8 verified=15539 failures=0
+  [ 55.6s] rss=123904kB fds=91 threads=13 conns=9 verified=17082 failures=0
+  churn: SIGTERM -> exit 0 in 0.09s
+  [ 65.8s] rss=116368kB fds=85 threads=13 conns=9 verified=19983 failures=0
+  [ 70.9s] rss=117968kB fds=84 threads=13 conns=9 verified=21571 failures=0
+  [ 75.9s] rss=119104kB fds=86 threads=13 conns=9 verified=23144 failures=0
+  [ 81.0s] rss=120032kB fds=85 threads=13 conns=9 verified=24678 failures=0
+  [ 86.0s] rss=120912kB fds=85 threads=13 conns=9 verified=26116 failures=0
+  [ 91.1s] rss=121488kB fds=87 threads=13 conns=9 verified=27563 failures=0
+  [ 96.1s] rss=122192kB fds=85 threads=13 conns=9 verified=29001 failures=0
+  [101.2s] rss=122720kB fds=92 threads=13 conns=9 verified=30449 failures=0
+  [106.3s] rss=123120kB fds=89 threads=13 conns=9 verified=31919 failures=0
+  [111.3s] rss=123616kB fds=86 threads=13 conns=9 verified=33381 failures=0
+  [116.4s] rss=124000kB fds=86 threads=13 conns=8 verified=34842 failures=0
+  churn: SIGTERM -> exit 0 in 0.14s
+  [126.7s] rss=116032kB fds=89 threads=13 conns=9 verified=37575 failures=0
+  [131.8s] rss=117504kB fds=86 threads=13 conns=9 verified=39062 failures=0
+  [136.8s] rss=118624kB fds=86 threads=13 conns=9 verified=40618 failures=0
+  [141.9s] rss=119792kB fds=85 threads=13 conns=9 verified=42200 failures=0
+  [146.9s] rss=120816kB fds=84 threads=13 conns=8 verified=43766 failures=0
+  [150.1s] rss=121312kB fds=83 threads=13 conns=9 verified=44730 failures=0
+
+--- transcripts ---
+  abandon_fin            425
+  abandon_rst            424
+  burst_reconnects       344
+  burst_requests         40939
+  churn_drain_ms_max     142
+  churn_restarts         2
+  churn_tolerated        9670
+  churn_window_ms_max    910
+  recycle_requests       847
+  slow_requests          5008
+  status_only            5008
+  stream_reads           2950
+  verified               44736
+  rss 116032kB -> 121312kB (grew 5280kB, epoch 3)
+  fds 87 -> 83 (max 92)
+  threads 13 -> 13 (max 13)
+  active connections 9 -> 9 (max 9)
+  free slots 1015 -> 1015 (min 1015)
+soak ok: transcripts

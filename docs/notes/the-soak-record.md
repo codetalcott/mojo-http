@@ -7,7 +7,7 @@
 
 This note records the real-application passes the current soak replaced:
 textshelf's streams moved onto the hold mount in production on
-2026-09-12, the re-soaks of all four applications from 2026-10-09 back to
+2026-09-12, the re-soaks of all four applications from 2026-11-02 back to
 2026-09-04, and the three-project pass of 2026-08-26 with its textshelf
 re-soak of 2026-08-31. Every figure is the record of its date.
 
@@ -86,6 +86,75 @@ renews through the view when a grant expires — the browser side of that,
 gate yet. The application layer's own soak was unchanged by it (NOT MET
 then; recorded below on 2026-10-02): this is the server holding for textshelf, not textshelf on `Views`
 and `Fragment`.
+
+## Re-soak — 2026-11-02, against 1.16.0 on main at `1a3a0796`, all four applications
+
+**The staleness rule, ahead of the 1.17.0 train.** The 1.14.0 pass is
+three minors behind 1.17.0, past the limit of two, so the train would read
+it STALE. What moved under these applications since: the fixes of 1.15.0
+and 1.16.0, and on main for 1.17.0 the loop's connection limits, the
+comment that follows an SSE event (I47) and loopback by default (M31).
+Under the limits, a full loop takes a slot back from an idle connection
+(C23), a pass drains only the streams with output (C24), and a loop the
+open-file limit cannot hold at its count holds what it leaves, the raise
+counting two descriptors a connection on Linux (C25). Every keep-alive
+request in the rows crosses C23's queues, every held stream C24's drain. `bin/m0serve` reports
+1.16.0: the version moves on the release branch, and the code is the
+train's. The access log is off in every row, as before.
+
+`/tmp/soak/` had not survived, so every checkout was made fresh:
+transcripts at `00dcb7a`, unchanged; bakerydemo at `c8f8255`, still on
+GitHub though upstream has moved to Wagtail 8.1 (`890285b`); textshelf at
+`7ada52ed`, 160 commits on from `7479ee7`, against its scratch database
+`textshelf_soak`, which took 32 new migrations and kept its soak user; and
+color-separation at `b927272`, two commits on, both moving its m0serve
+pin. CPython 3.13.6 (3.12.11 for color-separation and bakerydemo), Django
+6.0.4, 6.0.9 under Wagtail 8.0.1, 6.1.2 and 6.1.1; gunicorn 26.2.0,
+uvicorn 0.54.0, daphne 4.2.3; macOS 27 on an M4. textshelf no longer has
+the env file the older passes sourced (removed upstream on 2026-09-09),
+so only `DATABASE_URL` and `DJANGO_SETTINGS_MODULE` were set, as the
+2026-10-09 scripts did. Every reference capture was re-recorded the same
+evening, with no route failing. One manifest moved: textshelf's
+`components.css` is 106,118 bytes at `7ada52ed`, and its pin moved with
+it. textshelf's venv, which imports `m0serve.m0pub`, carries the wheel
+built from the same tree. Raw driver outputs and the scripts that set up
+the corpus, recorded the captures and drove the rows are in
+`bench/soak/2026-11-02/`.
+
+| app | mode | seconds | verified | failures | churn | RSS | fds / threads |
+|---|---|---|---|---|---|---|---|
+| transcripts | WSGI, pool 8 | 150 | 46,750 | 0 | SIGTERM ×2, drains 146 ms max (window 709 ms) | 118.9 → 123.6 MB | 83 → 85 / 13 → 13 |
+| bakerydemo | WSGI, pool 8, 4 sessions, 346 logins | 180 | 22,773 | 0 | SIGTERM ×2, drains 156 ms max (window 1104 ms) | 173.3 → 180.9 MB | 86 → 83 / 13 → 13 |
+| color-separation | WSGI, pool 8, 328 uploads | 120 | 49,819 | 0 | SIGTERM ×1, drains 248 ms max (window 1000 ms) | 0.98 → 1.25 GB (finding 6) | 145 → 152 / 18 → 18 |
+| color-separation | ASGI executor vs uvicorn, 256 uploads | 90 | 19,960 | 0 | — | 1.07 → 1.35 GB (finding 6) | 140 → 131 / 29 → 32 |
+| textshelf | ASGI executor vs daphne, 3 sessions | 180 | 82,185 | 0 | SIGTERM ×1, drains 146 ms max (window 955 ms) | 177.1 → 287.7 MB (below) | 118 → 104 / 19 → 17 |
+| textshelf | WSGI, pool 8, no abandoners, 3 sessions | 60 | 26,843 | 0 | — | 495.7 → 194.2 MB (the startup transient) | 99 → 100 / 13 → 13 |
+
+**248,330 responses verified byte for byte, zero failures.** No row's
+active connections rose above the nine its populations open, free slots
+mirroring them, so no loop was full and C23 had nothing to take back: the
+rows cross its queue moves on every request, and `smoke-max-connections`
+holds its taking.
+Uploads: 256 of 256 landed under the executor, and in the WSGI row 327 of
+328: the 328th was answered, and its landing check, a second request,
+met the restart and was counted as tolerated, not wrong.
+
+textshelf's executor row reads 177 → 288 MB, and is flat within each of
+its two epochs: the first came down from its import's transient (489 MB
+at 5 s) to 186 MB by 30 s and held there to the restart; the second
+started at 177 MB, rose to 281 MB as its own transient landed, and held
+at 281 → 288 MB to the end. The figure compares the second epoch's first
+sample, taken before its transient, with its plateau, which had not yet
+come down as the first epoch's had. The 2026-10-09 row's second epoch
+came down within the row (173 → 183 MB).
+
+Against 2026-10-09 the counts moved up in five rows and down in one:
+transcripts 46,750 against 26,041, color-separation's WSGI row 49,819
+against 41,955, textshelf's executor row 82,185 against 74,016,
+textshelf's WSGI row 26,843 against 27,435. The rows assert bytes rather
+than rate, so the figures are recorded and not explained.
+
+**Nothing was found on the wire.**
 
 ## Re-soak — 2026-10-09, against 1.14.0 on the release branch at `57e9150`, all four applications
 

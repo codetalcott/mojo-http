@@ -1,0 +1,30 @@
+  3 sessions logged in concurrently
+soak: textshelf at http://127.0.0.1:8506 for 60s
+  baseline: /tmp/soak/textshelf-daphne.json (http://127.0.0.1:8401)
+  populations: burst(4) stream(2) bulk(1) abandon(0) ws(1)
+  [  5.1s] rss=496160kB fds=98 threads=13 conns=8 verified=2188 failures=0
+  [ 10.1s] rss=496976kB fds=99 threads=13 conns=8 verified=4342 failures=0
+  [ 15.2s] rss=498256kB fds=99 threads=13 conns=8 verified=6479 failures=0
+  [ 20.2s] rss=292288kB fds=103 threads=13 conns=8 verified=8628 failures=0
+  [ 25.3s] rss=294880kB fds=99 threads=13 conns=8 verified=10768 failures=0
+  [ 30.4s] rss=192016kB fds=99 threads=13 conns=8 verified=12922 failures=0
+  [ 35.4s] rss=192064kB fds=101 threads=13 conns=8 verified=15069 failures=0
+  [ 40.5s] rss=191520kB fds=99 threads=13 conns=8 verified=17211 failures=0
+  [ 45.5s] rss=192256kB fds=100 threads=13 conns=8 verified=19347 failures=0
+  [ 50.6s] rss=192544kB fds=102 threads=13 conns=8 verified=21503 failures=0
+  [ 55.7s] rss=194352kB fds=99 threads=13 conns=8 verified=23658 failures=0
+  [ 60.1s] rss=194352kB fds=98 threads=13 conns=8 verified=25512 failures=0
+
+--- textshelf ---
+  burst_reconnects       102
+  burst_requests         12411
+  logins                 1
+  slow_requests          1324
+  stream_reads           11783
+  verified               25519
+  rss 496160kB -> 194352kB (grew -301808kB)
+  fds 98 -> 98 (max 103)
+  threads 13 -> 13 (max 13)
+  active connections 8 -> 8 (max 8)
+  free slots 1016 -> 1016 (min 1016)
+soak ok: textshelf

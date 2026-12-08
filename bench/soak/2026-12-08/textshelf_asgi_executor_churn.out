@@ -1,0 +1,62 @@
+  3 sessions logged in concurrently
+soak: textshelf at http://127.0.0.1:8505 for 180s
+  baseline: /tmp/soak/textshelf-daphne.json (http://127.0.0.1:8401)
+  populations: burst(4) stream(2) bulk(1) abandon(1) ws(1)
+  churn: sigterm every 90s
+  [  5.1s] rss=487328kB fds=124 threads=17 conns=8 verified=2343 failures=0
+  [ 10.1s] rss=488112kB fds=80 threads=17 conns=9 verified=4536 failures=0
+  [ 15.2s] rss=490048kB fds=102 threads=17 conns=9 verified=6750 failures=0
+  [ 20.2s] rss=285456kB fds=119 threads=17 conns=7 verified=8942 failures=0
+  [ 25.3s] rss=285824kB fds=91 threads=17 conns=8 verified=11152 failures=0
+  [ 30.4s] rss=183360kB fds=107 threads=18 conns=9 verified=13356 failures=0
+  [ 35.4s] rss=183536kB fds=132 threads=17 conns=8 verified=15548 failures=0
+  [ 40.5s] rss=183696kB fds=86 threads=18 conns=9 verified=17727 failures=0
+  [ 45.5s] rss=183696kB fds=103 threads=17 conns=8 verified=19931 failures=0
+  [ 50.6s] rss=183808kB fds=117 threads=17 conns=9 verified=22090 failures=0
+  [ 55.7s] rss=182832kB fds=74 threads=15 conns=8 verified=24219 failures=0
+  [ 60.7s] rss=182848kB fds=96 threads=19 conns=9 verified=26432 failures=0
+  [ 65.8s] rss=182896kB fds=108 threads=17 conns=9 verified=28617 failures=0
+  [ 70.9s] rss=182848kB fds=76 threads=18 conns=9 verified=30833 failures=0
+  [ 75.9s] rss=182896kB fds=101 threads=19 conns=9 verified=33014 failures=0
+  [ 81.0s] rss=183216kB fds=114 threads=17 conns=7 verified=35221 failures=0
+  [ 86.0s] rss=185616kB fds=84 threads=17 conns=8 verified=37420 failures=0
+  churn: SIGTERM -> exit 0 in 0.08s
+  [ 96.0s] rss=177552kB fds=105 threads=16 conns=8 verified=41358 failures=0
+  [101.0s] rss=283312kB fds=111 threads=15 conns=9 verified=43539 failures=0
+  [106.1s] rss=284608kB fds=125 threads=16 conns=9 verified=45715 failures=0
+  [111.2s] rss=285776kB fds=93 threads=16 conns=9 verified=47869 failures=0
+  [116.2s] rss=285984kB fds=103 threads=16 conns=9 verified=50027 failures=0
+  [121.3s] rss=285888kB fds=110 threads=16 conns=8 verified=52170 failures=0
+  [126.3s] rss=286128kB fds=120 threads=17 conns=8 verified=54309 failures=0
+  [131.4s] rss=286192kB fds=86 threads=16 conns=8 verified=56448 failures=0
+  [136.4s] rss=283568kB fds=101 threads=16 conns=9 verified=58588 failures=0
+  [141.5s] rss=283648kB fds=121 threads=17 conns=9 verified=60769 failures=0
+  [146.6s] rss=181264kB fds=82 threads=18 conns=9 verified=62957 failures=0
+  [151.6s] rss=181248kB fds=97 threads=17 conns=9 verified=65120 failures=0
+  [156.7s] rss=181360kB fds=106 threads=16 conns=8 verified=67270 failures=0
+  [161.7s] rss=181456kB fds=116 threads=15 conns=9 verified=69422 failures=0
+  [166.8s] rss=181408kB fds=126 threads=17 conns=9 verified=71534 failures=0
+  [171.9s] rss=181360kB fds=87 threads=16 conns=9 verified=73697 failures=0
+  [176.9s] rss=182240kB fds=105 threads=16 conns=9 verified=75909 failures=0
+  [180.1s] rss=182272kB fds=134 threads=18 conns=9 verified=77277 failures=0
+
+--- textshelf ---
+  abandon_fin            328
+  abandon_rst            328
+  burst_reconnects       181
+  burst_requests         21592
+  churn_drain_ms_max     84
+  churn_restarts         1
+  churn_tolerated        4215
+  churn_window_ms_max    906
+  logins                 2
+  recycle_requests       655
+  slow_requests          3597
+  stream_reads           51438
+  verified               77284
+  rss 177552kB -> 182272kB (grew 4720kB, epoch 2)
+  fds 124 -> 134 (max 134)
+  threads 17 -> 18 (max 19)
+  active connections 8 -> 9 (max 9)
+  free slots 1016 -> 1015 (min 1015)
+soak ok: textshelf
