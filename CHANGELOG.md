@@ -35,6 +35,14 @@ default is listed under **Behaviour changes**
     route is the whole of it. The table answers MCP at `POST /mcp`, and the
     view gets an ordinary request.
   - `v.tool[Task](...)` describes the arguments from the form's own fields.
+  - `json_body=True` sends the arguments as a JSON object, numbers as
+    numbers, for a view that reads a Datastar action's signals.
+    `accept="text/plain"` asks a view for text instead of JSON.
+  - An argument the tool doesn't take is refused, naming the ones it does.
+    A view that raises is that call's error, not the request's. The client's
+    cookie never reaches the view: a call is who its `Authorization` says.
+- **`m0_core.json_parse.json_keys`: an object's top-level keys, in order**, or
+  None for anything but a whole object.
 - **An agent can sign in to an application with a login** (SPEC N60).
   - Set `PREFIX_API_KEY`, and the agent sends it as `Authorization: Bearer KEY`.
     Views don't change, and its writes need no CSRF token.

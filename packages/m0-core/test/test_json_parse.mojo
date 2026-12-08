@@ -5,6 +5,7 @@ from std.testing import assert_equal, assert_true, assert_false, TestSuite
 from src.json_parse import (
     _scan_json_number,
     has_json_field,
+    json_keys,
     parse_json_bool,
     parse_json_field,
     parse_json_int,
@@ -472,6 +473,23 @@ def test_parse_raw_is_the_value_as_it_was_written() raises:
     assert_equal(parse_json_raw(inner, "b").value(), '[1,{"c":2}]')
     for bad in ['{"x":1}', '{"in":{"a":1', '{"in":"a', "", "[]"]:
         assert_false(Bool(parse_json_raw(bad, "in")), bad)
+
+
+def test_json_keys_are_the_top_level_names_in_order() raises:
+    """Nested keys, and commas and quotes inside strings, are not keys."""
+    var keys = json_keys(
+        ' { "a" : 1, "b":{"c":2},"d":[1,{"e":3}], "f":"x,\\"y\\": 1", "g":null, "h\\"i":true } '
+    )
+    assert_true(Bool(keys))
+    assert_equal(String(",").join(keys.value()), 'a,b,d,f,g,h\\"i')
+    assert_equal(len(json_keys("{}").value()), 0)
+    assert_equal(len(json_keys(" { } ").value()), 0)
+
+
+def test_json_keys_refuses_what_is_not_a_whole_object() raises:
+    """A caller checking names must not read a broken body as an empty one."""
+    for bad in ["", "[]", '"x"', "null", "5", '{"a":1', '{"a" 1}', '{"a":1,}', '{"a":}', '{"a":1 "b":2}', "{1:2}"]:
+        assert_false(Bool(json_keys(bad)), bad)
 
 
 def main() raises:

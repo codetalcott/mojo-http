@@ -63,7 +63,9 @@ takes every interface.
 - An agent calls a route as a tool, at `POST /mcp`, once the table says
   `v.tool("find_tasks", "Find tasks by title", "GET", TASKS, "q")`, or
   `v.tool[Task](name, about, "POST", TASKS)` for a view that reads a
-  `Draft[Task]`. The view doesn't change.
+  `Draft[Task]`. The view doesn't change. A view that reads JSON (Datastar
+  signals) takes `json_body=True`; one that answers text, `accept="text/plain"`.
+  An argument the tool doesn't take is refused.
 - A page follows the data once `v.live(TASKS)` marks its GET route and its
   shell's body carries `attr("data-init", LIVE_INIT)`. After any write every
   open page is asked for again and sent if it changed. The fragment's root

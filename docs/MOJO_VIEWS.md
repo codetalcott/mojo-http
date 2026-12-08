@@ -484,16 +484,38 @@ last two send [a form's fields](#a-forms-fields), and the agent is told the
 limits a browser is. A `:id` is an argument without being named. The view gets
 an ordinary request and doesn't change; what it answers is the tool's result.
 
+A view that reads JSON, as a Datastar action's signals are, takes them with
+`json_body=True`: the arguments arrive as one JSON object, each value as the
+agent wrote it. One that answers an agent in text is asked for it with
+`accept`:
+
+```mojo
+v.tool[Order]("place_order", "Place an order", "POST", ORDERS, json_body=True)
+v.tool("read_board", "The board, as text", "GET", BOARD, accept="text/plain")
+```
+
+An argument named in the line is described to the agent as a string. A view
+that reads a number from JSON should describe it with `v.tool[T]`, whose
+fields say what each is; told "string", a model may send `"5"`. A GET or a
+DELETE has no body, so JSON for one is refused as the table is built.
+
 ```bash
 claude mcp add --transport http tasks http://localhost:8080/mcp --header "Authorization: Bearer $APP_API_KEY"
 ```
 
 - **Answer a form that has errors with 422**, as above, and the agent is told
   that the call failed. One sent as 200 isn't marked as a failure.
+- An argument the tool doesn't take is refused, naming the ones it does, so a
+  misspelled field isn't a change that quietly changed nothing.
+- A view that raises is that call's error, which the agent is told; the
+  request still answers.
 - Behind [a login](#a-login), a call needs the API key. The list of tools
   doesn't: their names and descriptions are public.
 - Without a login, anyone who can reach the server can call its tools, as they
   can its pages. Another site's page can't: a request with an `Origin` is refused.
+  So is every MCP client that runs in a browser, since a browser sends one.
+- A call carries the client's `Authorization` and never its cookie, so a
+  session that lives in a cookie isn't the tool's.
 - The view is asked for a fragment, which is shorter than a page. A tool can't
   answer with a file or a stream.
 - A hook of your own, such as `before_request`, sees `POST /mcp` and not the

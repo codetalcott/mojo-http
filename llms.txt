@@ -156,6 +156,12 @@ platforms: macOS arm64, glibc Linux x86_64 and aarch64.
   `attr` escape, `raw` does not. `page_or_fragment` answers a document or
   the bare fragment from the request headers and sets `Vary`. Routes are
   `comptime` constants given to the table and to `url_for`.
+- An agent calls a route over MCP at `POST /mcp` once the table names it:
+  `v.tool(name, about, method, PATTERN, "q")` after the route, or
+  `v.tool[T](...)` to describe the arguments with a `Draft[T]`'s fields.
+  `json_body=True` for a view that reads JSON, `accept="text/plain"` for one
+  that answers text. A call carries the client's `Authorization`, never its
+  cookie; an argument the tool doesn't take is refused.
 - A request-derived `String` may not be UTF-8: never slice one with
   `s[byte=a:b]`; use `String(unsafe_from_utf8=s.as_bytes()[a:b])`.
 - Not built: a template engine, middleware, an ORM, multipart parsing, a

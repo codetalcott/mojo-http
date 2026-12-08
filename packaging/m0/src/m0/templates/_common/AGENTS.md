@@ -96,6 +96,9 @@ functions in `test/test_*.mojo`; adding one needs no registration.
   ```
 
   Answer a form that has errors with 422, so the agent is told it failed.
+  A view that reads JSON (Datastar signals) takes `json_body=True`, and one
+  that answers text `accept="text/plain"`. A call carries the client's
+  `Authorization`, never its cookie.
 - **A page follows the data** once its GET route is marked live and its
   shell opens the stream. Neither view changes:
 
