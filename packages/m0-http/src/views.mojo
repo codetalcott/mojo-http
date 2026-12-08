@@ -409,22 +409,60 @@ struct Views[S: Movable]:
     def is_live(self, path: String) -> Bool:
         return self._live.match("GET", path).matched
 
-    def tool(mut self, name: String, about: String, method: String, pattern: String, *arguments: String) raises:
+    def tool(
+        mut self,
+        name: String,
+        about: String,
+        method: String,
+        pattern: String,
+        *arguments: String,
+        json_body: Bool = False,
+        accept: String = "application/json",
+    ) raises:
         """Let an agent call a route that is already in the table, over MCP at
         `POST /mcp` (`tools.mojo`). `arguments` are the fields its view reads
         from the query or the form, the pattern's captures being arguments
-        without being named."""
-        self._add_tool(Tool(name, about, method, self.mount.join(pattern), [text_control(a) for a in arguments]))
+        without being named; each is described to the agent as a string.
 
-    def tool[T: Fields](mut self, name: String, about: String, method: String, pattern: String) raises:
+        `json_body` sends them as a JSON object instead, each value as the
+        agent wrote it, for a view that reads JSON (a Datastar action's
+        signals); a GET or a DELETE has no body to send it in. `accept` is
+        what the call asks the view for, `text/plain` for a view that
+        answers an agent in text."""
+        self._add_tool(Tool(
+            name, about, method, self.mount.join(pattern), [text_control(a) for a in arguments],
+            json_body=json_body, accept=accept,
+        ))
+
+    def tool[T: Fields](
+        mut self,
+        name: String,
+        about: String,
+        method: String,
+        pattern: String,
+        *,
+        json_body: Bool = False,
+        accept: String = "application/json",
+    ) raises:
         """The same for a view that reads a `Draft[T]`: the arguments, and
-        what each may be, are what `T.fields` says of a form."""
-        self._add_tool(Tool(name, about, method, self.mount.join(pattern), Draft[T]().controls.copy()))
+        what each may be, are what `T.fields` says of a form. With
+        `json_body`, this is how a view that reads JSON numbers or booleans
+        describes them as such."""
+        self._add_tool(Tool(
+            name, about, method, self.mount.join(pattern), Draft[T]().controls.copy(),
+            json_body=json_body, accept=accept,
+        ))
 
     def _add_tool(mut self, var tool: Tool) raises:
         # What a URL would escape is what a client refuses in a name.
         if reverse("/:name", [tool.name]) != "/" + tool.name or tool.name in [t.name for t in self._tools]:
             raise Error("a tool needs a name of its own, of letters, digits, `_` and `-`: `", tool.name, "`")
+        if tool.json_body and tool.method in ["GET", "DELETE"]:
+            raise Error(
+                "the tool `", tool.name, "` sends JSON, which a ", tool.method, " has no body for: its arguments go in the query"
+            )
+        if not tool.accept:
+            raise Error("the tool `", tool.name, "` asks for nothing: `accept` names a media type")
         var on_loop = self._loop_router.match(tool.method, tool.pattern).matched
         if not on_loop and not self._router.match(tool.method, tool.pattern).matched:
             raise Error("the tool `", tool.name, "` needs a route first: ", tool.method, " ", tool.pattern)

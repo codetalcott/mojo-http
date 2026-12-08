@@ -222,6 +222,57 @@ def parse_json_raw(body: String, field: String) -> Optional[String]:
     return String(unsafe_from_utf8=bytes[start:end])
 
 
+def json_keys(body: String) -> Optional[List[String]]:
+    """The top-level keys of a JSON object, in the order written: what a
+    caller that takes a fixed set of names checks a body against. A key is
+    as written between its quotes, escapes and all, which is how
+    `parse_json_raw` and the others match one. None for anything but a whole
+    object: another type, a value missing, or an object that never ends."""
+    var bytes = body.as_bytes()
+    var blen = body.byte_length()
+    var keys = List[String]()
+    var i = _after_ws(bytes, blen, 0)
+    if i >= blen or bytes[i] != 0x7B:  # '{'
+        return None
+    i = _after_ws(bytes, blen, i + 1)
+    if i < blen and bytes[i] == 0x7D:  # '}'
+        return keys^
+    while i < blen:
+        if bytes[i] != 0x22:
+            return None
+        var end = _skip_string(bytes, blen, i)
+        if end == -1:
+            return None
+        keys.append(String(unsafe_from_utf8=bytes[i + 1 : end - 1]))
+        i = _after_ws(bytes, blen, end)
+        if i >= blen or bytes[i] != 0x3A:  # ':'
+            return None
+        var value = _after_ws(bytes, blen, i + 1)
+        i = _skip_value(bytes, blen, value)
+        # A literal's scan stops at the first structural byte, so `{"a":}`
+        # would end its value where it began.
+        if i == -1 or i == value:
+            return None
+        i = _after_ws(bytes, blen, i)
+        if i >= blen:
+            return None
+        if bytes[i] == 0x7D:
+            return keys^
+        if bytes[i] != 0x2C:  # ','
+            return None
+        i = _after_ws(bytes, blen, i + 1)
+    return None
+
+
+def _after_ws(bytes: Span[UInt8, _], blen: Int, start: Int) -> Int:
+    """The offset of the first byte at or after `start` that isn't JSON
+    whitespace."""
+    var i = start
+    while i < blen and _is_ws(bytes[i]):
+        i += 1
+    return i
+
+
 def parse_json_string(body: String, field: String) -> Optional[String]:
     """Top-level `field` as a string, or None if it is not one.
 

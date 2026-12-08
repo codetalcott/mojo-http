@@ -5,6 +5,7 @@ SPEC section N is the framework layer's; N61 is this file's row.
 
 from std.testing import TestSuite, assert_equal, assert_false, assert_raises, assert_true
 
+from m0_core.json_parse import parse_json_raw, parse_json_string
 from m0_server.c.pipe import create_shutdown_pipe
 from m0_server.header import Header, Headers
 from m0_server.http import HTTPRequest, HTTPResponse
@@ -50,7 +51,8 @@ def _find(req: HTTPRequest, params: List[String], st: Tasks) raises -> HTTPRespo
     """What reached the view, a tool's call being a request like another."""
     return reply.html(String(
         req.method, " ", req.uri.path, " ", req.uri.queries.get("q", "-"), " ", req.uri.queries.get("page", "-"),
-        " ", req.headers.get("authorization").or_else("-"), " ", req.remote_addr, " ", wants_fragment(req),
+        " ", req.headers.get("authorization").or_else("-"), " ", req.headers.get("cookie").or_else("-"),
+        " ", req.headers.get("accept").or_else("-"), " ", req.remote_addr, " ", wants_fragment(req),
         " ", req.slot_id,
     ))
 
@@ -74,6 +76,15 @@ def _drop(req: HTTPRequest, params: List[String], mut st: Tasks) raises -> HTTPR
     return reply.html("")
 
 
+def _signals(req: HTTPRequest, params: List[String], mut st: Tasks) raises -> HTTPResponse:
+    """What a view that reads JSON gets."""
+    return reply.html(String(req.headers.get("content-type").or_else("-"), " ", String(from_utf8_lossy=Span(req.body_raw))))
+
+
+def _broken(req: HTTPRequest, params: List[String], st: Tasks) raises -> HTTPResponse:
+    raise Error("a view's own mistake")
+
+
 def _locked(req: HTTPRequest, params: List[String], st: Tasks) raises -> HTTPResponse:
     return reply.empty(401, "Unauthorized")
 
@@ -94,12 +105,18 @@ def _table(*, on_loop: Bool = False, mount: Mount = Mount()) raises -> Views[Tas
     v.add_write("DELETE", "/tasks/:id", _drop)
     v.add_read("GET", "/locked", _locked)
     v.add_write("GET", "/file", _file)
+    v.add_write("POST", "/signals", _signals)
+    v.add_read("GET", "/broken", _broken)
     v.tool("find", "Find tasks", "GET", "/tasks", "q", "page")
     v.tool[Task]("add", 'Add a "task"', "POST", "/tasks")
     v.tool("show", "One task", "GET", "/tasks/:id")
     v.tool("drop", "Drop a task", "DELETE", "/tasks/:id", "why")
     v.tool("locked", "Locked", "GET", "/locked")
     v.tool("file", "A file", "GET", "/file")
+    v.tool("signal", "Send signals", "POST", "/signals", "n", "s", "b", "gone", json_body=True)
+    v.tool[Task]("add_json", "Add a task as JSON", "POST", "/signals", json_body=True)
+    v.tool("find_text", "Find tasks, in text", "GET", "/tasks", "q", accept="text/plain")
+    v.tool("broken", "A view that raises", "GET", "/broken")
     return v^
 
 
@@ -119,11 +136,14 @@ def _call(name: String, arguments: String) -> String:
 
 
 def _said(v: Views[Tasks], mut st: Tasks, name: String, arguments: String) raises -> String:
-    """The text a tool answers, `!` before it for an error."""
-    var resp = v.dispatch(_post(_call(name, arguments), Headers(Header("Authorization", "Bearer k"))), st)
+    """The text a tool answers, `!` before it for an error. The client sends
+    a cookie, as one may, beside its key."""
+    var headers = Headers(Header("Authorization", "Bearer k"), Header("Cookie", "session=s"))
+    var resp = v.dispatch(_post(_call(name, arguments), headers^), st)
     assert_equal(resp.status_code, 200)
     var body = String(resp.get_body())
-    var text = String(body.split('"text":"')[1].split('"}]')[0])
+    var content = parse_json_raw(parse_json_raw(body, "result").value(), "content").value()
+    var text = parse_json_string(String(content.removeprefix("[").removesuffix("]")), "text").value()
     return ("!" if '"isError":true' in body else "") + text
 
 
@@ -134,9 +154,10 @@ def test_a_call_reaches_the_view_as_a_request() raises:
     """
     var v = _table()
     var st = Tasks()
+    # The key, and not the cookie: a call is who its `Authorization` says.
     assert_equal(
-        _said(v, st, "find", '{"q":"a&b c","page":2,"other":"x"}'),
-        "GET /tasks a&b c 2 Bearer k 203.0.113.9 True -1",
+        _said(v, st, "find", '{"q":"a&b c","page":2}'),
+        "GET /tasks a&b c 2 Bearer k - application/json 203.0.113.9 True -1",
     )
     assert_equal(_said(v, st, "show", '{"id":12}'), "shown 12")
     assert_equal(_said(v, st, "add", '{"title":"Tea","size":3,"done":true,"class":"home"}'), "303 See Other: /tasks/1")
@@ -161,6 +182,50 @@ def test_a_call_that_fails_says_what_the_view_says() raises:
     # Closed by the answer, so its number is the next one given.
     var next = create_shutdown_pipe()
     assert_equal(String(next[0]), st.titles[0])
+
+
+def test_an_argument_the_tool_does_not_take_is_refused() raises:
+    """Not dropped: on a row's own route, where every field may be left out,
+    a misspelled one would change nothing and be answered as a success.
+
+    covers: N61
+    """
+    var v = _table()
+    var st = Tasks()
+    assert_equal(_said(v, st, "find", '{"q":"a","other":"x"}'), '!"other" is not an argument of find; it takes q, page')
+    assert_equal(_said(v, st, "show", '{"id":1,"title":"x"}'), '!"title" is not an argument of show; it takes id')
+    assert_equal(_said(v, st, "locked", '{"x":1}'), '!"x" is not an argument of locked; it takes none')
+    assert_equal(_said(v, st, "find", "[1]"), "!the arguments must be a JSON object")
+    assert_equal(_said(v, st, "find", "null"), "GET /tasks - - Bearer k - application/json 203.0.113.9 True -1")
+    assert_equal(len(st.titles), 0)
+
+
+def test_a_view_that_raises_is_the_calls_error() raises:
+    """Off the loop as on it: the tool reports it, rather than the whole
+    request failing as a transport error the model never sees.
+
+    covers: N61
+    """
+    var st = Tasks()
+    var said = _said(_table(), st, "broken", "{}")
+    assert_true(said.startswith("!") and '"status":500' in said and "the view raised" in said, said)
+
+
+def test_a_tool_may_send_json_and_ask_for_text() raises:
+    """A view that reads JSON gets the arguments as the agent wrote them, a
+    number as a number; a view that answers in text is asked for it.
+
+    covers: N61
+    """
+    var v = _table()
+    var st = Tasks()
+    assert_equal(
+        _said(v, st, "signal", '{"n":3,"s":"a\\"b","b":true,"gone":null}'),
+        'application/json {"n":3,"s":"a\\"b","b":true}',
+    )
+    assert_equal(_said(v, st, "signal", "{}"), "application/json {}")
+    assert_equal(_said(v, st, "add_json", '{"title":"Tea","size":3}'), 'application/json {"title":"Tea","size":3}')
+    assert_equal(_said(v, st, "find_text", '{"q":"a"}'), "GET /tasks a - Bearer k - text/plain 203.0.113.9 True -1")
 
 
 def test_a_tool_is_described_by_its_fields() raises:
@@ -304,6 +369,12 @@ def test_a_tool_needs_a_route_and_a_name() raises:
     for name in ["add a task", "find", "", "é"]:
         with assert_raises():
             v.tool(name, "Find tasks", "GET", "/tasks")
+    with assert_raises(contains="sends JSON, which a GET has no body for"):
+        v.tool("find_json", "Find tasks", "GET", "/tasks", "q", json_body=True)
+    with assert_raises(contains="sends JSON, which a DELETE has no body for"):
+        v.tool[Task]("drop_json", "Drop a task", "DELETE", "/tasks/:id", json_body=True)
+    with assert_raises(contains="asks for nothing"):
+        v.tool("find_nothing", "Find tasks", "GET", "/tasks", accept="")
     var taken = Views[Tasks]()
     taken.add_write("POST", "/mcp", _add)
     with assert_raises(contains="POST /mcp, which has a view"):

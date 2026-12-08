@@ -2,15 +2,19 @@
 agent calls over MCP (the Model Context Protocol).
 
 A call becomes the request a browser would have sent, for the table to route
-as it does any other, and what the view answers is the tool's result. So a
-tool has no view of its own, and nothing here knows one.
+as it does any other, and what the view answers is the tool's result: a
+form, or with `json_body` the JSON object a Datastar action sends, asking for
+`application/json` or what `accept` names. So a tool has no view of its own,
+and nothing here knows one.
 
 Both protocol eras are answered, with no session: 2026-07-28, and the versions
 before it that begin with `initialize`.
 """
 
+from std.sys import stderr
+
 from m0_core.json_escape import escape_json_string
-from m0_core.json_parse import parse_json_raw, parse_json_string
+from m0_core.json_parse import json_keys, parse_json_raw, parse_json_string
 from m0_server.c.pipe import close_fd
 from m0_server.header import HeaderKey
 from m0_server.http import HTTPRequest, HTTPResponse
@@ -19,7 +23,7 @@ from m0_server.uri import URI
 
 from .draft import Control
 from .fragment import REQUEST_TYPE_HEADER
-from .reply import empty, json, reason_phrase
+from .reply import empty, json, problem, reason_phrase
 from .router import Query, reverse
 
 comptime MCP_PATH = "/mcp"
@@ -35,8 +39,22 @@ struct Tool(Copyable, Movable):
     var fields: List[Control]
     """What its form or query sends."""
     var spec: String
+    var json_body: Bool
+    """Whether the arguments are sent as a JSON object, not a form."""
+    var accept: String
+    """What the call asks its view for."""
 
-    def __init__(out self, name: String, about: String, method: String, pattern: String, var fields: List[Control]):
+    def __init__(
+        out self,
+        name: String,
+        about: String,
+        method: String,
+        pattern: String,
+        var fields: List[Control],
+        *,
+        json_body: Bool = False,
+        accept: String = "application/json",
+    ):
         var properties = List[String]()
         var required = List[String]()
         for f in fields:
@@ -57,6 +75,8 @@ struct Tool(Copyable, Movable):
         self.method = method
         self.pattern = pattern
         self.fields = fields^
+        self.json_body = json_body
+        self.accept = accept
 
 
 def _captures(pattern: String) -> List[String]:
@@ -131,11 +151,21 @@ def answer_tools[
 def _call[
     Run: def(HTTPRequest) raises -> Optional[HTTPResponse]
 ](tool: Tool, req: HTTPRequest, run: Run, id: String, given: String) raises -> Optional[HTTPResponse]:
-    var form = Query()
-    for f in tool.fields:
-        var v = _argument(given, f.name)
-        if v:
-            form.add_empty(f.name, v.value())
+    # An argument the tool doesn't take is refused, not dropped: on a row's
+    # own route, where every field may be left out, a misspelled one would
+    # change nothing and be answered as a success.
+    var keys = json_keys(given if given != "null" else "{}")
+    if not keys:
+        return _said(id, "the arguments must be a JSON object", failed=True)
+    var takes = [f.name for f in tool.fields]
+    for c in _captures(tool.pattern):
+        takes.append(c)
+    for k in keys.value():
+        if k not in takes:
+            return _said(id, String(
+                '"', k, '" is not an argument of ', tool.name, "; it takes ",
+                String(", ").join(takes) if takes else "none",
+            ), failed=True)
     var path: String
     try:
         path = reverse(tool.pattern, [_argument(given, c).or_else("") for c in _captures(tool.pattern)])
@@ -143,20 +173,43 @@ def _call[
         return _said(id, String(e), failed=True)
 
     # The client's own headers, so a view sees the same key and the same
-    # proxy, but asking for a fragment rather than a page. No cookie's session.
+    # proxy, but asking for a fragment rather than a page. No cookie's
+    # session: the parser leaves `Cookie` among the headers as well as in
+    # the jar, so it goes, and a call is who its `Authorization` says.
     var headers = req.headers.copy()
-    headers[HeaderKey.ACCEPT] = "application/json"
+    headers.pop(HeaderKey.COOKIE)
+    headers[HeaderKey.ACCEPT] = tool.accept
     headers[REQUEST_TYPE_HEADER] = "partial"
-    headers[HeaderKey.CONTENT_TYPE] = "application/x-www-form-urlencoded"
-    var sent = form.encoded()
-    if tool.method in ["GET", "DELETE"]:
-        path = form.on(path)
-        sent = ""
+    var sent: String
+    if tool.json_body:
+        headers[HeaderKey.CONTENT_TYPE] = "application/json"
+        sent = _object(tool, given)
+    else:
+        headers[HeaderKey.CONTENT_TYPE] = "application/x-www-form-urlencoded"
+        var form = Query()
+        for f in tool.fields:
+            var v = _argument(given, f.name)
+            if v:
+                form.add_empty(f.name, v.value())
+        sent = form.encoded()
+        if tool.method in ["GET", "DELETE"]:
+            path = form.on(path)
+            sent = ""
     var call = HTTPRequest(URI.parse(path), headers=headers^, method=tool.method, body=Bytes(sent.as_bytes()))
     call.remote_addr = req.remote_addr
     call.remote_port = req.remote_port
 
-    var ran = run(call)
+    var ran: Optional[HTTPResponse]
+    try:
+        ran = run(call)
+    except e:
+        # Answered as `answer_on_loop` answers a view that raises, so a tool
+        # reports it the same wherever its route runs.
+        print(
+            "views: a tool's view raised (" + tool.name + ": " + tool.method + " " + call.uri.path + "): " + String(e),
+            file=stderr,
+        )
+        ran = problem(500, "Internal Server Error", "the view raised", call.uri.path)
     if not ran:
         return None
     var resp = ran.take()
@@ -182,6 +235,17 @@ def _argument(given: String, name: String) -> Optional[String]:
     if not raw or raw.value() == "null":
         return None
     return parse_json_string(given, name).or_else(raw.value())
+
+
+def _object(tool: Tool, given: String) -> String:
+    """The fields an agent gave, as a JSON object of their values as it wrote
+    them, so a number stays one. `null` is left out, as a form leaves it."""
+    var members = List[String]()
+    for f in tool.fields:
+        var raw = parse_json_raw(given, f.name)
+        if raw and raw.value() != "null":
+            members.append(String(escape_json_string(f.name), ":", raw.value()))
+    return String("{", String(",").join(members), "}")
 
 
 def _said(id: String, text: String, *, failed: Bool) -> HTTPResponse:
