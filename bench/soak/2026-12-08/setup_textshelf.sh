@@ -18,6 +18,10 @@
 set -eu
 export DATABASE_URL="postgres://postgres@localhost:5432/textshelf_soak"
 export DJANGO_SETTINGS_MODULE=config.settings.local
+# A relative WHEEL is the caller's; resolve it before the cd below (2026-12-08:
+# the first run passed dist/wheels/... and the install failed after the cd,
+# leaving the lock's 1.17.0 until it was installed by hand before the rows).
+if [ -n "${WHEEL:-}" ]; then WHEEL=$(cd "$(dirname "$WHEEL")" && pwd)/$(basename "$WHEEL"); fi
 cd /tmp/soak/textshelf
 git log -1 --format='checkout %h %s'
 uv sync --python 3.13.6 2>&1 | tail -2

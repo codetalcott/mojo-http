@@ -1,8 +1,9 @@
 #!/bin/bash
-# The 2026-11-02 re-soak's six rows against this tree's bin/m0serve (main at 1a3a0796, the 1.17.0 train),
-# one after another, driver output per row. Same driver, same populations,
-# same durations and churn cadences as 2026-09-07; the baselines were
-# re-captured today against fresh checkouts under /tmp/soak (the reboot took the old ones).
+# The 2026-12-08 re-soak's six rows against this tree's bin/m0serve (the
+# release-1.19.0 branch, the 1.19.0 train), one after another, driver output
+# per row. Same driver, same populations, same durations and churn cadences as
+# 2026-09-07; the baselines were re-captured today against fresh checkouts
+# under /tmp/soak (corpus.sh: setup_*.sh, then baseline_*.sh).
 #
 # textshelf's DATABASE_URL carries NO password: libpq reads ~/.pgpass for
 # the `postgres` role, so the scratch database is reachable without a

@@ -1,7 +1,8 @@
 #!/bin/bash
-# The 2026-11-02 application-layer soak: unotes built by the m0 0.13.0+tree wheel
-# cut from main at 1a3a0796 (framework 1.16.0, the 1.17.0 train), on its real corpus, held to
-# a capture the same binary served one request at a time. The flags are the
+# The 2026-12-08 application-layer soak: unotes built by the m0 0.16.0 wheel
+# cut from the release-1.19.0 branch (framework 1.19.0, the 1.19.0 train), on
+# its real corpus, held to a capture the same binary served one request at a
+# time. The flags are the
 # 2026-10-02 pass's (unotes' SOAK_LOG): six bursts, four sessions, two
 # abandoners paced at 50 ms, no bulk population (it signs in unpaced; the
 # manifest's finding 15), a SIGTERM and restart every 40 s.
