@@ -5,7 +5,9 @@
 # time. The flags are the
 # 2026-10-02 pass's (unotes' SOAK_LOG): six bursts, four sessions, two
 # abandoners paced at 50 ms, no bulk population (it signs in unpaced; the
-# manifest's finding 15), a SIGTERM and restart every 40 s.
+# manifest's finding 15), a SIGTERM and restart every 40 s, and the server
+# at --max-keepalive-requests 100 so each burst crosses the cap (see
+# soak_rows.sh).
 #
 #     layer_unotes.sh UNOTES_CHECKOUT    # bin/server built, data/ holding the corpus
 #
@@ -44,6 +46,6 @@ row() {  # name port seconds -- serve command words
   echo "=== $name exit=$? $(date +%H:%M:%S)"; tail -3 "$OUT/$name.out" | cut -c1-160
   sleep 5
 }
-row unotes_workers2 8602 180 -- "$U/bin/server" --host 127.0.0.1 --port 8602 --workers 2
-row unotes_threads2 8603 90 -- "$U/bin/server" --host 127.0.0.1 --port 8603 --threads 2
+row unotes_workers2 8602 180 -- "$U/bin/server" --host 127.0.0.1 --port 8602 --workers 2 --max-keepalive-requests 100
+row unotes_threads2 8603 90 -- "$U/bin/server" --host 127.0.0.1 --port 8603 --threads 2 --max-keepalive-requests 100
 echo "layer soak done"
