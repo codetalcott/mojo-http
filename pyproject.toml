@@ -9140,11 +9140,12 @@ trap 'rm -rf "$out"' EXIT
 mojo build -I packages/m0-core/ -I packages/m0-http/ -I packages/m0-datastar/ \
   -I packages/m0-sqlite/ -I apps/ \
   apps/datastar_todo/server.mojo -o "$out/todo" || exit 1
-# playwright is not a dependency of this project; `--with` borrows it for
-# one process, and the Chromium it drives comes from the ms-playwright
-# cache (`uv run --no-project --with playwright playwright install chromium`
-# once, if this says the browser is missing).
-uv run --no-project --with playwright python3 scripts/datastar_form_check.py --bin "$out/todo"
+# playwright is not a dependency of this project: `--with-requirements`
+# borrows the version scripts/browser-requirements.txt pins, for one
+# process, and the Chromium it drives comes from the ms-playwright cache
+# (the install command is in that file; run it once if this says the
+# browser is missing).
+uv run --no-project --with-requirements scripts/browser-requirements.txt python3 scripts/datastar_form_check.py --bin "$out/todo"
 """
 
 [tool.poe.tasks.browser-blobs]
@@ -9154,9 +9155,9 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 mojo build -I packages/m0-core/ -I packages/m0-http/ -I packages/m0-datastar/ \
   -I apps/ apps/blobs/server.mojo -o "$out/blobs" || exit 1
-# playwright is not a dependency of this project; `--with` borrows it for
-# one process (see browser-datastar-form).
-uv run --no-project --with playwright python3 scripts/blobs_browser_check.py --bin "$out/blobs"
+# playwright is not a dependency of this project; `--with-requirements`
+# borrows the pinned one (see browser-datastar-form).
+uv run --no-project --with-requirements scripts/browser-requirements.txt python3 scripts/blobs_browser_check.py --bin "$out/blobs"
 """
 
 # The delete button's request is the one thing about this app that curl
@@ -9171,11 +9172,12 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 mojo build -I packages/m0-core/ -I packages/m0-http/ \
   apps/fragment_notes/server.mojo -o "$out/notes" || exit 1
-# playwright is not a dependency of this project; `--with` borrows it for
-# one process, and the Chromium it drives comes from the ms-playwright
-# cache (`uv run --no-project --with playwright playwright install chromium`
-# once, if this says the browser is missing).
-uv run --no-project --with playwright python3 scripts/notes_login_browser.py --bin "$out/notes"
+# playwright is not a dependency of this project: `--with-requirements`
+# borrows the version scripts/browser-requirements.txt pins, for one
+# process, and the Chromium it drives comes from the ms-playwright cache
+# (the install command is in that file; run it once if this says the
+# browser is missing).
+uv run --no-project --with-requirements scripts/browser-requirements.txt python3 scripts/notes_login_browser.py --bin "$out/notes"
 """
 
 # The table notes list, live in Chromium (SPEC N50): the smoke reads the
@@ -9189,7 +9191,7 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 mojo build -I packages/m0-core/ -I packages/m0-http/ -I packages/m0-sqlite/ \
   apps/table_notes/server.mojo -o "$out/table_notes" || exit 1
-uv run --no-project --with playwright python3 scripts/table_notes_browser.py --bin "$out/table_notes"
+uv run --no-project --with-requirements scripts/browser-requirements.txt python3 scripts/table_notes_browser.py --bin "$out/table_notes"
 """
 
 # An SVG served from a static mount is a document that may not run (SPEC
@@ -9202,10 +9204,11 @@ uv run --no-project --with playwright python3 scripts/table_notes_browser.py --b
 help = "PRE-RELEASE: SVGs from a static mount in Chromium, Firefox and WebKit: they render, and their script cannot run as the origin (SPEC J14; not in CI)"
 deps = ["build-serve"]
 shell = """
-# playwright is not a dependency of this project; `--with` borrows it for
-# one process (see browser-notes-login). The first run may need
-# `uv run --no-project --with playwright playwright install chromium firefox webkit`.
-uv run --no-project --with playwright python3 scripts/svg_sandbox_browser.py --bin bin/m0serve
+# playwright is not a dependency of this project; `--with-requirements`
+# borrows the pinned one (see browser-notes-login). The first run may need
+# the install command in scripts/browser-requirements.txt, which fetches
+# Firefox and WebKit too.
+uv run --no-project --with-requirements scripts/browser-requirements.txt python3 scripts/svg_sandbox_browser.py --bin bin/m0serve
 """
 
 # apps/blobs, driven on the wire (SPEC N16). One binary, three servers, each

@@ -29,9 +29,10 @@ keeps its date.
 apply every pre-release harness's anchors to the tree in memory
 (`sabotage_lib.apply` over each harness's `RULES`): an anchor gone stale is
 found in seconds there, and an hour into `sabotage-scaffold` otherwise.
-Install the browsers before the browser gates (`uv run --no-project --with
-playwright playwright install --only-shell chromium firefox webkit`), or
-all four fail at launch. Then the quiet stage, on a cool machine with
+Install the browsers before the browser gates (`uv run --no-project
+--with-requirements scripts/browser-requirements.txt playwright install
+--only-shell chromium firefox webkit`, the Playwright the tasks pin), or
+they fail at launch. Then the quiet stage, on a cool machine with
 nothing else running and `mediaanalysisd` stopped for it alone:
 `probe-pool-fairness`, `probe-pool`, the benches when due,
 `bench-linux-conclusions`, and `stress-asgi` last, since its CPU hogs'
