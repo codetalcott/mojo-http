@@ -1,0 +1,8 @@
+# The Playwright the browser-* tasks borrow (pyproject.toml), and the one
+# whose browsers to install:
+#   uv run --no-project --with-requirements scripts/browser-requirements.txt \
+#     playwright install --only-shell chromium firefox webkit
+# Pinned: the headless shell of 1.65.2 and 1.65.3 (build 1255) does not run
+# on macOS 27.2.1, and 1.64.1's (1248) does (docs/RELEASE_RECORDS.md, the
+# 1.18.0 and 1.19.0 runs). Move it when a newer shell runs every task.
+playwright==1.64.1

@@ -13,7 +13,8 @@ the events are for, and counts what htmx made of them in the DOM:
 - **An update, an outside insert and a delete** each reach the page once.
 
 Needs a built `apps/table_notes` server (`--bin`) or a running one (`--url`
-and `--db`), and `playwright`; see `browser-table-notes` in pyproject.toml.
+and `--db`), and the Playwright scripts/browser-requirements.txt pins; see
+`browser-table-notes` in pyproject.toml.
 Exit 0 with no output past the summary when every check holds.
 """
 

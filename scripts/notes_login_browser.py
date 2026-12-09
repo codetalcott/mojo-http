@@ -30,8 +30,8 @@ Pre-release, not CI: it needs Chromium. Run as
 
     uv run poe browser-notes-login
 
-which builds the app and calls this with `uv run --no-project --with
-playwright`; or point it at a running app with `--url`. Exit 0 with the
+which builds the app and calls this with `uv run --no-project --with-requirements
+scripts/browser-requirements.txt`; or point it at a running app with `--url`. Exit 0 with the
 request shapes printed, 1 with what differed.
 """
 

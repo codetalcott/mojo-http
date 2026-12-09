@@ -21,10 +21,9 @@ Pre-release, not CI: it needs browsers. Run as
 
     uv run poe browser-svg-sandbox
 
-which builds `bin/m0serve` and calls this with `uv run --no-project --with
-playwright`. Chromium, Firefox and WebKit by default (`--browsers`); the
-first run may need `uv run --no-project --with playwright playwright install
-chromium firefox webkit`. Exit 0 with each arm's findings printed, 1 with
+which builds `bin/m0serve` and calls this with `uv run --no-project --with-requirements
+scripts/browser-requirements.txt`. Chromium, Firefox and WebKit by default (`--browsers`); the
+first run may need the install command in scripts/browser-requirements.txt. Exit 0 with each arm's findings printed, 1 with
 what differed.
 """
 

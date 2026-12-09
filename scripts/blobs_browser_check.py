@@ -23,8 +23,8 @@ Pre-release, not CI: it needs Chromium. Run as
 
     uv run poe browser-blobs
 
-which builds the demo and calls this with `uv run --no-project --with
-playwright`. Exit 0 with what the bundle sent printed, 1 with what differed.
+which builds the demo and calls this with `uv run --no-project --with-requirements
+scripts/browser-requirements.txt`. Exit 0 with what the bundle sent printed, 1 with what differed.
 """
 
 from __future__ import annotations
