@@ -122,6 +122,7 @@ class Harness:
         self.cleanups = []      # disconnect codes an app's cleanup saw
         self.second_receive = []  # what a receive() after the disconnect got
         self.release = asyncio.Event()  # lets a background task finish
+        self.gate = asyncio.Event()     # lets a `gatedsized` body go
         self.bg_done = False
         self.http_receives = []  # every stored stream's receive
         self.bg_receive = []     # what a receive() after the response got
@@ -457,6 +458,17 @@ class Harness:
                         "headers": [(b"Content-Length", b"4")]
                         if behaviour == "latesized" else []})
             await asyncio.sleep(0.01)
+            await send({"type": "http.response.body", "body": b"late",
+                        "more_body": False})
+            return
+        if behaviour == "gatedsized":
+            # `latesized` with its wait under the test's control: the body
+            # goes when the test opens the gate, never on a clock, so the
+            # test can do its own steps between the head and the body
+            # however long the runner takes over them.
+            await send({"type": "http.response.start", "status": 200,
+                        "headers": [(b"Content-Length", b"4")]})
+            await self.gate.wait()
             await send({"type": "http.response.body", "body": b"late",
                         "more_body": False})
             return
@@ -2350,11 +2362,22 @@ def test_a_peer_that_finished_sending_is_heard_and_still_answered(h):
         "http.disconnect"], "the parked receive() did not hear the notice"
     assert not getattr(owner, "_m0_disconnected", False), (
         "the notice marked a connection gone that is still owed its answer")
-    # A handler that was not listening is not disturbed: it answers.
-    h.job(1, "latesized")
-    h.settle(3)
+    # A handler that was not listening is not disturbed: it answers. Its
+    # body waits on the gate, so the notice lands between its head and
+    # its body however slow the runner (a 10 ms sleep there lost the race
+    # on a macOS CI runner, 2026-12-08).
+    h.job(1, "gatedsized")
+    h.settle()
     assert h.kinds(1) == [], "the late body had already been sent"
     h.disconnect(1, h.ns["_PEER_FINISHED"])
+    h.settle()
+    # A departure does not cancel a handler that has not begun to stream:
+    # it marks it gone, and the mark is the difference to look for.
+    pending = h.ns["_exec_slot_task"].get(1)
+    assert pending is not None and not pending.done() and not getattr(
+        pending, "_m0_disconnected", False), (
+        "the notice marked a handler gone that was still producing its answer")
+    h.gate.set()
     h.settle()
     assert h.kinds(1) == ["done"], (
         "a request whose peer had finished sending was not answered: %r"
