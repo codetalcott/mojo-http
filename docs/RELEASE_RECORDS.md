@@ -7,6 +7,113 @@ of both packages together. The rules these runs taught are in Releasing
 itself; a release before `m0` 0.1.0 is recorded in the
 [changelog](../CHANGELOG.md) alone.
 
+## m0 0.16.0 and m0serve 1.19.0 — 2026-12-08
+
+The third train ([Releases](RELEASES.md)), due Thursday 2026-12-03 and run
+five days late: its gates ran from 16:14 to 19:14 local on 2026-12-08.
+The owner moved #668 (m0 1.0.0's contract) to 1.20.0 and chose `m0
+0.16.0` for this train. `m0 0.16.0`: tag `m0-v0.16.0` at `885f7446`, cut
+beside m0serve 1.19.0. A minor release, and most of this one:
+`v.live`, `v.tool`, API-key sign-in, `Draft[T]`, `m0 check`, and
+m0-sqlite's migrations, prepared statements, `TableWitness` and
+`raise_floor`. Two changes break an application: the fork's package is
+`m0_server`, renamed from `lightbug_http`, and `--template live` is
+`--template producer`. m0serve's own code changed only in the fork's
+name. The Mojo pin is unchanged at 1.2.0.
+
+- Step 1: `sabotage-m0-wheel` 30 of 30 (922 s). `sabotage-scaffold` 83 of
+  83: the 71 rules outside `image:` in one run (1508 s), then each of the
+  twelve `image:` rules alone (72–131 s), a builder prune and an `fstrim
+  -v /var/lib/docker` between them. One fewer than 1.18.0's 84: `m0 docs`
+  left with its rule (cddafc62). No expectation was stale. Before the
+  run, every anchor of the harnesses on `sabotage_lib` was applied to the
+  tree in memory: 389 rules, none stale.
+- Step 3: the local wheel, built on the merge commit, was
+  `m0-0.16.0-py3-none-any.whl`, 805,352 bytes (`4ce639f1…`), its
+  `_build_info.json` naming framework 1.19.0, `885f7446`, a clean tree,
+  mojo 1.2.0 and max-core 26.7.0; a scaffold from it pinned `mojo==1.2.0`
+  and `m0==0.16.0`.
+- Step 4: the release pull request (#736) was merged by the `automerge`
+  label, applied when it opened, once its 19 checks were green.
+- The tags went out together at `885f7446` at 21:39 local, `m0-v0.16.0`
+  first, on the owner's word. `build` printed `m0 0.16.0, cut from
+  885f7446…` and `Tests passed on fbc8f6d3` (the pull request head it
+  merges), green at the first attempt. While `publish-pypi` waited, `gh
+  api …/jobs/ID/logs` refused the log for its terminal escapes until given
+  `--allow-escape-sequences`. Its wheel artifact, the local wheel and the
+  file on the index share one SHA-256 (`4ce639f1…`). Both uploads waited
+  for the owner, who approved `pypi-m0` before `pypi`. They reached the
+  index at 21:43 and 21:44 local.
+- Step 5 on macOS arm64: `uvx --refresh-package m0 m0 new probe` pinned
+  `m0==0.16.0`, and `uv.lock` named it from pypi.org. The scaffold, its
+  `uv sync`, the first build and `smoke.sh` took 18 s together, with no
+  warning. `m0 test` (6 of 6) passed, and every `m0 doctor` check passed,
+  reading framework 1.19.0 and `885f7446`. `m0 image` built in 38 s with
+  colima already up: 104.0 MB, 3.37 MB of it the app, `libsqlite3-0`
+  installed and no interpreter. The builder's `uv sync --frozen`
+  installed `m0==0.16.0` and `mojo-compiler==1.2.0` from the index.
+- Step 6: 8 blocks passed against the published package (33 s). `uvx m0
+  --version` read `m0 0.16.0`, and `uvx --from m0serve==1.19.0 m0serve
+  --version` read `m0serve 1.19.0`.
+- m0serve 1.19.0: `v1.19.0` at `885f7446`. The Release run built the
+  three wheels, inspected them, consumed each on a machine that did not
+  build it, published the GitHub release, and uploaded after the owner's
+  approval. The floors did not move (`macosx_13_0_arm64`,
+  `manylinux_2_35` on both Linux arches). Each file on the index has the
+  SHA-256 the release's `SHA256SUMS.txt` names, and the site deployed
+  after it (`deploy`, `deploy-demo` and `deploy-blobs` green). The
+  1.19.0 milestone closed with nothing left in it, and 1.21.0 opened for
+  Thursday 2026-12-31.
+- The pre-release run, for the record: every gate in this page, from a
+  release worktree with its own venv, on the bumped tree, at nice 0, the
+  quiet stage first and alone. `probe-pool-fairness` (35 s) kept job
+  order, its barrier-off arm convoying and its keep-off arm starving;
+  `probe-pool` (889 s) held the pooled p99 at 0.3, 0.4 and 0.2 ms at slow
+  0, 1 and 2; `stress-asgi` 30 of 30 in both modes (193 s). `stress-pool`
+  held 20 of 20 rounds and 40 of 40 holds in all three wake modes (135
+  s), `autobahn` held its baseline (44 s), `probe-mojo-image` read 10.9 MB
+  idle and 11.9 MB at 100 connections with its drain exiting 0 in 0.1 s,
+  `sabotage-mojo-image` caught 12 of 12, `sabotage-host` caught 77 of 77
+  (`--skip parallel` 2068 s, `--only parallel` 23 s with `max-core`
+  installed), and the other sabotages caught every rule
+  (`notes-login` 15, `blobs` 31, `outbox-cap` 4, `differential` 9). No
+  pool A/B: the pool's code changed only in the fork's name.
+- **`check-docs` refused the bump** until the layer split was
+  re-recorded: its artifact was from 1.17.0, two minors behind. It was
+  re-recorded in the quiet stage (491 s, three rounds, bodies
+  byte-identical). Every other bench kind was one minor behind, within
+  the rule.
+- **`bench-linux-conclusions` (657 s) held four of five.** The fifth,
+  WSGI against Granian at one worker and one blocking thread in requests
+  per second, printed INVERTS: 0.98 on macOS, 1.09 on Linux. It is the
+  row the pages call a tie, and its two figures fall either side of 1.0.
+  BENCHMARKS' Linux sentence was moved to this run's figure.
+- **Four browser gates failed on Playwright 1.65.3**, the version `--with
+  playwright` resolved to. Its headless shell is build 1255, as 1.65.2's
+  was. `datastar-form`, `notes-login` and `svg-sandbox` lost the browser
+  ("Target page, context or browser has been closed"), and `blobs` failed
+  its assertion (no slot took a polygon clip-path). Each task body, run
+  verbatim with `--with playwright==1.64.1` (shell 1248) under `uv run
+  --no-sync`, passed against the same tree. The tasks still borrow
+  Playwright unpinned. A first attempt at the pinned bodies outside `uv
+  run` failed on `mojo: command not found`. `browser-table-notes` passed
+  on 1.65.3.
+- **Both soaks were re-run**, three minors behind at 1.16.0
+  ([Real applications](REAL_APP_VALIDATION.md), `bench/soak/2026-12-08/`):
+  238,607 responses verified across the server's six rows and 3,421,686
+  across unotes' two, every one byte for byte, none failing. The first
+  transcripts row, served at the default keep-alive cap of 1000, verified
+  40,486 with no failure and was refused by the driver: since 6e83bee5 a
+  run whose bursts never cross the cap fails. The 2026-11-02 scripts this
+  pass copied never set one. Every row was re-run at
+  `--max-keepalive-requests 100`, the captures re-recorded first.
+  `setup_textshelf.sh` lost its relative `WHEEL` to a `cd` behind a pipe
+  that hid the failure. The wheel was installed by hand before textshelf's
+  rows, and the script now resolves the path first. unotes needed the
+  changelog's one-line rename in two files and nothing else.
+- **`uv lock` rewrote the lock's `revision` to 3.** The local uv is
+  0.12.5. It was set back to 5 by hand, and `uv lock --check` passed.
+
 ## m0 0.15.0 and m0serve 1.18.0 — 2026-11-19
 
 The second train ([Releases](RELEASES.md)), due Thursday 2026-11-19: its
