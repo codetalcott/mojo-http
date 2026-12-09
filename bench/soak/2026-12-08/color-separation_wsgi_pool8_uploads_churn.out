@@ -1,0 +1,49 @@
+soak: color-separation at http://127.0.0.1:8503 for 120s
+  baseline: /tmp/soak/cs-gunicorn.json (http://127.0.0.1:8431)
+  populations: burst(4) stream(2) bulk(1) abandon(1) ws(1)
+  churn: sigterm every 60s
+  [  5.1s] rss=931216kB fds=145 threads=18 conns=9 verified=2078 failures=0
+  [ 10.1s] rss=1148768kB fds=152 threads=18 conns=9 verified=4113 failures=0
+  [ 15.2s] rss=1155440kB fds=151 threads=18 conns=9 verified=6227 failures=0
+  [ 20.3s] rss=1058320kB fds=150 threads=18 conns=9 verified=8454 failures=0
+  [ 25.3s] rss=1136080kB fds=141 threads=18 conns=8 verified=10501 failures=0
+  [ 30.4s] rss=1148976kB fds=144 threads=18 conns=8 verified=12566 failures=0
+  [ 35.5s] rss=1168016kB fds=148 threads=18 conns=8 verified=14629 failures=0
+  [ 40.5s] rss=1175440kB fds=150 threads=17 conns=9 verified=16858 failures=0
+  [ 45.6s] rss=1197808kB fds=152 threads=17 conns=8 verified=18907 failures=0
+  [ 50.6s] rss=1227216kB fds=145 threads=17 conns=8 verified=20915 failures=0
+  [ 55.7s] rss=1230096kB fds=146 threads=18 conns=8 verified=22948 failures=0
+  churn: SIGTERM -> exit 0 in 0.14s
+  [ 66.0s] rss=990048kB fds=143 threads=18 conns=9 verified=27011 failures=0
+  [ 71.0s] rss=1130848kB fds=147 threads=18 conns=9 verified=29057 failures=0
+  [ 76.1s] rss=1152016kB fds=145 threads=18 conns=7 verified=31123 failures=0
+  [ 81.2s] rss=1153456kB fds=148 threads=19 conns=9 verified=33337 failures=0
+  [ 86.2s] rss=1168464kB fds=152 threads=19 conns=9 verified=35323 failures=0
+  [ 91.3s] rss=1224192kB fds=147 threads=18 conns=9 verified=37314 failures=0
+  [ 96.3s] rss=1219376kB fds=145 threads=18 conns=9 verified=39359 failures=0
+  [101.4s] rss=1234768kB fds=150 threads=17 conns=8 verified=41591 failures=0
+  [106.5s] rss=1235040kB fds=149 threads=18 conns=8 verified=43608 failures=0
+  [111.5s] rss=1241888kB fds=149 threads=18 conns=9 verified=45652 failures=0
+  [116.6s] rss=1250144kB fds=148 threads=19 conns=9 verified=47744 failures=0
+  [120.1s] rss=1251568kB fds=141 threads=18 conns=9 verified=49258 failures=0
+
+--- color-separation ---
+  abandon_fin            227
+  abandon_rst            225
+  burst_reconnects       400
+  burst_requests         47606
+  churn_drain_ms_max     144
+  churn_restarts         1
+  churn_tolerated        4409
+  churn_window_ms_max    902
+  recycle_requests       450
+  stream_reads           1208
+  uploads                325
+  uploads_landed         324
+  verified               49264
+  rss 990048kB -> 1251568kB (grew 261520kB, epoch 2)
+  fds 145 -> 141 (max 152)
+  threads 18 -> 18 (max 19)
+  active connections 9 -> 9 (max 9)
+  free slots 1015 -> 1015 (min 1015)
+soak ok: color-separation

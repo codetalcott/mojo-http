@@ -1,0 +1,39 @@
+  4 sessions logged in concurrently
+soak: unotes at http://127.0.0.1:8603 for 90s
+  baseline: ./bin/soak-out/unotes-capture.json (http://127.0.0.1:8601)
+  populations: burst(6) stream(0) bulk(0) abandon(2) ws(0)
+  churn: sigterm every 40s
+  [  5.0s] rss=35664kB fds=37 threads=7 conns=- verified=64079 failures=0
+  [ 10.1s] rss=35712kB fds=37 threads=7 conns=- verified=128513 failures=0
+  [ 15.1s] rss=35712kB fds=37 threads=7 conns=- verified=193136 failures=0
+  [ 20.2s] rss=35712kB fds=37 threads=7 conns=- verified=257535 failures=0
+  [ 25.3s] rss=35712kB fds=37 threads=7 conns=- verified=322123 failures=0
+  [ 30.3s] rss=35712kB fds=37 threads=7 conns=- verified=386848 failures=0
+  [ 35.4s] rss=35744kB fds=37 threads=7 conns=- verified=451385 failures=0
+  churn: SIGTERM -> exit 0 in 0.05s
+  [ 45.6s] rss=35344kB fds=37 threads=7 conns=- verified=578137 failures=0
+  [ 50.6s] rss=35552kB fds=38 threads=7 conns=- verified=642728 failures=0
+  [ 55.7s] rss=35568kB fds=37 threads=7 conns=- verified=707117 failures=0
+  [ 60.8s] rss=35648kB fds=37 threads=7 conns=- verified=771447 failures=0
+  [ 65.8s] rss=35664kB fds=37 threads=7 conns=- verified=835774 failures=0
+  [ 70.9s] rss=35680kB fds=37 threads=7 conns=- verified=900072 failures=0
+  [ 75.9s] rss=35680kB fds=37 threads=7 conns=- verified=964077 failures=0
+  churn: SIGTERM -> exit 0 in 0.05s
+  [ 86.1s] rss=35632kB fds=35 threads=7 conns=- verified=1090412 failures=0
+  [ 90.0s] rss=35664kB fds=37 threads=7 conns=- verified=1140461 failures=0
+
+--- unotes ---
+  abandon_fin            1493
+  abandon_rst            1493
+  burst_reconnects       9487
+  burst_requests         1137482
+  churn_drain_ms_max     46
+  churn_restarts         2
+  churn_tolerated        6654
+  churn_window_ms_max    527
+  recycle_requests       2986
+  verified               1140468
+  rss 35632kB -> 35664kB (grew 32kB, epoch 3)
+  fds 37 -> 37 (max 38)
+  threads 7 -> 7 (max 7)
+soak ok: unotes

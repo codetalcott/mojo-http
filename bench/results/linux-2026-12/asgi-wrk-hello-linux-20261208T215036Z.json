@@ -1,0 +1,146 @@
+{
+  "bench": "asgi_wrk_hello",
+  "recorded_utc": "2026-12-08T21:50:36+00:00",
+  "environment": {
+    "version": "1.19.0",
+    "git_sha": "29178fe4",
+    "source_stamp": "d1cc8948bd6b52d9",
+    "git_dirty": null,
+    "os": "Linux 6.8.0-117-generic",
+    "machine": "aarch64",
+    "python": "Python 3.13.11 (main, Feb  3 2026, 05:52:03) [GCC 12.2.0]",
+    "mojo": "Mojo 1.2.0 (2016d0cd)",
+    "granian": "granian 2.8.10",
+    "wrk": "wrk debian/4.1.0-3+b2 [epoll] Copyright (C) 2012 Will Glozer",
+    "numpy": "2.5.3",
+    "cpu": "aarch64 impl 0x61 part 0x000",
+    "cores_physical": "8",
+    "memory_bytes": "6197735424"
+  },
+  "parameters": {
+    "client": "wrk -t2 -c16 -d8s, browser headers",
+    "app": "apps/asgi_bare bareapp.asgi:application /",
+    "rounds": "3",
+    "note": "Linux arm of the conclusions pass, recorded in the m0lin container. NOT the benchmark page's row and not comparable to it in absolute terms -- a VM on a Mac, and server and client share its cpus. The RATIOS are the signal; every comparator was re-measured in every round and the per-arm spread is in the rows."
+  },
+  "definitions": {
+    "medians.rps_per_core": "median rps across rounds / median cores across rounds; the figure docs/BENCHMARKS.md renders",
+    "medians.rps_per_core_rounds": "median across rounds of each round's own rps per core",
+    "cores": "process CPU seconds over wall seconds during the measured window"
+  },
+  "rows": [
+    {
+      "name": "m0serve asgi-executor",
+      "rps": 102079.62,
+      "p50_us": 157.0,
+      "p99_us": 385.0,
+      "cores": 1.302,
+      "rps_per_core": 78397,
+      "round": 1
+    },
+    {
+      "name": "uvicorn asyncio",
+      "rps": 53723.72,
+      "p50_us": 295.0,
+      "p99_us": 373.0,
+      "cores": 1.0,
+      "rps_per_core": 53737,
+      "round": 1
+    },
+    {
+      "name": "uvicorn uvloop",
+      "rps": 88343.77,
+      "p50_us": 177.0,
+      "p99_us": 217.0,
+      "cores": 1.0,
+      "rps_per_core": 88366,
+      "round": 1
+    },
+    {
+      "name": "m0serve asgi-executor",
+      "rps": 103566.92,
+      "p50_us": 157.0,
+      "p99_us": 184.0,
+      "cores": 1.311,
+      "rps_per_core": 79012,
+      "round": 2
+    },
+    {
+      "name": "uvicorn asyncio",
+      "rps": 54362.43,
+      "p50_us": 293.0,
+      "p99_us": 320.0,
+      "cores": 1.0,
+      "rps_per_core": 54377,
+      "round": 2
+    },
+    {
+      "name": "uvicorn uvloop",
+      "rps": 89567.52,
+      "p50_us": 175.0,
+      "p99_us": 207.0,
+      "cores": 1.0,
+      "rps_per_core": 89594,
+      "round": 2
+    },
+    {
+      "name": "m0serve asgi-executor",
+      "rps": 106159.79,
+      "p50_us": 153.0,
+      "p99_us": 178.0,
+      "cores": 1.321,
+      "rps_per_core": 80386,
+      "round": 3
+    },
+    {
+      "name": "uvicorn asyncio",
+      "rps": 53219.69,
+      "p50_us": 299.0,
+      "p99_us": 324.0,
+      "cores": 0.999,
+      "rps_per_core": 53299,
+      "round": 3
+    },
+    {
+      "name": "uvicorn uvloop",
+      "rps": 88176.59,
+      "p50_us": 177.0,
+      "p99_us": 207.0,
+      "cores": 1.0,
+      "rps_per_core": 88198,
+      "round": 3
+    }
+  ],
+  "medians": {
+    "m0serve asgi-executor": {
+      "rounds": 3,
+      "rps": 103566.92,
+      "cores": 1.311,
+      "rps_per_core": 78998,
+      "rps_per_core_rounds": 79012,
+      "p99_us": 184.0,
+      "p99_us_min": 178.0,
+      "p99_us_max": 385.0
+    },
+    "uvicorn asyncio": {
+      "rounds": 3,
+      "rps": 53723.72,
+      "cores": 1.0,
+      "rps_per_core": 53724,
+      "rps_per_core_rounds": 53737,
+      "p99_us": 324.0,
+      "p99_us_min": 320.0,
+      "p99_us_max": 373.0
+    },
+    "uvicorn uvloop": {
+      "rounds": 3,
+      "rps": 88343.77,
+      "cores": 1.0,
+      "rps_per_core": 88344,
+      "rps_per_core_rounds": 88366,
+      "p99_us": 207.0,
+      "p99_us_min": 207.0,
+      "p99_us_max": 217.0
+    }
+  }
+}

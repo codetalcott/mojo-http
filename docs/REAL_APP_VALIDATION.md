@@ -1,8 +1,8 @@
 # Exercising the server against real applications
 
-**A record. Last run 2026-11-02**, against m0serve 1.16.0 on main at
-`1a3a0796`, the 1.17.0 train's code, all four applications, six rows, in
-the current soak below. The full pass it re-runs was **2026-09-01 and
+**A record. Last run 2026-12-08**, against m0serve 1.19.0 on the release
+branch at `4c5dc12e`, the 1.19.0 train's code, all four applications, six
+rows, in the current soak below. The full pass it re-runs was **2026-09-01 and
 2026-09-02**, against 0.16.0 (`bin/m0serve` from the tree at `c823198`),
 macOS 26 on an M4, CPython 3.13.6. The earlier re-soaks, the 2026-08
 records and the full production record are
@@ -13,8 +13,8 @@ soak: `**Last run DATE**, against m0serve X.Y.Z`, on one line, ahead of every
 other such line outside "The application layer". Move it with each re-soak. -->
 
 The record is current while it is at most two minor versions behind
-`pyproject.toml`'s version; `poe milestones` reports it (at 1.16.0
-against 1.17.0: MET; it reads STALE at 1.19.0).
+`pyproject.toml`'s version; `poe milestones` reports it (at 1.19.0
+against 1.19.0: MET; it reads STALE at 1.22.0).
 
 Every application this server had been tested against was written to test
 it — until the 2026-08-26 pass, which put three real Django projects
@@ -40,72 +40,76 @@ scratch databases, their own settings unmodified except where the row says.
 | `textshelf` | Django 6.1, allauth, WhiteNoise, **Postgres**, four SSE endpoints (one an async generator over psycopg `LISTEN/NOTIFY`), daphne in production; the Fly dog-food candidate | the **hard case**, run the way it will deploy: `config.asgi` on the executor with a real login, bot detection, rate limiting, and holds abandoned mid-stream |
 | Wagtail `bakerydemo` | Wagtail 8 / Django 6, the CMS's official demo | the **admin surface** behind a login: 60–130 KB pages, image renditions, a 670 KB static bundle; WSGI and ASGI |
 
-## The current soak — 2026-11-02, against 1.16.0 on main at `1a3a0796`, all four applications
+## The current soak — 2026-12-08, against 1.19.0 on the release branch at `4c5dc12e`, all four applications
 
-**The staleness rule, ahead of the 1.17.0 train.** The 1.14.0 pass is
-three minors behind 1.17.0, past the limit of two, so the train would read
-it STALE. What moved under these applications since: the fixes of 1.15.0
-and 1.16.0, and on main for 1.17.0 the loop's connection limits, the
-comment that follows an SSE event (I47) and loopback by default (M31).
-Under the limits, a full loop takes a slot back from an idle connection
-(C23), a pass drains only the streams with output (C24), and a loop the
-open-file limit cannot hold at its count holds what it leaves, the raise
-counting two descriptors a connection on Linux (C25). Every keep-alive
-request in the rows crosses C23's queues, every held stream C24's drain. `bin/m0serve` reports
-1.16.0: the version moves on the release branch, and the code is the
-train's. The access log is off in every row, as before.
+**The staleness rule, ahead of the 1.19.0 train.** The 2026-11-02 pass
+ran against 1.16.0, three minors behind 1.19.0, past the limit of two.
+What moved under these applications since is 1.18.0: an ASGI response's
+head goes out when the application sends it, a streamed body keeps the
+`Content-Length` its head declared, a request not yet answered hears its
+client leave, every line the server prints about itself is on stderr,
+and an ASGI application's requests all overlap, up to the loop's
+connections. m0serve's own code changed in 1.19.0 only in the fork's
+name. `bin/m0serve` reports 1.19.0, built from the release commit. The
+access log is off in every row, as before.
 
-`/tmp/soak/` had not survived, so every checkout was made fresh:
-transcripts at `00dcb7a`, unchanged; bakerydemo at `c8f8255`, still on
-GitHub though upstream has moved to Wagtail 8.1 (`890285b`); textshelf at
-`7ada52ed`, 160 commits on from `7479ee7`, against its scratch database
-`textshelf_soak`, which took 32 new migrations and kept its soak user; and
-color-separation at `b927272`, two commits on, both moving its m0serve
-pin. CPython 3.13.6 (3.12.11 for color-separation and bakerydemo), Django
-6.0.4, 6.0.9 under Wagtail 8.0.1, 6.1.2 and 6.1.1; gunicorn 26.2.0,
-uvicorn 0.54.0, daphne 4.2.3; macOS 27 on an M4. textshelf no longer has
-the env file the older passes sourced (removed upstream on 2026-09-09),
-so only `DATABASE_URL` and `DJANGO_SETTINGS_MODULE` were set, as the
-2026-10-09 scripts did. Every reference capture was re-recorded the same
-evening, with no route failing. One manifest moved: textshelf's
-`components.css` is 106,118 bytes at `7ada52ed`, and its pin moved with
-it. textshelf's venv, which imports `m0serve.m0pub`, carries the wheel
+**The bursts cross the keep-alive cap again.** Every row serves at
+`--max-keepalive-requests 100`, under the driver's 120 requests a
+connection, so the server closes each burst connection at its cap and the
+client opens another: the boundary the 2026-08-31 pass found a defect at.
+The cap has been 1000 since 0.19.0, and the rows through 2026-11-02
+served at the default, so no burst crossed it (that pass's transcripts row
+counted 8 reconnects in 42,846 burst requests, the restarts' alone). Since
+6e83bee5 the driver refuses such a run. This pass's first transcripts row
+was served at the default: 40,486 verified and no failure, refused on that
+count. The rows below are the rerun, every capture re-recorded first. The
+reconnects column is each row's, about its burst requests divided by 120.
+
+Fresh checkouts under `/tmp/soak/`: transcripts at `00dcb7a`,
+bakerydemo at `c8f8255` (upstream is at `523a090`) and color-separation
+at `b927272`, each unchanged; textshelf at `c379f504`, 163 commits on
+from `7ada52ed`, against its scratch database `textshelf_soak`, which
+needed no migration and kept its soak user. CPython 3.13.6 (3.12.11 for
+color-separation and bakerydemo), Django 6.0.4, 6.0.11 under Wagtail
+8.0.2, 6.1.1 and 6.1.3; gunicorn 26.2.0 (27.0.1 for bakerydemo, whose
+requirements are ranges), uvicorn 0.56.0, daphne 4.2.3; macOS 27.2.1 on
+an M4. Every reference capture was recorded the same afternoon, with no
+route failing. textshelf's manifest moved once: `components.css` is
+96,646 bytes at `c379f504`, and its pin moved with it. Its `/contests/`
+now answers 404 from both servers, since textshelf deleted that staff
+page on 2026-11-23 (`37759c3cd`); the 404 is compared like any other
+route. textshelf's venv, which imports `m0serve.m0pub`, carries the wheel
 built from the same tree. Raw driver outputs and the scripts that set up
 the corpus, recorded the captures and drove the rows are in
-`bench/soak/2026-11-02/`.
+`bench/soak/2026-12-08/`.
 
-| app | mode | seconds | verified | failures | churn | RSS | fds / threads |
-|---|---|---|---|---|---|---|---|
-| transcripts | WSGI, pool 8 | 150 | 46,750 | 0 | SIGTERM ×2, drains 146 ms max (window 709 ms) | 118.9 → 123.6 MB | 83 → 85 / 13 → 13 |
-| bakerydemo | WSGI, pool 8, 4 sessions, 346 logins | 180 | 22,773 | 0 | SIGTERM ×2, drains 156 ms max (window 1104 ms) | 173.3 → 180.9 MB | 86 → 83 / 13 → 13 |
-| color-separation | WSGI, pool 8, 328 uploads | 120 | 49,819 | 0 | SIGTERM ×1, drains 248 ms max (window 1000 ms) | 0.98 → 1.25 GB (finding 6) | 145 → 152 / 18 → 18 |
-| color-separation | ASGI executor vs uvicorn, 256 uploads | 90 | 19,960 | 0 | — | 1.07 → 1.35 GB (finding 6) | 140 → 131 / 29 → 32 |
-| textshelf | ASGI executor vs daphne, 3 sessions | 180 | 82,185 | 0 | SIGTERM ×1, drains 146 ms max (window 955 ms) | 177.1 → 287.7 MB (below) | 118 → 104 / 19 → 17 |
-| textshelf | WSGI, pool 8, no abandoners, 3 sessions | 60 | 26,843 | 0 | — | 495.7 → 194.2 MB (the startup transient) | 99 → 100 / 13 → 13 |
+| app | mode | seconds | verified | failures | reconnects | churn | RSS | fds / threads |
+|---|---|---|---|---|---|---|---|---|
+| transcripts | WSGI, pool 8 | 150 | 44,736 | 0 | 344 | SIGTERM ×2, drains 142 ms max (window 910 ms) | 116.0 → 121.3 MB | 87 → 83 / 13 → 13 |
+| bakerydemo | WSGI, pool 8, 4 sessions, 343 logins | 180 | 22,300 | 0 | 72 | SIGTERM ×2, drains 206 ms max (window 1060 ms) | 172.7 → 178.8 MB | 83 → 86 / 13 → 13 |
+| color-separation | WSGI, pool 8, 325 uploads | 120 | 49,264 | 0 | 400 | SIGTERM ×1, drains 144 ms max (window 902 ms) | 0.99 → 1.25 GB (finding 6) | 145 → 141 / 18 → 18 |
+| color-separation | ASGI executor vs uvicorn, 252 uploads | 90 | 19,504 | 0 | 144 | — | 1.08 → 1.42 GB (finding 6) | 126 → 124 / 27 → 32 |
+| textshelf | ASGI executor vs daphne, 3 sessions | 180 | 77,284 | 0 | 181 | SIGTERM ×1, drains 84 ms max (window 906 ms) | 177.6 → 182.3 MB | 124 → 134 / 17 → 18 |
+| textshelf | WSGI, pool 8, no abandoners, 3 sessions | 60 | 25,519 | 0 | 102 | — | 496.2 → 194.4 MB (the startup transient) | 98 → 98 / 13 → 13 |
 
-**248,330 responses verified byte for byte, zero failures.** No row's
-active connections rose above the nine its populations open, free slots
-mirroring them, so no loop was full and C23 had nothing to take back: the
-rows cross its queue moves on every request, and `smoke-max-connections`
-holds its taking.
-Uploads: 256 of 256 landed under the executor, and in the WSGI row 327 of
-328: the 328th was answered, and its landing check, a second request,
-met the restart and was counted as tolerated, not wrong.
+**238,607 responses verified byte for byte, zero failures.** No row's
+active connections rose above the nine its populations open, so no loop
+was full. Uploads: 252 of 252 landed under the executor, and in the WSGI
+row 324 of 325. The 325th was answered, and its landing check, a second
+request, met the restart and was counted as tolerated, not wrong, as on
+2026-11-02.
 
-textshelf's executor row reads 177 → 288 MB, and is flat within each of
-its two epochs: the first came down from its import's transient (489 MB
-at 5 s) to 186 MB by 30 s and held there to the restart; the second
-started at 177 MB, rose to 281 MB as its own transient landed, and held
-at 281 → 288 MB to the end. The figure compares the second epoch's first
-sample, taken before its transient, with its plateau, which had not yet
-come down as the first epoch's had. The 2026-10-09 row's second epoch
-came down within the row (173 → 183 MB).
+textshelf's executor row reads 177.6 → 182.3 MB, flat across its restart.
+The 2026-11-02 row's second epoch had not yet shed its import's transient
+by the row's end (177 → 288 MB).
 
-Against 2026-10-09 the counts moved up in five rows and down in one:
-transcripts 46,750 against 26,041, color-separation's WSGI row 49,819
-against 41,955, textshelf's executor row 82,185 against 74,016,
-textshelf's WSGI row 26,843 against 27,435. The rows assert bytes rather
-than rate, so the figures are recorded and not explained.
+Against 2026-11-02 the counts moved down in all six rows, by 1 to 6 %:
+transcripts 44,736 against 46,750, bakerydemo 22,300 against 22,773,
+color-separation's rows 49,264 and 19,504 against 49,819 and 19,960,
+textshelf's 77,284 and 25,519 against 82,185 and 26,843. Every burst
+connection now closes and reopens every 100 requests, which the earlier
+rows' did not. The rows assert bytes rather than rate, so the
+figures are recorded and not explained.
 
 **Nothing was found on the wire.**
 
@@ -326,7 +330,7 @@ in production behind Fly's proxy since 2026-09-12 (the record above).
 
 ## The application layer
 
-**Last run 2026-11-02**, against m0-http 1.16.0 — `unotes` at `e1ac0f8`, built by an `m0` 0.13.0 wheel cut from main at `1a3a0796`, the 1.17.0 train's code, on Mojo 1.2.0, macOS 27 on an M4.
+**Last run 2026-12-08**, against m0-http 1.19.0 — `unotes` at `dcca2c6`, built by an `m0` 0.16.0 wheel cut from the release branch at `2f4b2cc8`, the 1.19.0 train's code, on Mojo 1.2.0, macOS 27.2.1 on an M4.
 
 The application is [`unotes`](https://github.com/codetalcott/unotes), a
 reader over a private notes corpus, written outside this repository on the
@@ -343,39 +347,47 @@ login module and `auth` template (N43–N45).
 
 **The synthetic soak.** `scripts/soak.py` against a local `bin/server` on
 the real corpus, `tools/soak_manifest.json` its manifest, driven by
-`bench/soak/2026-11-02/layer_unotes.sh`. The
+`bench/soak/2026-12-08/layer_unotes.sh`. The
 reference is the same binary's answer to each route alone; every response
 under load is compared with it, status, headers and a digest of the body,
 the scan figure and the CSRF token normalised. Six keep-alive bursts over
 eleven routes, nine of them behind the session, four sessions signed in,
 two clients that abandon a response mid-body (FIN and RST alternating,
 paced at 50 ms) and at once reuse the slot, and a SIGTERM and restart
-every 40 s with everything in flight.
+every 40 s with everything in flight. The server runs at
+`--max-keepalive-requests 100`, so each burst connection closes at its cap
+and reopens (18,975 and 9,487 reconnects), as the server's rows above do.
 
 | row | seconds | verified byte for byte | failures | restarts | worst drain | RSS | fds, threads |
 |---|---|---|---|---|---|---|---|
-| two workers, forked | 180 | 2,119,557 | 0 | 4, each exit 0 | 4 ms | 17,728 → 17,728 kB | 54 → 53, 2 → 2 |
-| two loops on threads | 90 | 1,067,377 | 0 | 2, each exit 0 | 45 ms | 23,408 → 23,408 kB | 37 → 37, 7 → 7 |
+| two workers, forked | 180 | 2,281,218 | 0 | 4, each exit 0 | 4 ms | 30,816 → 30,848 kB | 55 → 54, 2 → 2 |
+| two loops on threads | 90 | 1,140,468 | 0 | 2, each exit 0 | 46 ms | 35,632 → 35,664 kB | 37 → 37, 7 → 7 |
 
-5,983 and 2,989 abandonments in the two rows. A request that met a restart
-and was refused or cut is counted apart and not as a failure (12,875 and
-6,887), within a window of at most 533 ms a restart. The login population
+5,985 and 2,986 abandonments in the two rows. A request that met a restart
+and was refused or cut is counted apart and not as a failure (12,896 and
+6,654), within a window of at most 527 ms a restart. RSS is flat within
+each row. It is above 2026-11-02's (17,728 and 23,408 kB) because the
+application changed: since `dcca2c6` it builds an FTS5 search index at
+startup, where `e1ac0f8` scanned. The login population
 stays off (`--bulk 0`): the manifest sets no interval for it, and on
 2026-10-02 it signed in about 170 times a second until the client ran out
 of local ports, every failure `OSError 49` on a connect and no response
 wrong (unotes' SOAK_LOG, finding 15).
 
-The application's source is its deploy on `m0` 0.12.0 and Mojo 1.1.0;
-only the two pins moved, in a scratch clone, to `mojo==1.2.0` and the
-`m0` wheel by its path (so no cached build of the same local version could
-stand in; the installed framework was compared with the tree's, byte for
-byte). It built unchanged across the Mojo 1.2.0 pin move, in 14 s with no
-warning. `m0 doctor` read framework 1.16.0 and passed its checks once
-given the application's environment (without `UNOTES_KEY` the application
-refuses with 78, as it should), `m0 test` passed 3 of 3 files (37 tests),
-and `smoke.sh` passed. The 2026-10-09 run, on 1.14.0, verified 1,762,770
-and 881,953 in the same times, with the same zero; the rows assert bytes,
-not rate.
+The application's source is its deploy on `m0` 0.12.0 and Mojo 1.1.0,
+in a scratch clone. Two things moved. `m0` 0.16.0 renames the server
+package `lightbug_http` to `m0_server`, and the changelog's one-line
+command, run verbatim, made the edit in the two files that import it
+(`src/views.mojo` and `test/test_views.mojo`). Then the two pins moved to
+`mojo==1.2.0` and the `m0` wheel by its path, so no cached build of the
+same version could stand in. The installed framework matched the tree's
+byte for byte, all seven packages. It built in 16 s with no warning.
+`m0 doctor` read framework 1.19.0 and passed its checks once given the
+application's environment (without `UNOTES_KEY` the application refuses
+with 78, as it should). `m0 test` passed 4 of 4 files (46 tests), and
+`smoke.sh` passed. The 2026-11-02 run, on 1.16.0, verified 2,119,557 and
+1,067,377 in the same times, with the same zero, its bursts under the
+cap; the rows assert bytes, not rate.
 
 **The deployed instance on 2026-10-02**, `unotes.fly.dev` on a
 `shared-cpu-1x`, then on `m0` 0.4.0. Signed in that day: the list, a note
@@ -395,7 +407,7 @@ phone that sleeps and reconnects, were taken on the deployed instance on
 the log owed").
 
 **What this does not show.** The framework as published: this run's is
-main's at `1a3a0796`, in a wheel not yet on the index. Traffic from anyone but its owner, an
+the release branch's at `2f4b2cc8`, in a wheel not yet on the index. Traffic from anyone but its owner, an
 application with writes (unotes reads), a stream, or a second author's
 habits. The layer's write path is gated by `apps/fragment_notes`,
 `apps/datastar_todo` and `apps/table_notes` inside the tree and has no

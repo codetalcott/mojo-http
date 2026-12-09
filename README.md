@@ -73,9 +73,9 @@ multi-tab sync**, and CI runs every command in it on every pull request.
   connections; <!-- num:asgi-vs-uvloop@2 -->1.63<!-- /num -->x in requests per second
   (<!-- num:asgi-vs-uvicorn@2 -->2.28<!-- /num -->x `uvicorn --loop asyncio`) on <!-- num:asgi-m0-cores@1 -->1.6<!-- /num -->
   measured cores where uvicorn has one; the fast-request tail under mixed
-  load ahead of uvicorn in every recorded run; and <!-- num:m0-vs-granian-rps@2 -->1.00<!-- /num -->x
+  load ahead of uvicorn in every recorded run; and <!-- num:m0-vs-granian-rps@2 -->0.98<!-- /num -->x
   Granian on bare WSGI at one worker and one handler thread each
-  (<!-- num:m0-per-granian@2 -->1.02<!-- /num -->x per measured core). Every figure is rendered from a
+  (<!-- num:m0-per-granian@2 -->1.00<!-- /num -->x per measured core). Every figure is rendered from a
   dated artifact, and CI refuses one more than a minor version old.
 
 ### What it is not
