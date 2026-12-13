@@ -5327,6 +5327,120 @@ echo "smoke-blocking-threads OK (phase 2: 2 loops x 4 handler threads on $(pytho
 python3 scripts/emit.py --covers C5 --task smoke-blocking-threads
 """
 
+[tool.poe.tasks.smoke-pool-refusal]
+help = "A pool the system will not start every thread of is refused with 78, before the ready line"
+deps = ["build-serve"]
+shell = """
+. scripts/smoke/lib.sh
+srv=bin/m0serve
+SPEC="bareapp.wsgi:application --app-dir apps/wsgi_bare"
+W="--app-dir apps/wsgi_bare"
+port=$(free_port)
+
+# SPEC E46 under m0serve. A pool thread the system will not start is a
+# refusal of the configuration, exit 78, which a supervisor does not
+# respawn; through 1.19.0 the WSGI pool's read as an application that
+# "could not load", exit 1, respawned into the same limit until the
+# breaker tripped, and a compiled mount's raised after the ready line.
+#
+# The limit is made exact by scripts/smoke/cut_threads.c, preloaded: every
+# thread starts until m0serve listens, then M0_CUT_THREADS_AFTER_LISTEN
+# more, and the rest are refused with EAGAIN, as RLIMIT_NPROC or a
+# container's pids limit refuses them. A real limit counts every thread of
+# the user on the machine, so it cannot fall on a pool exactly (the file
+# says why).
+cutter=$SMOKE_DIR/cut_threads
+case "$(uname)" in
+  Darwin)
+    cc -dynamiclib -O2 -o "$cutter" scripts/smoke/cut_threads.c \
+      || fail 'could not build the thread cutter'
+    preload=DYLD_INSERT_LIBRARIES ;;
+  *)
+    cc -shared -fPIC -O2 -o "$cutter" scripts/smoke/cut_threads.c -ldl \
+      || fail 'could not build the thread cutter'
+    preload=LD_PRELOAD ;;
+esac
+
+# cut ALLOWED LOG [NAME=VALUE...] COMMAND...: run it with ALLOWED threads
+# after the bind; `rc` is its exit and `log` its log. A refusal exits before
+# its ready line, so one still running 30 s on has served a pool cut short.
+cut() {
+  cut_allowed=$1; cut_log=$2; shift 2
+  spawn "$cut_log" env "$preload=$cutter" M0_CUT_THREADS_AFTER_LISTEN=$cut_allowed "$@" --port $port
+  cut_end=$(($(date +%s) + 30))
+  while _smoke_running $pid; do
+    [ "$(date +%s)" -lt "$cut_end" ] \
+      || fail "$cut_log: still running 30 s after its pool was cut short"
+    sleep 0.2
+  done
+  wait $pid; rc=$?
+  log=$SMOKE_DIR/$cut_log
+}
+# refused WHAT: the line names the pool and the count, says what to change,
+# and comes before any ready line.
+refused() {
+  grep -q "m0serve: $1" "$log" || fail "the refusal did not name the pool and its count: want '$1'"
+  grep -q 'lower --blocking-threads' "$log" || fail 'the refusal did not say what to change'
+  if grep -q 'could not load' "$log"; then
+    fail 'a pool the system cut short was reported as an application that could not load'
+  fi
+  if grep -q ' on http://' "$log"; then
+    fail 'the ready line was printed before the refusal'
+  fi
+}
+
+# The control: room for every thread of the pool serves, so the cutter
+# refuses nothing m0serve starts before its pools, and the four threads
+# after the bind are the pool's.
+spawn control.log env "$preload=$cutter" M0_CUT_THREADS_AFTER_LISTEN=4 "$srv" $SPEC --port $port --blocking-threads 4
+wait_ready http://127.0.0.1:$port/ $pid
+stop $pid || fail 'the control did not stop cleanly'
+echo "control: room for the pool's four threads serves"
+
+cut 2 wsgi.log "$srv" $SPEC --blocking-threads 4
+[ "$rc" = 78 ] || fail "the WSGI pool cut at 2 of 4 threads: exit $rc, want 78"
+refused 'the WSGI handler pool could not start: 2 of 4 pool threads started'
+echo "the WSGI pool cut at 2 of 4: refused with 78"
+
+# What 78 is for: the supervisor stops, where exit 1 was respawned.
+cut 2 workers.log "$srv" $SPEC --blocking-threads 4 --workers 2
+[ "$rc" = 78 ] || fail "the WSGI pool cut short under --workers 2: the supervisor exits $rc, want 78"
+grep -q 'refused its configuration (exit_code=78); not respawning' "$log" \
+  || fail 'the supervisor did not stop on the refusal'
+echo "under --workers 2: the supervisor stops with 78"
+
+# A compiled mount's pool starts after the WSGI pool's two threads.
+cut 3 mojo.log "$srv" --mount /=bareapp.wsgi --mount /native=mojo $W --blocking-threads 2
+[ "$rc" = 78 ] || fail "the Mojo mounts' pool cut at 1 of 2 threads: exit $rc, want 78"
+refused "the Mojo mounts' pool could not start: 1 of 2 pool threads started"
+echo "the Mojo mounts' pool cut at 1 of 2: refused with 78"
+
+cut 2 hold.log M0_GRANT_KEY=smoke-key-0123456789abcdef0123456789abcdef \
+  "$srv" --mount /=bareapp.wsgi --mount /s=hold $W --realtime --blocking-threads 2
+[ "$rc" = 78 ] || fail "the hold mounts' pool cut at 0 of 2 threads: exit $rc, want 78"
+refused "the hold mounts' pool could not start: 0 of 2 pool threads started"
+echo "the hold mounts' pool cut at 0 of 2: refused with 78"
+echo "smoke-pool-refusal OK (phase 1: prefork)"
+
+# Phase 2: under --threads N, which needs free-threaded CPython, so it runs
+# in py-canary (weekly). Each loop starts its own pool on its own thread; a
+# pool the system refuses ends the process with 78, where through 1.19.0
+# that loop ended alone and the server served a loop short. This mode
+# prints its banner before its loops start, so here the refusal follows it.
+# Both loops start after the bind, then each loop's pool: two allowed is
+# the loops and no pool thread.
+gil_off=$(python3 -c 'import sys; print(int(not getattr(sys, "_is_gil_enabled", lambda: True)()))')
+if [ "$gil_off" = "1" ]; then
+  cut 2 threads.log "$srv" $SPEC --threads 2 --blocking-threads 2
+  [ "$rc" = 78 ] || fail "a loop's pool cut short under --threads 2: exit $rc, want 78"
+  grep -q 'm0serve: thread.*: the WSGI handler pool could not start: 0 of 2 pool threads started' "$log" \
+    || fail 'the refusal under --threads did not name the loop, the pool and its count'
+  echo "smoke-pool-refusal OK (phase 2: a loop's pool under --threads 2, refused with 78)"
+fi
+
+python3 scripts/emit.py --covers E46 --task smoke-pool-refusal
+"""
+
 [tool.poe.tasks.smoke-flask]
 help = "Run the WSGI framework contract against Flask (skips if flask is absent)"
 deps = ["build-serve"]
@@ -11219,6 +11333,16 @@ echo "E smoke-reload (1 worker, 2 workers, and --reload in front of --threads): 
 phase=F-smoke-blocking-threads
 run poe smoke-blocking-threads || { echo "PY-CANARY: FAIL($phase): the blocking-threads pool (see py-canary.log)"; exit 1; }
 echo "F smoke-blocking-threads ($(grep -o 'threads+pool: .*' py-canary.log | tail -1)): OK" >> "$report"
+
+# F2: a pool the system will not start (SPEC E46). Phase 1 of
+# smoke-pool-refusal runs on every CI machine; phase 2, a loop's pool cut
+# short under --threads 2, only where the loops can run, which is here.
+phase=F2-smoke-pool-refusal
+run poe smoke-pool-refusal || { echo "PY-CANARY: FAIL($phase): a pool the system will not start (see py-canary.log)"; exit 1; }
+# Anchored: poe echoes the task's script into the log, this line among it.
+grep -q '^smoke-pool-refusal OK (phase 2' py-canary.log \
+  || { echo "PY-CANARY: FAIL($phase): phase 2 did not run under --threads (see py-canary.log)"; exit 1; }
+echo "F2 smoke-pool-refusal (prefork, and a loop's pool under --threads 2): OK" >> "$report"
 
 # G: mounts under --threads (SPEC M23). Only here, because only here are the
 # loops real: CI's GIL-enabled legs check the refusal and nothing else. Two

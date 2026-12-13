@@ -1366,6 +1366,12 @@ jobs:
       # exists, so it is asserted here rather than only in a benchmark.
       - name: Smoke test the blocking-threads pool
         run: uv run poe smoke-blocking-threads
+      # SPEC E46 under m0serve: a pool the system will not start every thread
+      # of exits 78 before the ready line, and the supervisor stops on it.
+      # The limit is a preloaded pthread_create that counts from the bind
+      # (scripts/smoke/cut_threads.c), exact on both legs and as any user.
+      - name: Smoke test a pool the system will not start
+        run: uv run poe smoke-pool-refusal
       # E19, the other half of that row's claim. Isolation is what the step
       # above proves; this proves the pool's threads actually overlap, which
       # depends on the view releasing the GIL and is invisible until measured.

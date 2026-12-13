@@ -57,7 +57,21 @@ default is listed under **Behaviour changes**
     how many of the pool's threads started.
   - `PoolThreads.spawn` takes the threads that never started off their
     lanes and leaves those that did for `stop_and_join`, which joins exactly
-    them. Under m0serve the failure is still `could not load` and exit 1.
+    them.
+- **m0serve refuses a pool whose threads cannot all start with 78** (SPEC
+  E46).
+  - A WSGI pool the system would not start every thread of read as an
+    application that `could not load`, with exit 1, which a supervisor
+    respawned into the same limit until its breaker tripped. A Mojo or hold
+    mount's pool raised after the ready line.
+  - m0serve now exits 78 before its banner, naming the pool, how many of
+    its threads started and the fix (fewer `--blocking-threads`, or a higher
+    limit), and under `--workers` the supervisor stops on it. The threads
+    that started are not joined; the exit ends them.
+  - Under `--threads`, a loop whose pool is refused ends the process with
+    78. That loop used to end alone while the others served.
+  - `PoolThreads.refused`, and `refused()` on `MojoPool` and m0-wsgi's
+    `BlockingPool`, say that a start raised for this reason.
 
 ## [1.19.0] — 2026-12-08
 

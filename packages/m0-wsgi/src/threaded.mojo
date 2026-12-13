@@ -75,8 +75,8 @@ from m0_server.server_config import ServerConfig
 from m0_server.c.platform import PlatformBackend
 from m0_http import request_qos_class, QOS_CLASS_USER_INTERACTIVE
 
-from .cli import EXIT_STARTUP, ServeOptions, serves_offloaded
-from .offload_threads import OffloadThreads, join_offload, wire_offload
+from .cli import EXIT_CONFIG, EXIT_STARTUP, ServeOptions, serves_offloaded
+from .offload_threads import OffloadThreads, join_offload, pool_refusal, wire_offload
 from .thread_handler import ThreadContext, ThreadHandler
 
 from m0_http import (
@@ -463,6 +463,16 @@ def _serve_one[T: ThreadHandler](block: ThreadBlock) raises:
             hold_notify_fd=hold_fd,
             shutdown_fd=block.get(BLK_SHUTDOWN_FD),
         )
+        if threads.refusal:
+            # The system would not start this loop's pool (SPEC E46): the
+            # configuration is refused for every loop, never served one
+            # loop short. Exit, never unwind, as below.
+            print(
+                "m0serve: thread[" + String(ctx.index) + "]: "
+                + pool_refusal("the WSGI handler pool", threads.refusal),
+                file=stderr,
+            )
+            process_exit(EXIT_CONFIG)
     var pool_addr = pool.addr() if use_offload else 0
     # The chunk channel consumes `bus_read_fd`, so this thread's own
     # BroadcastBus channel rides the loop's second registered fd. Both are

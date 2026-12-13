@@ -323,7 +323,9 @@ has the Flask version of the whole thing.
   `mojo-http`; an application that sets one sends only its own.
 - `--doctor` prints the whole resolved configuration as JSON and starts
   nothing. It exits with the code the server itself would use for the same
-  arguments, so it answers "will this run?" in a CI step. The JSON names
+  arguments, so it answers "will this run?" in a CI step, apart from a
+  limit only starting finds: a pool whose threads the system will not
+  start (below). The JSON names
   the platform, the interpreter and its virtualenv, the application spec
   discovery chose and the protocol it classified, the resolved topology,
   and a `checks` array whose failures each carry a `detail`, a `fix` and
@@ -401,6 +403,17 @@ has the Flask version of the whole thing.
   few connections beside is refused with 78 before anything starts, the
   line naming what the configuration holds; fewer `--blocking-threads`
   lower that.
+- **A pool the system will not start is refused.** When a process or
+  thread limit (`ulimit -u`, a container's pids limit) stops a pool's
+  threads starting, the WSGI pool's or a compiled mount's, m0serve exits
+  78 before its banner, the line naming the pool, how many of its threads
+  started, and the fix: fewer `--blocking-threads`, or a higher limit.
+  Under `--workers` the supervisor stops on it rather than respawning
+  workers into the same limit. Under `--threads` one loop's refused pool
+  ends the whole process, after the banner, which that mode prints before
+  its loops start. `--doctor` starts no thread, so it cannot
+  see this one. Through 1.19.0 the WSGI pool's read as an application that
+  could not be loaded, exit 1.
 - `--max-body SIZE` (or `M0_MAX_BODY`) caps request bodies (default 4m;
   `512k`, `64m`, `1g`). A chunked body is bounded on the wire as well as
   decoded. Over the cap
@@ -449,7 +462,8 @@ has the Flask version of the whole thing.
   combination wrong on any machine, 1 a startup failure (the application's
   import or lifespan, the bind), 78 a configuration this machine or build
   cannot serve (a value above its cap, a port out of range, a missing
-  library, an interpreter the mode cannot use); each prints one sentence
+  library, an interpreter the mode cannot use, a pool the system will not
+  start the threads of); each prints one sentence
   on stderr naming the fix.
 - **Two streams.** stdout carries what was asked for: `--help`,
   `--version`, the doctor's report (its last line), the banner and the

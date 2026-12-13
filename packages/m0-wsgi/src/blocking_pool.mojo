@@ -170,6 +170,11 @@ struct BlockingPool(Movable):
             block.set(BLK_QOS, 1 if qos else 0)
         self._threads.spawn(Pointer(to=body).unsafe_bitcast[Int]()[])
 
+    def refused(self) -> Bool:
+        """`start` raised because the system would not start a thread
+        (`PoolThreads.refused`, SPEC E46), not for any other reason."""
+        return self._threads.refused
+
     def kept(self) -> Int:
         """Jobs the threads took inside their slices without dropping the
         GIL (`try_next_job`), summed from what each left as it did. Read it

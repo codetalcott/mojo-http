@@ -9,7 +9,7 @@ measurement in `scripts/pool_spike_probe.py` against a live server.
 from std.ffi import c_int, external_call
 from std.os import setenv
 from std.sys.info import CompilationTarget
-from std.testing import TestSuite, assert_equal, assert_true
+from std.testing import TestSuite, assert_equal, assert_false, assert_true
 from std.time import perf_counter_ns
 
 from m0_server.broadcast import decode_bus_frame
@@ -145,6 +145,7 @@ def test_a_pool_thread_answers_a_parked_request() raises:
     var pool = OffloadPool(8)
     var threads = MojoPool(1)
     threads.start[EchoHandler](pool.addr())
+    assert_false(threads.refused(), "a pool that started whole reads as refused")
 
     pool.park_request(0, _request())
     assert_true(pool.submit(0))
@@ -394,6 +395,7 @@ def test_wait_ready_counts_a_thread_whose_make_raised() raises:
 def test_an_unstarted_pool_waits_for_nothing() raises:
     var threads = MojoPool(2)
     assert_equal(threads.wait_ready(1_000_000_000), 0)
+    assert_false(threads.refused(), "a pool never started reads as refused")
 
 
 def test_an_unstarted_pool_joins_cleanly() raises:
@@ -415,6 +417,9 @@ comptime _UNNAMED = 6
 comptime _NO_LIMIT = 7
 """The limit could not be set (`ThreadLimit.allow` raised)."""
 comptime _CHILD_RAISED = 8
+comptime _NOT_REFUSED = 9
+"""The pool cut short did not say it was refused (`MojoPool.refused`),
+which is what m0serve tells a limit from any other raise by."""
 
 
 def _spawn_into_a_limit() raises -> Int:
@@ -438,6 +443,8 @@ def _spawn_into_a_limit() raises -> Int:
         code = _NOT_PARTIAL
     elif said.find(String(started, " of 4 pool threads started")) < 0:
         code = _UNNAMED
+    elif not threads.refused():
+        code = _NOT_REFUSED
     elif pool.thread_count(0) != started:
         code = _UNSTARTED_COUNTED
     else:
@@ -484,6 +491,7 @@ def test_a_pool_the_thread_limit_cuts_short_stops_what_started() raises:
     assert_true(code != _NO_LIMIT, "the thread limit could not be set")
     assert_true(code != _NOT_PARTIAL, "the pool's start was not cut short at two of four")
     assert_true(code != _UNNAMED, "the raise did not say how many pool threads started")
+    assert_true(code != _NOT_REFUSED, "the pool cut short did not say it was refused")
     assert_true(code != _UNSTARTED_COUNTED, "the lane still counts the threads that never started")
     assert_true(code != _NOT_JOINED, "stop_and_join did not end exactly the threads that started")
     assert_equal(code, _PARTIAL_OK, "the child raised, or died")
