@@ -31,6 +31,7 @@ from m0_server.offload import (
     OFFLOAD_MAX_INFLIGHT, executor_inflight,
 )
 from m0_server.c.platform import SC_NPROCESSORS_ONLN
+from m0_server.c.socket import SOMAXCONN
 from m0_server.address import join_host_port
 from m0_server.server_config import ServerConfig, reclaim_from_env
 from m0_server.header import Headers
@@ -231,6 +232,11 @@ struct ServeOptions(Copyable, Movable):
     `ServerConfig`'s default (1024) alone. Streams take all but the
     loop's reserve (`ServerConfig.stream_limit`), and the handler's
     per-slot tables are sized from it (`loop_connections`)."""
+    var backlog: Int
+    """`--backlog` / `M0_BACKLOG`: how many connections the kernel may queue
+    before a loop accepts them (SPEC C28); -1 asks for the platform's
+    `SOMAXCONN`, as every listener did before (C12). The kernel holds it
+    at its own setting (`net.core.somaxconn`, `kern.ipc.somaxconn`)."""
     var executor_inflight: Int
     """`M0_EXECUTOR_INFLIGHT`: how many requests a loop hands an ASGI
     application served alone on the asyncio executor at once, never more
@@ -366,6 +372,7 @@ struct ServeOptions(Copyable, Movable):
         self.max_body = -1
         self.replay_frames = DEFAULT_REPLAY_FRAMES
         self.max_connections = -1
+        self.backlog = -1
         self.executor_inflight = -1
         self.ws_origins = List[String]()
         self.ws_origins_from_flag = False
@@ -447,6 +454,17 @@ struct ServeOptions(Copyable, Movable):
                     _ignored(
                         "M0_MAX_CONNECTIONS", raw, "a whole number of connections",
                         String(defaults.max_connections),
+                    )
+                )
+        raw = getenv("M0_BACKLOG", "")
+        if raw.byte_length() > 0:
+            try:
+                opts.backlog = parse_backlog(raw)
+            except:
+                opts.env_ignored.append(
+                    _ignored(
+                        "M0_BACKLOG", raw, "a whole number of connections from 1 to 65535",
+                        String(SOMAXCONN),
                     )
                 )
         raw = getenv("M0_WS_ORIGIN", "")
@@ -534,6 +552,13 @@ struct ServeOptions(Copyable, Movable):
         if self.max_connections > 0:
             return self.max_connections
         return ServerConfig().max_connections
+
+    def listen_backlog(self) -> Int:
+        """The backlog the listener asks for: `--backlog` (or `M0_BACKLOG`),
+        else the platform's `SOMAXCONN`."""
+        if self.backlog > 0:
+            return self.backlog
+        return SOMAXCONN
 
     def address(self) -> String:
         """The listen address, `host:port`, an IPv6 host bracketed
@@ -683,6 +708,27 @@ def parse_max_connections(text: String) raises -> Int:
         raise Error(
             "--max-connections must be a whole number of connections, 1 or"
             " more, got '" + text + "'"
+        )
+    return count
+
+
+comptime BACKLOG_MAX = 65535
+"""The most `--backlog` takes: past every platform's limit on the queue,
+which the kernel holds a backlog to anyway."""
+
+
+def parse_backlog(text: String) raises -> Int:
+    """`--backlog`: a whole number of connections from 1 to `BACKLOG_MAX`.
+    The kernel holds it at its own setting where that is lower."""
+    var count: Int
+    try:
+        count = parse_int(String(text.strip()), "--backlog")
+    except:
+        count = 0
+    if count < 1 or count > BACKLOG_MAX:
+        raise Error(
+            "--backlog must be a whole number of connections from 1 to "
+            + String(BACKLOG_MAX) + ", got '" + text + "'"
         )
     return count
 
@@ -1595,6 +1641,7 @@ def _takes_value(name: String) -> Bool:
         or name == "--max-body"
         or name == "--replay-frames"
         or name == "--max-connections"
+        or name == "--backlog"
         or name == "--max-keepalive-requests"
         or name == "--idle-timeout"
         or name == "--body-timeout"
@@ -1736,6 +1783,8 @@ def _apply(mut opts: ServeOptions, name: String, value: String) raises:
         opts.replay_frames = parse_replay_frames(value)
     elif name == "--max-connections":
         opts.max_connections = parse_max_connections(value)
+    elif name == "--backlog":
+        opts.backlog = parse_backlog(value)
     elif name == "--max-keepalive-requests":
         var cap = parse_int(value, "--max-keepalive-requests")
         if cap < 0:
@@ -1911,6 +1960,11 @@ def usage() -> String:
         "                              N/16 of them, at most 16, kept for\n"
         "                              requests; one more is answered 503 with\n"
         "                              Retry-After\n"
+        "  --backlog N                 connections the kernel queues before a loop\n"
+        "                              accepts them (default the system's limit:\n"
+        "                              4096 on Linux, 128 on macOS; M0_BACKLOG).\n"
+        "                              Lower it to bound how long a connection\n"
+        "                              waits unseen when the server is overloaded\n"
         "  --max-keepalive-requests N  close a keep-alive connection after N\n"
         "                              requests (default 1000, 0 = never;\n"
         "                              M0_MAX_KEEPALIVE_REQUESTS)\n"

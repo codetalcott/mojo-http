@@ -461,9 +461,9 @@ def _listen_or_fail(opts: ServeOptions) raises -> NoTLSListener[NetworkType.tcp]
         return _adopt_listener(opts)
     var listener: NoTLSListener[NetworkType.tcp]
     try:
-        listener = ListenConfig(max_bind_retries=5, quiet=True).listen(
-            opts.address()
-        )
+        listener = ListenConfig(
+            max_bind_retries=5, quiet=True, backlog=opts.listen_backlog()
+        ).listen(opts.address())
     except e:
         if e.address_in_use():
             _fail(
@@ -894,6 +894,9 @@ def _run_doctor(mut opts: ServeOptions) -> Int:
         String("server"), String("max_connections"), limits.max_connections
     )
     report.add_int(String("server"), String("stream_limit"), limits.stream_limit())
+    # What the listener asks the kernel for (SPEC C28), which holds it at
+    # its own setting where that is lower.
+    report.add_int(String("server"), String("backlog"), opts.listen_backlog())
     # The requests a loop hands its asyncio executor at once (SPEC L43), as
     # `_serve_offloaded` builds its pool for them; 0 where no executor
     # serves the application.

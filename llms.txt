@@ -72,6 +72,9 @@ HTTP/2 terminate at a proxy.
   The server raises its own open-file limit to fit; where the hard limit
   stops it, each loop holds what the limit leaves, its reserve kept, and
   says so.
+- `--backlog N` (`M0_BACKLOG`, the system's limit) is the accept queue the
+  listener asks for, 1 to 65535. A shorter one bounds how long a connection
+  waits unseen when the server is behind.
 - `--static PREFIX=DIR` serves files from the server with sendfile, ETags
   and byte ranges; a miss falls through to the application.
 - SIGTERM drains in-flight work and exits 0; the server runs as PID 1
