@@ -27,6 +27,13 @@ default is listed under **Behaviour changes**
     its match. A route registered for HEAD still beats a GET's twin.
   - `MatchResult` gains `head_by_get`, true where a HEAD was answered by the
     route a GET would reach.
+### Changed
+
+- **A Mojo application's listening line names this server** (SPEC F25).
+  It read `🔥🐝 Lightbug is listening on http://…`, the archived upstream's
+  branding, on every application the Mojo host serves; it reads
+  `m0_server: listening on http://…`. `Ready to accept connections...`
+  follows it as before. m0serve prints its own line and is unchanged.
 
 ## [1.19.0] — 2026-12-08
 

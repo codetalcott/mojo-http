@@ -294,8 +294,10 @@ struct ListenConfig:
         # (review record LF47).
         var bound = socket.local_address
         var listener = NoTLSListener(socket^)
+        # The server that bound it, never the archived upstream's name
+        # (docs/DECISIONS.md D70).
         var msg = String(
-            "\n🔥🐝 Lightbug is listening on ",
+            "\nm0_server: listening on ",
             "http://",
             join_host_port(bound.ip, String(bound.port)),
         )
