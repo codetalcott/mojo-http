@@ -378,8 +378,13 @@ has the Flask version of the whole thing.
   connection waits unseen when the server is behind: past the limit,
   Linux leaves a new client to retry and macOS resets it, where a long
   queue would hold it until the client's own timeout had passed.
-  `--doctor` reports it as `server.backlog` ([Capabilities](SPEC.md),
-  C28).
+  Measured on Linux with four workers at three times what a Django view
+  completes, clients giving up at 5 s: `--backlog 128` answered 0.58 to
+  0.62 of capacity in time, the default 0.14 to 0.16. The price is a
+  restart's herd: 4000 clients that arrived during a one-second import
+  were all answered either way, the last 4.2 s after they arrived against
+  0.9 s. `--doctor` reports it as `server.backlog`
+  ([Capabilities](SPEC.md), C28).
 - **The server raises its own open-file limit** to what its connections
   need (each loop's count, twice on Linux, where a stream's heartbeat
   timer is a descriptor of its own; what the server holds itself; and 256) before
