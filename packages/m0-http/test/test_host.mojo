@@ -35,7 +35,7 @@ from m0_host.host import (
 from m0_server.header import Header, HeaderKey, Headers
 from m0_server.http import HTTPRequest, HTTPResponse, OK
 from m0_server.uri import URI
-from m0_server.c.process import exit_code, fork, process_exit, waitpid_blocking
+from m0_server.c.process import exit_code, fork, process_exit
 from m0_server.offload import OffloadPool
 from m0_server.ring import atomic_at
 from m0_http.config import AppConfig
@@ -45,7 +45,7 @@ from m0_http.views import Views
 from m0_http.multiworker import SharedAtomics, shared_fetch_add, shared_load
 from m0_http.parallel_runtime import PARALLEL_RUNTIME_IMAGE, parallel_runtime_linked
 from m0_http.threads import STATUS_NEVER_RAN, STATUS_OK, STATUS_RAISED
-from test.support import ThreadLimit
+from test.support import ThreadLimit, status_within
 
 comptime P_PERIOD_NS = 0
 comptime P_COST_NS = 1
@@ -777,16 +777,16 @@ def test_a_pool_the_thread_limit_cuts_short_is_refused() raises:
     as a pool thread's raising `make` is: exit 1, which the raise used to
     leave with, is a crash the supervisor respawns into the same limit.
 
-    In a child of the test's own at RLIMIT_NPROC with two places free, so
-    two of the four threads start. `_start_pool` stops and joins them
-    before it refuses, so each `make` they had begun, 300 ms long here,
-    runs to its end rather than dying with the process. Linux counts
-    threads against the limit and root is exempt, so nothing is asserted
-    on macOS or as root.
+    In a child of the test's own with room for two more threads and no
+    more (`ThreadLimit`), so two of the four start. `_start_pool` stops
+    and joins them before it refuses, so each `make` they had begun,
+    300 ms long here, runs to its end rather than dying with the process.
+    The child is waited for within 60 s. macOS does not enforce the
+    limit, so nothing is asserted there.
 
     covers: E46
     """
-    if not CompilationTarget.is_linux() or Int(external_call["geteuid", UInt32]()) == 0:
+    if not CompilationTarget.is_linux():
         return
     var page = _page(1)
     var ctx = _ctx(1, page)
@@ -795,8 +795,7 @@ def test_a_pool_the_thread_limit_cuts_short_is_refused() raises:
         var code = 1
         try:
             var limit = ThreadLimit()
-            limit.fill()
-            limit.free(2)
+            limit.allow(2)
             var pool = OffloadPool(8)
             var threads = MojoPool(4)
             _start_pool[SlowToBuild](pool, threads, ctx)
@@ -804,8 +803,8 @@ def test_a_pool_the_thread_limit_cuts_short_is_refused() raises:
         except:
             pass
         process_exit(code)
-    var code = exit_code(waitpid_blocking(child)[1])
-    assert_true(code != 0, "four pool threads started with two places under the limit")
+    var code = exit_code(status_within(child, 60_000_000_000))
+    assert_true(code != 0, "four pool threads started with room for two")
     assert_equal(code, 78, "a pool the thread limit cut short was not refused")
     assert_equal(
         page.load(P_BUILT), 2,

@@ -5,11 +5,14 @@ runs only those, and a test imports this as `test.support`. A helper joins
 only when every copy is the same; a file whose variant differs keeps its own.
 """
 
-from std.ffi import c_int, external_call, get_errno
+from std.ffi import ErrNo, c_int, external_call, get_errno
 from std.memory.alloc import unsafe_alloc
+from std.os import listdir
 from std.sys.info import CompilationTarget
+from std.time import perf_counter_ns
 
 from m0_server.c.fcntl import set_nonblocking
+from m0_server.c.process import SIGKILL, WNOHANG, _waitpid, kill_process
 from m0_server.http import HTTPResponse
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.http.common_response import InternalError
@@ -112,9 +115,28 @@ def _set_soft_limit(resource: Int, value: Int) -> Bool:
     ) == 0
 
 
+comptime _RLIMIT_AS = 9
+"""Linux's limit on a process's address space, which every thread's stack
+is mapped from (`ThreadLimit`); macOS does not enforce it."""
+
+
+def _lift_soft_limit(resource: Int) -> Bool:
+    """Raise this process's soft limit on `resource` back to its hard one."""
+    var lim = Array[UInt64, 2](fill=UInt64(0))
+    comptime LimPtr = type_of(Pointer(to=lim[0]))
+    if external_call["getrlimit", c_int, c_int, LimPtr](
+        c_int(resource), Pointer(to=lim[0])
+    ) != 0:
+        return False
+    lim[0] = lim[1]
+    return external_call["setrlimit", c_int, c_int, LimPtr](
+        c_int(resource), Pointer(to=lim[0])
+    ) == 0
+
+
 def _waits_for_a_permit(arg: Int) -> Int:
-    """A place under the thread limit, held until a permit is posted at
-    `arg` (`ThreadLimit.free`)."""
+    """A thread, and the stack it was given, held until a permit is posted
+    at `arg` (`ThreadLimit.release`)."""
     var permits = atomic_at(arg)
     while True:
         var have = permits[].load()
@@ -123,24 +145,59 @@ def _waits_for_a_permit(arg: Int) -> Int:
         _ = external_call["usleep", c_int, c_int](c_int(2000))
 
 
-struct ThreadLimit(Movable):
-    """Every place under this user's thread limit (RLIMIT_NPROC) taken, so
-    that a test can free exactly as many as it wants a spawn to get.
+def _mapped_bytes() raises -> Int:
+    """This process's address space in use, from `/proc/self/statm`."""
+    var text = open("/proc/self/statm", "r").read()
+    var pages = Int(String(text.split(" ")[0]))
+    return pages * Int(external_call["getpagesize", c_int]())
 
-    Linux counts a user's threads against the limit, the test runner's and
-    the shell's included, so the limit is raised from 64 until a thread
-    starts under it, and threads that wait for a permit take every place
-    it leaves. For a forked child of a non-root Linux test: the limit is
-    this process's from here on, and `fill` raises where it cannot be
-    reached (macOS, root, or no limit up to 65536 refusing a thread).
+
+def _default_stack_bytes() raises -> Int:
+    """The stack a thread started without attributes is given (glibc's
+    default, from RLIMIT_STACK as the process started)."""
+    var attr = unsafe_alloc[UInt8](count=256)
+    var size = unsafe_alloc[Int](count=1)
+    size[unsafe_offset=0] = 0
+    var rc = external_call["pthread_getattr_default_np", c_int, type_of(attr)](attr)
+    if rc == c_int(0):
+        rc = external_call[
+            "pthread_attr_getstacksize", c_int, type_of(attr), type_of(size)
+        ](attr, size)
+    var bytes = size[unsafe_offset=0]
+    attr.unsafe_free()
+    size.unsafe_free()
+    if rc != c_int(0) or bytes <= 0:
+        raise Error("the default thread stack size could not be read: ", Int(rc))
+    return bytes
+
+
+struct ThreadLimit(Movable):
+    """Room in THIS process for exactly the threads a test allows, so that
+    a spawn starts that many and is refused the next, as a process at its
+    memory or thread limit refuses one (`pthread_create`'s EAGAIN).
+
+    For a forked child of a Linux test: the limit is the process's from
+    `allow` on. The room is address space (RLIMIT_AS): a new thread's stack
+    is a mapping of its own, so a limit of what is mapped now, plus N
+    stacks and half of one, starts N threads and refuses the N+1th, root
+    included. Two things would spoil that count. glibc keeps the stacks of
+    the threads fork did not copy in a cache that a new thread takes from
+    without mapping anything, so `allow` starts and holds threads until one
+    needs a fresh mapping; and another thread mapping memory meanwhile,
+    which a forked child has none of.
+
+    It was RLIMIT_NPROC, which counts every thread the user owns on the
+    machine: on a CI runner, whose agent runs as the same user, the
+    agent's threads took places or gave them back, and beside a churning
+    neighbour 4 runs of 8 started the wrong count.
     """
 
-    comptime MOST = 8192
+    comptime MOST = 512
 
     var _tids: Int
     var _permits: Int
     var held: Int
-    """How many threads hold a place."""
+    """How many threads `allow` holds, the last of them on a fresh stack."""
 
     def __init__(out self):
         self._tids = external_call["malloc", Int, Int](8 * Self.MOST)
@@ -148,40 +205,34 @@ struct ThreadLimit(Movable):
         atomic_at(self._permits)[].store(0)
         self.held = 0
 
-    def fill(mut self) raises:
-        var body = _waits_for_a_permit
-        var body_addr = Pointer(to=body).unsafe_bitcast[Int]()[]
-        var limit = 64
-        while True:
-            if not _set_soft_limit(_RLIMIT_NPROC, limit):
-                raise Error("setrlimit(RLIMIT_NPROC) failed")
-            var refused = False
-            while self.held < Self.MOST:
+    def allow(mut self, places: Int) raises:
+        """Leave room for `places` more threads, and none past them."""
+        comptime if CompilationTarget.is_linux():
+            var stack = _default_stack_bytes()
+            var body = _waits_for_a_permit
+            var body_addr = Pointer(to=body).unsafe_bitcast[Int]()[]
+            while True:
+                if self.held == Self.MOST:
+                    raise Error("none of ", Self.MOST, " threads needed a fresh stack")
+                var before = _mapped_bytes()
                 var rc = external_call["pthread_create", c_int, Int, Int, Int, Int](
                     self._tids + self.held * 8, 0, body_addr, self._permits
                 )
                 if rc != c_int(0):
-                    refused = True
-                    break
+                    raise Error("pthread_create failed under no limit: ", Int(rc))
                 self.held += 1
-            if not refused:
-                raise Error("no thread limit refused one of ", Self.MOST, " threads")
-            if self.held > 0:
-                return
-            limit *= 2
-            if limit > 65536:
-                raise Error("no thread limit up to 65536 let a thread start")
-
-    def free(mut self, places: Int):
-        """Let `places` threads leave, and wait for the kernel to count
-        them out."""
-        _ = atomic_at(self._permits)[].fetch_add(Int64(places))
-        while atomic_at(self._permits)[].load() > 0:
-            _ = external_call["usleep", c_int, c_int](c_int(1000))
-        _ = external_call["usleep", c_int, c_int](c_int(200_000))
+                if _mapped_bytes() - before >= stack:
+                    break
+            if not _set_soft_limit(
+                _RLIMIT_AS, _mapped_bytes() + places * stack + stack // 2
+            ):
+                raise Error("setrlimit(RLIMIT_AS) failed")
+        else:
+            raise Error("ThreadLimit needs Linux: macOS does not enforce RLIMIT_AS")
 
     def release(mut self):
-        """Let every thread leave, and join them all."""
+        """Lift the limit, let every held thread leave, and join them."""
+        _ = _lift_soft_limit(_RLIMIT_AS)
         _ = atomic_at(self._permits)[].fetch_add(Int64(Self.MOST))
         for i in range(self.held):
             _ = external_call["pthread_join", c_int, Int, Int](
@@ -189,3 +240,39 @@ struct ThreadLimit(Movable):
             )
         self.held = 0
 
+
+def status_within(pid: Int, timeout_ns: Int) raises -> Int:
+    """A child's `waitpid` status once it ends, or, if it has not ended
+    within `timeout_ns`, a raise naming each of its threads' state and
+    kernel wait channel, after it is killed. A child a test forks and then
+    waits for unbounded is a hung job when it sticks; this is a failure
+    that says where it stuck."""
+    var status = unsafe_alloc[c_int](count=1)
+    var deadline = perf_counter_ns() + timeout_ns
+    while True:
+        var got = _waitpid(c_int(pid), status, c_int(WNOHANG))
+        if Int(got) == pid:
+            var value = Int(status[unsafe_offset=0])
+            status.unsafe_free()
+            return value
+        if Int(got) < 0 and get_errno() != ErrNo.EINTR:
+            status.unsafe_free()
+            raise Error("waitpid failed for child ", pid, ": errno ", get_errno())
+        if perf_counter_ns() > deadline:
+            break
+        _ = external_call["usleep", c_int, c_int](c_int(10_000))
+    var report = String("the child ", pid, " did not end within ", timeout_ns // 1_000_000, " ms; its threads:")
+    var base = String("/proc/", pid, "/task")
+    try:
+        for tid in listdir(base):
+            var stat = open(base + "/" + tid + "/stat", "r").read()
+            var wchan = open(base + "/" + tid + "/wchan", "r").read()
+            var close = stat.rfind(")")
+            var state = String(unsafe_from_utf8=stat.as_bytes()[close + 2 : close + 3]) if close >= 0 else String("?")
+            report += String(" ", tid, ":", state, ":", wchan)
+    except e:
+        report += String(" (unreadable: ", e, ")")
+    _ = kill_process(pid, SIGKILL)
+    _ = _waitpid(c_int(pid), status, c_int(0))
+    status.unsafe_free()
+    raise Error(report)

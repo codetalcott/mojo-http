@@ -374,7 +374,7 @@ jobs:
       # invisible on macOS -- closing the submit channel wakes a blocked recv
       # there and does not on Linux (OffloadPool.stop's documented lesson) --
       # and so are the rules of a spawn the thread limit cuts short (E46),
-      # since macOS counts no threads against RLIMIT_NPROC.
+      # since macOS does not enforce the address-space limit its test sets.
       - name: Sabotage the Mojo pool's rules (Linux observes every one)
         if: matrix.os == 'ubuntu-latest'
         run: uv run poe sabotage-pool

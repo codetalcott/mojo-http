@@ -30,8 +30,8 @@ TEST = Path("packages/m0-http/test/test_mojo_pool.mojo")
 # `linux_only` marks a rule whose breakage is INVISIBLE on macOS, so the suite
 # genuinely cannot catch it here and reporting it as an uncovered gap would be
 # noise. The three rules of a spawn the thread limit cuts short (SPEC E46) are
-# among them: macOS counts no threads against RLIMIT_NPROC, so the test that
-# holds them asserts on Linux, as a user that is not root. The other is not a
+# among them: macOS does not enforce the address-space limit (RLIMIT_AS) the
+# test that holds them sets, so it asserts on Linux only. The other is not a
 # weakness in the test either: closing
 # lane 0's write end wakes a blocked `recv` on macOS and does not on Linux
 # (`OffloadPool.stop`'s docstring, which records the 20-minute CI timeout that
