@@ -30,6 +30,10 @@ default is listed under **Behaviour changes**
   branding, on every application the Mojo host serves; it reads
   `m0_server: listening on http://…`. `Ready to accept connections...`
   follows it as before. m0serve prints its own line and is unchanged.
+- **The README says when to use flare instead.** For a Mojo service that
+  needs TLS, HTTP/2 or HTTP/3 in the server, or an HTTP client, it points
+  to [flare](https://github.com/ehsanmok/flare); it names mojo-http for a
+  Python application and for live pages whose streams reach every worker.
 
 ### Fixed
 
