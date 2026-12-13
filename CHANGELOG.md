@@ -13,6 +13,21 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
+### Fixed
+
+- **The route registered first answers a path, on the loop and off it**
+  (SPEC N63).
+  - An `on_loop` `GET /items/:id` registered after `GET /items/new` answered
+    `/items/new` itself on the Mojo host's loop, though `dispatch` answered
+    it with `/items/new`'s view. And a stateless `add_loop` route lost in
+    `dispatch`, which is how `m0serve` answers it, to a capturing route
+    registered after it.
+  - `answer_on_loop` now declines a path whose first registered route is not
+    on the loop, and `dispatch` answers a stateless route registered before
+    its match. A route registered for HEAD still beats a GET's twin.
+  - `MatchResult` gains `head_by_get`, true where a HEAD was answered by the
+    route a GET would reach.
+
 ## [1.19.0] — 2026-12-08
 
 The third release on the two-weekly train ([Releases](docs/RELEASES.md)),

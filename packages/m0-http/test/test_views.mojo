@@ -585,6 +585,60 @@ def test_an_on_loop_route_needs_the_state_to_answer_early() raises:
     assert_equal(_body(v.dispatch(_req(String("GET"), String("/stats")), st)), "<p>index 0</p>")
 
 
+def test_registration_order_decides_the_match_on_the_loop_and_off_it() raises:
+    """The route registered first answers, whichever host asks: an
+    `on_loop` `/items/:id` added after `/items/new` must not capture `new`
+    on the loop when `dispatch` would not, and a stateless `add_loop`
+    route added before a capturing one must win in `dispatch` as it does
+    in `before_request`. A loop that would answer out of turn declines,
+    and `dispatch` answers the earlier route.
+
+    covers: N63
+    """
+    var v = Views[Counter]()
+    v.add_read(String("GET"), String("/items/new"), _index)
+    v.add_read(String("GET"), String("/items/:id"), _detail, on_loop=True)
+    var st = Counter()
+    assert_false(
+        v.answer_on_loop(_req(String("GET"), String("/items/new")), st),
+        "the on-loop /items/:id answered /items/new, registered before it",
+    )
+    assert_false(v.answer_on_loop(_req(String("HEAD"), String("/items/new")), st))
+    assert_equal(_body(v.dispatch(_req(String("GET"), String("/items/new")), st)), "<p>index 0</p>")
+    var later = v.answer_on_loop(_req(String("GET"), String("/items/42")), st)
+    assert_true(later, "the on-loop route stopped answering its own paths")
+    assert_equal(_body(later.value()), "<p>id 42</p>")
+
+    # A stateless loop route registered FIRST wins in dispatch too.
+    var w = Views[Counter]()
+    w.add_loop(String("GET"), String("/health"), _health)
+    w.add_read(String("GET"), String("/:page"), _detail)
+    assert_true(w.answer_on_loop(_req(String("GET"), String("/health"))))
+    assert_equal(
+        _body(w.dispatch(_req(String("GET"), String("/health")), st)),
+        '{"ok":true}',
+        "dispatch answered /health with /:page, registered after it",
+    )
+    assert_equal(_body(w.dispatch(_req(String("GET"), String("/about")), st)), "<p>id about</p>")
+
+    # Registered AFTER a capturing route, it is that route's path: both
+    # `answer_on_loop`s decline, and dispatch answers the capture.
+    var x = Views[Counter]()
+    x.add_read(String("GET"), String("/:page"), _detail)
+    x.add_loop(String("GET"), String("/health"), _health)
+    assert_false(x.answer_on_loop(_req(String("GET"), String("/health"))))
+    assert_false(x.answer_on_loop(_req(String("GET"), String("/health")), st))
+    assert_equal(_body(x.dispatch(_req(String("GET"), String("/health")), st)), "<p>id health</p>")
+
+    # The router's one exception holds across the two tables: a route
+    # registered for HEAD itself beats an earlier GET's twin.
+    var y = Views[Counter]()
+    y.add_read(String("GET"), String("/:page"), _detail)
+    y.add_loop(String("HEAD"), String("/health"), _health)
+    assert_true(y.answer_on_loop(_req(String("HEAD"), String("/health"))))
+    assert_equal(_body(y.dispatch(_req(String("HEAD"), String("/health")), st)), '{"ok":true}')
+
+
 def test_a_raising_on_loop_view_is_500_not_a_crash() raises:
     """`before_request` is non-raising, so the loop answers 500 for it."""
     var v = _table()
