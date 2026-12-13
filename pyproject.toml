@@ -5420,9 +5420,25 @@ cut 2 hold.log M0_GRANT_KEY=smoke-key-0123456789abcdef0123456789abcdef \
 [ "$rc" = 78 ] || fail "the hold mounts' pool cut at 0 of 2 threads: exit $rc, want 78"
 refused "the hold mounts' pool could not start: 0 of 2 pool threads started"
 echo "the hold mounts' pool cut at 0 of 2: refused with 78"
+echo "smoke-pool-refusal OK (phase 1: prefork)"
+
+# Phase 2: under --threads N, which needs free-threaded CPython, so it runs
+# in py-canary (weekly). Each loop starts its own pool on its own thread; a
+# pool the system refuses ends the process with 78, where through 1.19.0
+# that loop ended alone and the server served a loop short. This mode
+# prints its banner before its loops start, so here the refusal follows it.
+# Both loops start after the bind, then each loop's pool: two allowed is
+# the loops and no pool thread.
+gil_off=$(python3 -c 'import sys; print(int(not getattr(sys, "_is_gil_enabled", lambda: True)()))')
+if [ "$gil_off" = "1" ]; then
+  cut 2 threads.log "$srv" $SPEC --threads 2 --blocking-threads 2
+  [ "$rc" = 78 ] || fail "a loop's pool cut short under --threads 2: exit $rc, want 78"
+  grep -q 'm0serve: thread.*: the WSGI handler pool could not start: 0 of 2 pool threads started' "$log" \
+    || fail 'the refusal under --threads did not name the loop, the pool and its count'
+  echo "smoke-pool-refusal OK (phase 2: a loop's pool under --threads 2, refused with 78)"
+fi
 
 python3 scripts/emit.py --covers E46 --task smoke-pool-refusal
-echo "smoke-pool-refusal OK"
 """
 
 [tool.poe.tasks.smoke-flask]
@@ -11317,6 +11333,16 @@ echo "E smoke-reload (1 worker, 2 workers, and --reload in front of --threads): 
 phase=F-smoke-blocking-threads
 run poe smoke-blocking-threads || { echo "PY-CANARY: FAIL($phase): the blocking-threads pool (see py-canary.log)"; exit 1; }
 echo "F smoke-blocking-threads ($(grep -o 'threads+pool: .*' py-canary.log | tail -1)): OK" >> "$report"
+
+# F2: a pool the system will not start (SPEC E46). Phase 1 of
+# smoke-pool-refusal runs on every CI machine; phase 2, a loop's pool cut
+# short under --threads 2, only where the loops can run, which is here.
+phase=F2-smoke-pool-refusal
+run poe smoke-pool-refusal || { echo "PY-CANARY: FAIL($phase): a pool the system will not start (see py-canary.log)"; exit 1; }
+# Anchored: poe echoes the task's script into the log, this line among it.
+grep -q '^smoke-pool-refusal OK (phase 2' py-canary.log \
+  || { echo "PY-CANARY: FAIL($phase): phase 2 did not run under --threads (see py-canary.log)"; exit 1; }
+echo "F2 smoke-pool-refusal (prefork, and a loop's pool under --threads 2): OK" >> "$report"
 
 # G: mounts under --threads (SPEC M23). Only here, because only here are the
 # loops real: CI's GIL-enabled legs check the refusal and nothing else. Two

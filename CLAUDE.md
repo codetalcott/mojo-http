@@ -1033,7 +1033,10 @@ and starts nothing, and **exits with the code `m0serve` would exit with for
 the same arguments**, held by `smoke-doctor`, which runs both and compares.
 Both read one ordered list (`m0_wsgi.checks`: the flags before the bind, the
 interpreter's under `--threads`, the application after the import), so add a
-refusal THERE, never beside it.
+refusal THERE, never beside it. The one exception is a pool the system will
+not start (SPEC E46): only starting its threads finds the limit, so m0serve
+refuses it with 78 where the spawn fails (`PoolThreads.refused`), and the
+doctor cannot see it.
 
 ## Mojo 1.2 patterns
 

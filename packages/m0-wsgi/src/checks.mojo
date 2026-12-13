@@ -24,6 +24,12 @@ Three points in `main` evaluate them, because three things happen between:
 The doctor evaluates all three in the same order, which is the order its
 report lists them in.
 
+One refusal is not on the list, and cannot be: a pool the system will not
+start every thread of (a process or thread limit; SPEC E46). Only starting
+the threads finds the limit, so `main` refuses it with `EXIT_CONFIG` where
+the spawn fails (`PoolThreads.refused`, `pool_refusal`), and the doctor,
+which starts nothing, reports that configuration as healthy.
+
 The lists are pure functions of `ServeOptions` and of facts the caller
 gathers (`CheckFacts`, the interpreter report, the import's outcome), so
 `test_checks.mojo` pins the order and every code with no interpreter, no
