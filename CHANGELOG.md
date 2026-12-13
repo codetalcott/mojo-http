@@ -13,6 +13,16 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
+### Added
+
+- m0serve's listen backlog is a setting: `--backlog N` or `M0_BACKLOG`, 1
+  to 65535, asks the kernel for an accept queue of N, which it still holds
+  to its own `somaxconn`. Unset, the listener asks for the system's limit,
+  as it always has, so a restart's waiting clients queue as before.
+  `--doctor` reports it as `server.backlog`. A shorter queue bounds how
+  long a connection waits unseen behind an overloaded server
+  ([RUNNING](docs/RUNNING.md), SPEC C28).
+
 ## [1.19.0] — 2026-12-08
 
 The third release on the two-weekly train ([Releases](docs/RELEASES.md)),

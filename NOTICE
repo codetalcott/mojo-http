@@ -1488,6 +1488,8 @@ lightbug_http, as the package m0_server
         asks for a backlog of `SOMAXCONN`, new in c/socket.mojo (128 on
         macOS, 4096 on Linux), where it asked for 128, which overflowed
         Linux's accept queue under a burst (review record LF19).
+        Since 2026-12-13 `ListenConfig` takes a `backlog`, `SOMAXCONN` by
+        default, which m0serve's `--backlog` sets (SPEC C28).
 
       - offload.mojo (2026-10-08): a pool thread parking on its own wake
         channel looks at its lane socket once more after announcing the

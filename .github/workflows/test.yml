@@ -851,6 +851,12 @@ jobs:
       # notices when the two, or the list, drift.
       - name: Smoke test --doctor against the server's own exit codes
         run: uv run poe smoke-doctor
+      # The backlog asked for is the listener's: on Linux its limit read
+      # back from outside (ss) for the default, the flag, the variable and
+      # the flag over the variable; on both legs the doctor and the usage
+      # error (SPEC C28).
+      - name: Smoke test the listen backlog setting
+        run: uv run poe smoke-backlog
       - name: Smoke test the hello server
         run: uv run poe smoke-hello
       # Both stop paths: SIGTERM draining a single process, and a SIGTERM aimed

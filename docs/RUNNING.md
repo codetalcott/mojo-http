@@ -372,6 +372,14 @@ has the Flask version of the whole thing.
   a client that retries is served. Measured with a one-second import:
   6000 at once on Linux were all answered, and of 1000 on macOS 873 were
   reset ([Capabilities](SPEC.md), C12).
+- `--backlog N` (or `M0_BACKLOG`) asks for a shorter accept queue, 1 to
+  65535; the kernel still holds it to its own limit. Unset, the server
+  asks for the system's, as above. A shorter queue bounds how long a
+  connection waits unseen when the server is behind: past the limit,
+  Linux leaves a new client to retry and macOS resets it, where a long
+  queue would hold it until the client's own timeout had passed.
+  `--doctor` reports it as `server.backlog` ([Capabilities](SPEC.md),
+  C28).
 - **The server raises its own open-file limit** to what its connections
   need (each loop's count, twice on Linux, where a stream's heartbeat
   timer is a descriptor of its own; what the server holds itself; and 256) before
@@ -448,7 +456,7 @@ has the Flask version of the whole thing.
 These flags have an `M0_*` variable: `--host`, `--port`, `--workers`,
 `--threads`, `--blocking-threads`, `--access-log`, `--qos`,
 `--spawn-workers`, `--max-body`, `--body-timeout`, `--max-connections`,
-`--replay-frames`, `--max-keepalive-requests`, `--ws-origin` and
+`--backlog`, `--replay-frames`, `--max-keepalive-requests`, `--ws-origin` and
 `--pg-listen`, each named in `--help`. These variables have no flag:
 `M0_SSE_HEARTBEAT_MS`, `M0_SSE_FLUSH_MS`, `M0_STREAM_KEEPALIVE_S`,
 `M0_THREAD_HEADER`, `M0_INVERTED`, `M0_GRANT_KEY`, `M0_GRANT_KEY_PREV` and

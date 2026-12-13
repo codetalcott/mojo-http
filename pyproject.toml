@@ -4029,6 +4029,50 @@ echo "smoke-accept-batch OK"
 python3 scripts/emit.py --covers C8 --task smoke-accept-batch
 """
 
+[tool.poe.tasks.smoke-backlog]
+help = "--backlog and M0_BACKLOG reach m0serve's listener: on Linux its accept-queue limit, read from outside, is the one asked for, the system's by default; on both legs --doctor reports it and a value that is not one is a usage error (SPEC C28, C12)"
+deps = ["build-serve"]
+shell = """
+. scripts/smoke/lib.sh
+srv=bin/m0serve
+# Served, the listener's limit read back by `ss` (its Send-Q): unset, the
+# flag, the variable, the flag over the variable. Linux only: macOS's
+# `netstat -Lan` reads it, but lists no listener at all to a process `uv`
+# started, which every task is (measured on macOS 27.2, 2026-12-13).
+check() {
+  want=$1; shift
+  port=$(free_port)
+  spawn backlog.log "$@" $srv bareapp.wsgi --app-dir apps/wsgi_bare --port $port \
+    --health-path /health $BACKLOG_FLAG
+  wait_ready http://127.0.0.1:$port/health $pid
+  got=$(ss -ltnH "sport = :$port" | awk '{print $3; exit}')
+  [ "$got" = "$want" ] || fail "$label: the listener's limit is '$got', wanted $want"
+  stop $pid || fail "$label: the server did not stop cleanly"
+  echo "$label: the listener's limit is $got"
+}
+if [ "$(uname)" = Linux ]; then
+  system=$(cat /proc/sys/net/core/somaxconn)
+  default=$((system < 4096 ? system : 4096))
+  label=default BACKLOG_FLAG= check $default env
+  label='--backlog 64' BACKLOG_FLAG='--backlog 64' check 64 env
+  label='M0_BACKLOG=96' BACKLOG_FLAG= check 96 env M0_BACKLOG=96
+  label='--backlog 48 over M0_BACKLOG=96' BACKLOG_FLAG='--backlog 48' check 48 env M0_BACKLOG=96
+else
+  echo "the listener's limit is read on Linux only"
+fi
+# The doctor reports what the listener asks for.
+asked=$($srv bareapp.wsgi --app-dir apps/wsgi_bare --backlog 64 --doctor | tail -n 1 \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["server"]["backlog"])')
+[ "$asked" = "64" ] || fail "--doctor reports a backlog of '$asked' for --backlog 64"
+# A value that is not a backlog is a usage error, named.
+code=0
+$srv bareapp.wsgi --app-dir apps/wsgi_bare --backlog 0 > "$SMOKE_DIR/refused.log" 2>&1 || code=$?
+[ "$code" = "2" ] || fail "--backlog 0 exited $code, wanted 2"
+grep -q -- '--backlog must be a whole number' "$SMOKE_DIR/refused.log" || fail '--backlog 0 was refused without naming the flag'
+echo "smoke-backlog OK"
+python3 scripts/emit.py --covers C28 --task smoke-backlog
+"""
+
 [tool.poe.tasks.smoke-doctor]
 help = "--doctor reports valid JSON and exits with the code the server itself would use"
 deps = ["build-serve"]
