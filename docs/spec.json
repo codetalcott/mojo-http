@@ -1341,7 +1341,7 @@
       "id": "F25",
       "section": "F",
       "category": "F. Observability",
-      "capability": "The listening line `ListenConfig.listen` prints, a Mojo host application's startup line, names the address the listener is bound to: asked for port 0, it names the port the kernel chose",
+      "capability": "The listening line `ListenConfig.listen` prints, a Mojo host application's startup line, names this server and the address the listener is bound to, `m0_server: listening on http://\u2026`, never the archived upstream: asked for port 0, it names the port the kernel chose",
       "status": "verified",
       "evidence": "`test_ipv6.mojo:test_the_banner_names_the_port_bound` (every PR) \u2014 read from a pipe standing in for stdout, for `127.0.0.1:0` and `[::1]:0`. It named the port it was asked for, `http://127.0.0.1:0`, a port nothing can connect to; reached by a port of 0 an application passes `Server.listen_and_serve` or `ListenConfig.listen` itself, such as one not on the Mojo host (review record LF47); m0serve and the Mojo host refuse a port of 0 (LF56)"
     },
