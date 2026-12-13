@@ -72,7 +72,7 @@ from .checks import (
 )
 from .blocking_pool import BlockingPool, JOIN_TIMEOUT_NS
 from .asgi_executor import AsgiExecutor, serve_inverted
-from .offload_threads import OffloadThreads, wire_offload, join_offload
+from .offload_threads import OffloadThreads, wire_offload, join_offload, pool_refusal
 from .cli import (
     ServeOptions,
     parse_args,

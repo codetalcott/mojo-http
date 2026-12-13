@@ -57,6 +57,11 @@ struct OffloadThreads(Movable):
     """A stop arrived while an executor's lifespan startup ran, and
     `wire_offload` returned without starting anything after it: the caller
     leaves without serving."""
+    var refusal: String
+    """What the WSGI handler pool's start raised when the system would not
+    start one of its threads (`BlockingPool.refused`, SPEC E46), or empty.
+    The caller refuses the configuration with it (`pool_refusal`, exit 78);
+    the threads that did start are left to that exit."""
 
     def __init__(out self):
         """Nothing wired: a loop that calls the application itself."""
@@ -66,6 +71,7 @@ struct OffloadThreads(Movable):
         self.hold_pool = MojoPool(0)
         self.run_executor = False
         self.stopped_in_startup = False
+        self.refusal = String()
 
     def __init__(
         out self,
@@ -75,6 +81,7 @@ struct OffloadThreads(Movable):
         var hold_pool: MojoPool,
         run_executor: Bool,
         stopped_in_startup: Bool = False,
+        var refusal: String = String(),
     ):
         """What `wire_offload` built. The threads it started hold heap
         blocks and the pool's address, never these values', so they move."""
@@ -84,6 +91,24 @@ struct OffloadThreads(Movable):
         self.hold_pool = hold_pool^
         self.run_executor = run_executor
         self.stopped_in_startup = stopped_in_startup
+        self.refusal = refusal^
+
+
+def pool_refusal(pool: String, error: String) -> String:
+    """The line, after its `m0serve: ` prefix, that refuses a configuration
+    whose `pool` the system would not start every thread of (SPEC E46):
+    `error` is what the start raised, naming how many started.
+
+    Exit 78 with it, never 1: the application is not at fault, and exit 1
+    is what a supervisor respawns, into the same limit, until its breaker
+    trips. Through 1.19.0 the WSGI pool's refusal read as "could not load"
+    the application.
+    """
+    return (
+        pool + " could not start: " + error + ". The system refused a"
+        " thread: lower --blocking-threads, or raise the limit on threads"
+        " (ulimit -u; a container's pids limit)"
+    )
 
 
 def wire_offload[T: ThreadHandler](
@@ -114,7 +139,10 @@ def wire_offload[T: ThreadHandler](
     included (`AsgiExecutor.wait_ready`), and raises if one ended first:
     the caller says it serves only after this. A stop on `shutdown_fd`
     (the loop's, armed already) during that wait returns at once with
-    `stopped_in_startup` set and nothing else started. Called attached.
+    `stopped_in_startup` set and nothing else started. A WSGI pool the
+    system would not start every thread of returns with `refusal` set,
+    not a raise, so the caller can refuse it as a configuration (SPEC
+    E46). Called attached.
     """
     # The loop's handler needs the pool for one thing: a chunk frame its
     # outbox has to refuse must abort the stream rather than vanish. See
@@ -203,7 +231,15 @@ def wire_offload[T: ThreadHandler](
                 handler.set_ws_pool_notify(-1, pool.submit_write_fd(-1))
             for wl in range(len(wsgi_ln)):
                 handler.set_ws_pool_notify(wsgi_ln[wl], pool.submit_write_fd(wsgi_ln[wl]))
-        handler_pool.start[T](pool.addr(), user, wsgi_ln^, qos=opts.qos)
+        try:
+            handler_pool.start[T](pool.addr(), user, wsgi_ln^, qos=opts.qos)
+        except e:
+            if not handler_pool.refused():
+                raise e^
+            return OffloadThreads(
+                executors^, handler_pool^, mojo_pool^, hold_pool^,
+                run_executor, refusal=String(e),
+            )
     return OffloadThreads(
         executors^, handler_pool^, mojo_pool^, hold_pool^, run_executor
     )

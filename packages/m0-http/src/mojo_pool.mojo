@@ -226,6 +226,10 @@ struct PoolThreads(Movable):
     var started: Bool
     """Some thread was started: every one, or those a refused `spawn` had
     started before its refusal (`_spawned`)."""
+    var refused: Bool
+    """The system would not start a thread `spawn` asked for: what it raised
+    is a refusal of the configuration (SPEC E46), which a caller tells
+    from every other raise by this, never by the message."""
     var _spawned: Int
     """How many threads `spawn` started, in index order: `count`, or fewer
     after a refusal. `stop_and_join` pills and joins exactly these."""
@@ -239,6 +243,7 @@ struct PoolThreads(Movable):
         self.count = count
         self.stragglers = 0
         self.started = False
+        self.refused = False
         self._spawned = 0
         self._pool_addr = 0
         self._set = ThreadSet(count)
@@ -297,12 +302,14 @@ struct PoolThreads(Movable):
         taken off their lanes, as `leave_pool` would have, and those
         already running are `stop_and_join`'s to pill and join. Without
         that a caller had nothing to stop them with, and a lane counted
-        threads that did not exist as busy for good.
+        threads that did not exist as busy for good. `refused` says so after
+        the raise.
         """
         for i in range(self.count):
             try:
                 self._set.spawn(i, body_addr)
             except e:
+                self.refused = True
                 self._never_started(i)
                 raise Error(
                     i, " of ", self.count, " pool threads started, then: ", e
@@ -427,6 +434,11 @@ struct MojoPool(Movable):
         var body = _pool_body[T]
         self._threads.deal(pool_addr, user, lanes)
         self._threads.spawn(Pointer(to=body).unsafe_bitcast[Int]()[])
+
+    def refused(self) -> Bool:
+        """`start` raised because the system would not start a thread
+        (`PoolThreads.refused`, SPEC E46), not for any other reason."""
+        return self._threads.refused
 
     def wait_ready(self, timeout_ns: Int) raises -> Int:
         """How many threads have NOT built their handler within `timeout_ns`.

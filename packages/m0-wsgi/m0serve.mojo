@@ -59,7 +59,7 @@ from std.sys.arg import argv
 from std.sys.info import CompilationTarget
 
 from m0_server import Server, HTTPRequest, HTTPResponse
-from m0_http import PoolContext, PoolHandler
+from m0_http import MojoPool, PoolContext, PoolHandler
 from m0_http import request_qos_class, QOS_CLASS_USER_INTERACTIVE
 from m0_http import Mount, Views, reply
 from m0_http import GrantKeys, verify_grant
@@ -110,7 +110,9 @@ from m0_wsgi import (
     ServeCheck, CheckFacts, flag_checks, interpreter_checks, app_checks,
     first_refusal, refuse_first, add_checks, pg_listen_needs_libpq,
     startup_descriptors_bound, OffloadThreads, wire_offload, join_offload,
+    pool_refusal,
     M0SERVE_VERSION, prepend_to_path, DEFAULT_PORT, EXIT_USAGE, EXIT_STARTUP,
+    EXIT_CONFIG,
     DEFAULT_CHANNEL, PgListener,
 )
 
@@ -217,6 +219,20 @@ struct HoldMount(PoolHandler):
 
     def shutdown(mut self):
         pass
+
+
+def _start_compiled_pool[T: PoolHandler](
+    mut threads: MojoPool, pool_addr: Int, var lanes: List[Int], name: String
+) raises:
+    """Start a compiled mount kind's pool, or refuse the configuration with
+    78 when the system will not start every one of its threads (SPEC E46),
+    as the WSGI pool's is refused."""
+    try:
+        threads.start[T](pool_addr, user=0, lanes=lanes^)
+    except e:
+        if not threads.refused():
+            raise e^
+        _fail(pool_refusal(name, String(e)), EXIT_CONFIG)
 
 
 def _fail(message: String, code: Int):
@@ -1366,8 +1382,11 @@ def _serve_offloaded(
     builds its application and runs its lifespan startup on its own
     thread, and the banner is the ready signal. A startup that failed
     exits 1 before it, as a pool's does in `main`; a stop that arrived
-    first exits 0, since nothing was accepted yet. The inversion prints
-    it from `serve_inverted`, after its own build.
+    first exits 0, since nothing was accepted yet. A pool the system
+    would not start every thread of -- the WSGI pool or a compiled
+    mount's -- exits 78 before it (SPEC E46): every pool starts before
+    the banner. The inversion prints it from `serve_inverted`, after its
+    own build.
     """
     # A lone executor takes as many requests as the loop has connections
     # (SPEC L43): every one of them may be awaiting at once. A mount set,
@@ -1433,7 +1452,9 @@ def _serve_offloaded(
         print("m0serve: stopped before the application was ready", file=stderr)
         process_exit(0)
         return
-    print(banner, flush=True)
+    if threads.refusal:
+        _fail(pool_refusal("the WSGI handler pool", threads.refusal), EXIT_CONFIG)
+        return
     # The compiled mounts' workers, sized and reserved by `wire_offload`.
     # They are started like the WSGI pool and are unlike it in the one way
     # that matters: `MojoPool`'s body has no attach/detach bracket, because
@@ -1441,15 +1462,19 @@ def _serve_offloaded(
     # touches the interpreter, which is what lets this mount answer while
     # every Python thread is behind the GIL. Two `MojoPool`s rather than one
     # because `start[T]` is generic over the handler, and each lane is dealt
-    # only its own kind.
+    # only its own kind. Before the banner, which says the server is ready:
+    # they used to start after it, so a refusal followed the ready line.
     if threads.mojo_pool.count > 0:
-        threads.mojo_pool.start[MojoMount](
-            pool.addr(), user=0, lanes=mojo_lanes(opts)
+        _start_compiled_pool[MojoMount](
+            threads.mojo_pool, pool.addr(), mojo_lanes(opts),
+            "the Mojo mounts' pool",
         )
     if threads.hold_pool.count > 0:
-        threads.hold_pool.start[HoldMount](
-            pool.addr(), user=0, lanes=hold_lanes(opts)
+        _start_compiled_pool[HoldMount](
+            threads.hold_pool, pool.addr(), hold_lanes(opts),
+            "the hold mounts' pool",
         )
+    print(banner, flush=True)
 
     var stream_bus_fd = pool.stream_chunk_read if pool.chunk_active() else -1
 
