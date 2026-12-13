@@ -10,6 +10,8 @@ forking, loading the application — which `smoke-serve` pins.
 from std.os import setenv
 from std.testing import assert_equal, assert_false, assert_true, TestSuite
 
+from m0_server.c.socket import SOMAXCONN
+
 from src.cli import (
     DEFAULT_REPLAY_FRAMES,
     slots_full_notice,
@@ -453,7 +455,7 @@ def _clear_env():
         String("M0_BODY_TIMEOUT"), String("M0_REPLAY_FRAMES"),
         String("M0_MAX_CONNECTIONS"), String("M0_THREAD_HEADER"),
         String("M0_WS_ORIGIN"), String("M0_RECLAIM"),
-        String("M0_EXECUTOR_INFLIGHT"),
+        String("M0_EXECUTOR_INFLIGHT"), String("M0_BACKLOG"),
     ]:
         _ = setenv(name, "", True)
 
@@ -1821,6 +1823,48 @@ def test_from_env_reads_max_connections_and_the_flag_wins() raises:
         junk.env_ignored[0],
         "ignoring M0_MAX_CONNECTIONS='lots', not a whole number of"
         " connections; using 1024",
+    )
+    _clear_env()
+
+
+def test_the_backlog_is_the_systems_unless_one_is_asked_for() raises:
+    """`--backlog` and `M0_BACKLOG` (SPEC C28): unset, the listener asks
+    for the platform's `SOMAXCONN` as it always did (C12); a count from 1
+    to 65535 is what it asks for, the flag over the variable; anything
+    else is a usage error on the command line and said and ignored in
+    the environment.
+
+    covers: C28
+    """
+    _clear_env()
+    var unset = _parse([String("m.wsgi")])
+    assert_equal(unset.backlog, -1)
+    assert_equal(unset.listen_backlog(), SOMAXCONN)
+    var set = _parse([String("m.wsgi"), String("--backlog"), String("128")])
+    assert_equal(set.listen_backlog(), 128)
+    assert_equal(_parse([String("m.wsgi"), String("--backlog"), String("65535")]).listen_backlog(), 65535)
+    for bad in [String("0"), String("-1"), String("65536"), String("many"), String("")]:
+        assert_true(
+            _fails([String("m.wsgi"), String("--backlog"), bad]),
+            "--backlog accepted '" + bad + "'",
+        )
+    _ = setenv("M0_BACKLOG", "512", True)
+    var seed = ServeOptions.from_env()
+    assert_equal(seed.listen_backlog(), 512)
+    assert_equal(len(seed.env_ignored), 0)
+    assert_equal(
+        parse_args([String("m.wsgi"), String("--backlog"), String("64")], seed).listen_backlog(),
+        64,
+    )
+    _ = setenv("M0_BACKLOG", "0", True)
+    var junk = ServeOptions.from_env()
+    assert_equal(junk.listen_backlog(), SOMAXCONN)
+    assert_equal(
+        junk.env_ignored[0],
+        String(
+            "ignoring M0_BACKLOG='0', not a whole number of connections from"
+            " 1 to 65535; using ", SOMAXCONN,
+        ),
     )
     _clear_env()
 

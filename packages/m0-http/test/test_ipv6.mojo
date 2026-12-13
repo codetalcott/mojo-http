@@ -643,13 +643,14 @@ def _banner_of(address: String) raises -> Tuple[String, Int]:
 def test_the_banner_names_the_port_bound() raises:
     """The listening banner names the port the listener is bound to, so a
     server asked for port 0 says which one the kernel chose (review record
-    LF47).
+    LF47), and the server that bound it: `m0_server: listening on`.
 
     It named the port it was asked for: `Lightbug is listening on
     http://127.0.0.1:0`, a port no client can connect to. Reached by an
     application that passes `Server.listen_and_serve` or
     `ListenConfig.listen` a port of 0 itself; m0serve and the Mojo host
-    refuse a port of 0 (LF56).
+    refuse a port of 0 (LF56). Until 1.20.0 every Mojo host application
+    printed the archived upstream's name in it.
 
     covers: F25
     """
@@ -660,9 +661,10 @@ def test_the_banner_names_the_port_bound() raises:
         assert_true(port > 0, "the listener is not bound")
         var host = String("[::1]") if address.startswith("[") else String("127.0.0.1")
         assert_true(
-            text.find("http://" + host + ":" + String(port) + "\n") != -1,
+            text.find("m0_server: listening on http://" + host + ":" + String(port) + "\n") != -1,
             String("the banner does not name the port bound (", port, "): ", repr(text)),
         )
+        assert_true(text.find("Lightbug") == -1, String("the banner names the upstream: ", repr(text)))
 
 
 def main() raises:

@@ -104,6 +104,14 @@ answers it ON THE LOOP with the loop instance's state before the request
 becomes a job. `add_loop` stays the stateless form. With no pool nothing
 changes: `before_request` answers it a hair earlier than `dispatch` would.
 
+Placement never changes which route answers. The loop's routes sit in a
+second router, so the two would disagree where both match a path -- an
+`on_loop` `/items/:id` registered after `/items/new` capturing `new` on the
+loop, or a stateless `/health` losing in `dispatch` to a `/:page` after it
+-- and registration order decides instead, as it does within one router:
+`answer_on_loop` declines a path whose first route is not on the loop, and
+`dispatch` answers a stateless route registered before its match.
+
 `m0serve` cannot honour the flag. Its loop handler is `WSGIHandler`, which
 holds no Mojo table, so a mounted table's loop routes -- `add_loop` and
 `on_loop` alike -- are answered on a pool thread by `dispatch`, bytes
@@ -171,7 +179,7 @@ from m0_server.service import HTTPService
 
 from .draft import Draft, Fields, text_control
 from .reply import empty, problem
-from .router import Mount, Router, _list_contains, reverse
+from .router import MatchResult, Mount, Router, _list_contains, reverse
 from .tools import MCP_PATH, Tool, answer_tools
 
 
@@ -271,6 +279,15 @@ struct Views[S: Movable]:
     `LoopView` in `_loops`), `LOOP_READ` or `LOOP_WRITE` (an `on_loop`
     route, whose view sits in `_reads`/`_writes` at `_loop_slot`)."""
     var _loop_slot: List[Int32]
+    var _loop_rank: List[Int32]
+    """Indexed by the LOOP router's handler id: where the route stands in
+    the main router's registration order. An `on_loop` route's is its own
+    id there; a stateless route's, which the main router does not hold, is
+    how many main routes were registered before it. `_registered_before`
+    compares a match of each table by it."""
+
+    var _tools_id: Int
+    """The main router's id for the tools route, -1 before the first tool."""
 
     var _not_found: Optional[Self.ReadView]
 
@@ -297,6 +314,8 @@ struct Views[S: Movable]:
         self._loops = List[Self.LoopView]()
         self._loop_kind = List[UInt8]()
         self._loop_slot = List[Int32]()
+        self._loop_rank = List[Int32]()
+        self._tools_id = -1
         self._not_found = None
         self._pool_routes = List[String]()
         self._tools = List[Tool]()
@@ -319,7 +338,7 @@ struct Views[S: Movable]:
         self._is_read.append(True)
         self._slot.append(Int32(len(self._reads)))
         if on_loop:
-            self._place_on_loop(method, pattern, LOOP_READ, len(self._reads))
+            self._place_on_loop(method, pattern, LOOP_READ, len(self._reads), len(self._is_read) - 1)
         else:
             self._pool_routes.append(method + " " + self.mount.join(pattern))
         self._reads.append(view)
@@ -342,7 +361,7 @@ struct Views[S: Movable]:
         self._is_read.append(False)
         self._slot.append(Int32(len(self._writes)))
         if on_loop:
-            self._place_on_loop(method, pattern, LOOP_WRITE, len(self._writes))
+            self._place_on_loop(method, pattern, LOOP_WRITE, len(self._writes), len(self._is_read) - 1)
         else:
             self._pool_routes.append(method + " " + self.mount.join(pattern))
         self._writes.append(view)
@@ -463,26 +482,45 @@ struct Views[S: Movable]:
             )
         if not tool.accept:
             raise Error("the tool `", tool.name, "` asks for nothing: `accept` names a media type")
-        var on_loop = self._loop_router.match(tool.method, tool.pattern).matched
+        var on_route = self._loop_router.match(tool.method, tool.pattern)
+        var on_loop = on_route.matched and not self._registered_before(
+            self._router.match(tool.method, tool.pattern), on_route
+        )
         if not on_loop and not self._router.match(tool.method, tool.pattern).matched:
             raise Error("the tool `", tool.name, "` needs a route first: ", tool.method, " ", tool.pattern)
         var path = self.mount.join(MCP_PATH)
         if len(self._tools) == 0:
             if self._router.match("POST", path).matched:
                 raise Error("tools are answered at POST ", path, ", which has a view")
-            self._router.add("POST", path, len(self._is_read))
+            self._tools_id = len(self._is_read)
+            self._router.add("POST", path, self._tools_id)
             self._is_read.append(False)
             self._slot.append(-1)
         if on_loop and not self._loop_router.match("POST", path).matched:
-            self._place_on_loop("POST", MCP_PATH, LOOP_TOOLS, -1)
+            self._place_on_loop("POST", MCP_PATH, LOOP_TOOLS, -1, self._tools_id)
         self._tools.append(tool^)
 
-    def _place_on_loop(mut self, method: String, pattern: String, kind: UInt8, slot: Int):
+    def _place_on_loop(
+        mut self, method: String, pattern: String, kind: UInt8, slot: Int, rank: Int
+    ):
         """Register the route in the loop router too, naming which table
-        and slot its view lives in."""
+        and slot its view lives in, and its place in registration order."""
         self._loop_router.add(method, self.mount.join(pattern), len(self._loop_kind))
         self._loop_kind.append(kind)
         self._loop_slot.append(Int32(slot))
+        self._loop_rank.append(Int32(rank))
+
+    def _registered_before(self, main: MatchResult, loop: MatchResult) -> Bool:
+        """Whether the main router's match was registered before the loop
+        router's, so that one table holding both would answer with it:
+        registration order decides, except that a route registered for HEAD
+        beats a GET's twin (`Router.match`). An `on_loop` route is in both
+        tables under one rank, so it is never before itself."""
+        if not main.matched:
+            return False
+        if main.head_by_get != loop.head_by_get:
+            return loop.head_by_get
+        return main.handler_id < Int(self._loop_rank[loop.handler_id])
 
     def pool_state_routes(self) -> List[String]:
         """The routes whose views get the state and are answered by
@@ -507,7 +545,7 @@ struct Views[S: Movable]:
         reason. Keep the body quick — it runs on the thread every other
         connection is waiting on.
         """
-        self._place_on_loop(method, pattern, LOOP_STATELESS, len(self._loops))
+        self._place_on_loop(method, pattern, LOOP_STATELESS, len(self._loops), len(self._is_read))
         self._loops.append(view)
 
     def answer_on_loop(self, req: HTTPRequest) -> Optional[HTTPResponse]:
@@ -516,12 +554,15 @@ struct Views[S: Movable]:
 
         A miss returns None and the request goes on to `dispatch` as usual,
         so a 404 here is never this table's to give. An `on_loop` route is
-        a miss here too -- it needs the state -- and `dispatch` answers it.
+        a miss here too -- it needs the state -- and `dispatch` answers it,
+        as it does a path whose first registered route is not on the loop.
         """
         if len(self._loop_kind) == 0:
             return None
         var m = self._loop_router.match(req.method, req.uri.path)
         if not m.matched or self._loop_kind[m.handler_id] != LOOP_STATELESS:
+            return None
+        if self._registered_before(self._router.match(req.method, req.uri.path), m):
             return None
         return self._loops[Int(self._loop_slot[m.handler_id])](req, m.params)
 
@@ -532,12 +573,16 @@ struct Views[S: Movable]:
         loop route's answer, stateless or `on_loop`, or nothing.
 
         Non-raising like the hook it serves: a view that raises here is
-        answered 500 and named in the log, as a raising `func` is.
+        answered 500 and named in the log, as a raising `func` is. A path
+        whose first registered route is not on the loop is a miss, and
+        `dispatch` answers it.
         """
         if len(self._loop_kind) == 0:
             return None
         var m = self._loop_router.match(req.method, req.uri.path)
         if not m.matched:
+            return None
+        if self._registered_before(self._router.match(req.method, req.uri.path), m):
             return None
         var kind = self._loop_kind[m.handler_id]
         var slot = Int(self._loop_slot[m.handler_id])
@@ -619,6 +664,17 @@ struct Views[S: Movable]:
         """
         var path = req.uri.path
         var m = self._router.match(req.method, path)
+
+        if m.matched and len(self._loops) > 0:
+            # A stateless loop route registered before the match answers in
+            # its place, as `answer_on_loop` would have.
+            var first = self._loop_router.match(req.method, path)
+            if (
+                first.matched
+                and self._loop_kind[first.handler_id] == LOOP_STATELESS
+                and not self._registered_before(m, first)
+            ):
+                return self._loops[Int(self._loop_slot[first.handler_id])](req, first.params)
 
         if m.matched:
             if (

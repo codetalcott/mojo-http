@@ -90,7 +90,10 @@ Without the bus a frame stays in its process.
 own instance.
 
 A `make` that raises, in a handler or a producer, ends the process with
-exit 78 and its message. It is not retried.
+exit 78 and its message. It is not retried. So does a pool thread the
+system will not start, at a process or thread limit: the line says how
+many of the pool's threads started, and those that did finish their
+`make` first.
 
 ## Execution modes
 
@@ -189,7 +192,8 @@ The host prints to stderr every line but `--help`, the doctor's report,
 the listening line and the access log, which are stdout's. Every 78 is
 said there, on lines that open with `host:`: a check's
 refusal is one line, what was found and then the fix in parentheses, and a
-`make` that raises is refused with its own error. The checks, in the order
+`make` that raises, or a pool thread that cannot start, is refused with
+its own error. The checks, in the order
 the host applies them:
 
 | check | refused when |

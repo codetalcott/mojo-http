@@ -62,7 +62,9 @@ wrong. In this order:
     thread, per request and named in the log, exactly as on a Mojo mount.
     The host WAITS for every thread to report its handler built before it
     serves, and a `make` that raises on a pool thread is the same 78 the
-    loop's gets -- never a server one thread short. No pool by default;
+    loop's gets -- never a server one thread short. So is a thread the
+    system will not start (a process or thread limit): those that did
+    start are stopped and joined first. No pool by default;
     `M0_BLOCKING_THREADS=0` is the same as unset.
 10. **Start the producer** on the tick owner (worker 0) alone, handed EVERY
     worker's bus channel through a `Publisher` that always sends to all of
@@ -1645,7 +1647,19 @@ def _start_pool[H: AppHandler](
     # `main`, as the producer may.
     var owned = unsafe_alloc[HostContext](count=1)
     owned.unsafe_write(ctx.copy())
-    threads.start[PoolLane[H]](pool.addr(), user=Int(owned))
+    try:
+        threads.start[PoolLane[H]](pool.addr(), user=Int(owned))
+    except e:
+        # The system would not start every thread (a process or thread
+        # limit). Those that started are stopped and joined, and this is a
+        # refusal like a `make` that raises: exit 1 would be respawned by
+        # the supervisor, into the same limit.
+        _ = threads.stop_and_join(pool, JOIN_TIMEOUT_NS)
+        print(
+            "host: " + String(e) + "; this configuration is refused",
+            file=stderr,
+        )
+        process_exit(EX_CONFIG)
     # Every thread has its handler, or one of them could not build it:
     # then this is the refusal the loop's own `make` gets, before the
     # server takes a connection, never a pool one thread short. Which

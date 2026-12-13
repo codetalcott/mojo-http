@@ -13,6 +13,52 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
+### Added
+
+- m0serve's listen backlog is a setting: `--backlog N` or `M0_BACKLOG`, 1
+  to 65535, asks the kernel for an accept queue of N, which it still holds
+  to its own `somaxconn`. Unset, the listener asks for the system's limit,
+  as it always has, so a restart's waiting clients queue as before.
+  `--doctor` reports it as `server.backlog`. A shorter queue bounds how
+  long a connection waits unseen behind an overloaded server
+  ([RUNNING](docs/RUNNING.md), SPEC C28).
+
+### Changed
+
+- **A Mojo application's listening line names this server** (SPEC F25).
+  It read `🔥🐝 Lightbug is listening on http://…`, the archived upstream's
+  branding, on every application the Mojo host serves; it reads
+  `m0_server: listening on http://…`. `Ready to accept connections...`
+  follows it as before. m0serve prints its own line and is unchanged.
+
+### Fixed
+
+- **The route registered first answers a path, on the loop and off it**
+  (SPEC N63).
+  - An `on_loop` `GET /items/:id` registered after `GET /items/new` answered
+    `/items/new` itself on the Mojo host's loop, though `dispatch` answered
+    it with `/items/new`'s view. And a stateless `add_loop` route lost in
+    `dispatch`, which is how `m0serve` answers it, to a capturing route
+    registered after it.
+  - `answer_on_loop` now declines a path whose first registered route is not
+    on the loop, and `dispatch` answers a stateless route registered before
+    its match. A route registered for HEAD still beats a GET's twin.
+  - `MatchResult` gains `head_by_get`, true where a HEAD was answered by the
+    route a GET would reach.
+- **A Mojo application whose pool threads cannot all start is refused,
+  not respawned** (SPEC E46).
+  - Under `M0_BLOCKING_THREADS`, a thread the system would not start (a
+    process or thread limit, such as a container's pids limit) left the
+    worker with an unhandled error and exit 1. The supervisor respawned it
+    into the same limit, and the threads that had started were left
+    running with nothing to stop them.
+  - The host now stops and joins the threads that started, so each `make`
+    they had begun runs to its end, and exits 78 on a `host:` line that says
+    how many of the pool's threads started.
+  - `PoolThreads.spawn` takes the threads that never started off their
+    lanes and leaves those that did for `stop_and_join`, which joins exactly
+    them. Under m0serve the failure is still `could not load` and exit 1.
+
 ## [1.19.0] — 2026-12-08
 
 The third release on the two-weekly train ([Releases](docs/RELEASES.md)),

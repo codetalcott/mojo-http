@@ -29,9 +29,8 @@ from src.threads import (
 )
 from m0_server.c.pipe import create_shutdown_pipe, close_fd, ShutdownHandle
 from m0_server.c.process import exit_code, fork, process_exit, waitpid_blocking
+from test.support import _RLIMIT_NPROC, _set_soft_limit
 
-
-comptime _RLIMIT_NPROC = 7 if CompilationTarget.is_macos() else 6
 
 comptime _REFUSED_OK = 0
 """The child's answers: the create was refused and its slot reads 0."""
@@ -41,20 +40,6 @@ comptime _NOT_REFUSED = 2
 """The create succeeded under the limit, so there was nothing to check."""
 comptime _NO_LIMIT = 3
 """`setrlimit` failed."""
-
-
-def _set_soft_limit(resource: Int, value: Int) -> Bool:
-    """Lower this process's soft limit on `resource` to `value`."""
-    var lim = Array[UInt64, 2](fill=UInt64(0))
-    comptime LimPtr = type_of(Pointer(to=lim[0]))
-    if external_call["getrlimit", c_int, c_int, LimPtr](
-        c_int(resource), Pointer(to=lim[0])
-    ) != 0:
-        return False
-    lim[0] = UInt64(value)
-    return external_call["setrlimit", c_int, c_int, LimPtr](
-        c_int(resource), Pointer(to=lim[0])
-    ) == 0
 
 
 def _ok_body(arg: Int) -> Int:

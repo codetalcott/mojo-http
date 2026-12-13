@@ -11,7 +11,9 @@ for, that a raising step ends the thread with a status while a raising
 shared word.
 """
 
+from std.ffi import c_int, external_call
 from std.os import setenv, unsetenv
+from std.sys.info import CompilationTarget
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
 from std.time import perf_counter_ns, sleep
 
@@ -26,12 +28,14 @@ from m0_host.host import (
     Publisher,
     ViewState,
     ViewsApp,
+    _start_pool,
     hold_refused_line,
     host_refusal,
 )
 from m0_server.header import Header, HeaderKey, Headers
 from m0_server.http import HTTPRequest, HTTPResponse, OK
 from m0_server.uri import URI
+from m0_server.c.process import exit_code, fork, process_exit
 from m0_server.offload import OffloadPool
 from m0_server.ring import atomic_at
 from m0_http.config import AppConfig
@@ -41,6 +45,7 @@ from m0_http.views import Views
 from m0_http.multiworker import SharedAtomics, shared_fetch_add, shared_load
 from m0_http.parallel_runtime import PARALLEL_RUNTIME_IMAGE, parallel_runtime_linked
 from m0_http.threads import STATUS_NEVER_RAN, STATUS_OK, STATUS_RAISED
+from test.support import ThreadLimit, status_within
 
 comptime P_PERIOD_NS = 0
 comptime P_COST_NS = 1
@@ -55,7 +60,9 @@ comptime P_ID = 6
 comptime P_BEGUN = 7
 """The number of the step now running or last run: `P_STEPS` counts a step
 only once it has finished, and two tests need to know one has STARTED."""
-comptime P_SLOTS = 8
+comptime P_BUILT = 8
+"""How many pool threads finished building a `SlowToBuild`."""
+comptime P_SLOTS = 9
 
 comptime WAIT_NS = 10_000_000_000
 """How long a test waits for the producer to get somewhere. A bound on a
@@ -130,6 +137,24 @@ struct Plain(AppHandler):
 
     def func(mut self, req: HTTPRequest) raises -> HTTPResponse:
         return OK("plain")
+
+
+struct SlowToBuild(AppHandler):
+    """A handler whose `make` takes 300 ms on a pool thread, and counts
+    itself built on the page when it is."""
+
+    def __init__(out self):
+        pass
+
+    @staticmethod
+    def make(ctx: HostContext) raises -> Self:
+        if not ctx.on_loop():
+            _ = external_call["usleep", c_int, c_int](c_int(300_000))
+            _ = shared_fetch_add(ctx.page + P_BUILT * 8, 1)
+        return SlowToBuild()
+
+    def func(mut self, req: HTTPRequest) raises -> HTTPResponse:
+        return OK("built")
 
 
 struct Unbuildable(AppHandler):
@@ -744,6 +769,47 @@ def test_a_pool_lane_reports_a_make_that_raised() raises:
     sound.start[PoolLane[Plain]](pool2.addr(), user=addr)
     assert_equal(sound.wait_ready(5_000_000_000), 0)
     _ = sound.stop_and_join(pool2, 5_000_000_000)
+    _ = ctx
+
+
+def test_a_pool_the_thread_limit_cuts_short_is_refused() raises:
+    """A pool thread the system will not start is the host's refusal, 78,
+    as a pool thread's raising `make` is: exit 1, which the raise used to
+    leave with, is a crash the supervisor respawns into the same limit.
+
+    In a child of the test's own with room for two more threads and no
+    more (`ThreadLimit`), so two of the four start. `_start_pool` stops
+    and joins them before it refuses, so each `make` they had begun,
+    300 ms long here, runs to its end rather than dying with the process.
+    The child is waited for within 60 s. macOS does not enforce the
+    limit, so nothing is asserted there.
+
+    covers: E46
+    """
+    if not CompilationTarget.is_linux():
+        return
+    var page = _page(1)
+    var ctx = _ctx(1, page)
+    var child = fork()
+    if child == 0:
+        var code = 1
+        try:
+            var limit = ThreadLimit()
+            limit.allow(2)
+            var pool = OffloadPool(8)
+            var threads = MojoPool(4)
+            _start_pool[SlowToBuild](pool, threads, ctx)
+            code = 0
+        except:
+            pass
+        process_exit(code)
+    var code = exit_code(status_within(child, 60_000_000_000))
+    assert_true(code != 0, "four pool threads started with room for two")
+    assert_equal(code, 78, "a pool the thread limit cut short was not refused")
+    assert_equal(
+        page.load(P_BUILT), 2,
+        "the refusal did not wait for the two started threads to build",
+    )
     _ = ctx
 
 
