@@ -937,6 +937,42 @@ def _first_section(text):
     return m.group(0) if m else None
 
 
+def _break_a_leading_citation(cadence):
+    """A patch naming `no-such-gate` as the LEADING citation of the first
+    `verified` row whose evidence leads with `cadence`.
+
+    Only the leading `gate` (cadence) of a verified row is a citation:
+    `check` reads the evidence cell with `_EVIDENCE`, and one written in
+    the note after it is prose that no rule reads. The first form took the
+    sheet's first `x` (weekly) wherever it stood, and on 2026-12-13 that
+    was a mention in E46's note (#747): replaced, it broke nothing the
+    checker reads, and the sabotage reported MISSED for a working rule.
+    So a mention of that shape is planted first, in prose ahead of the
+    first section, where the old choice would land -- a choice that
+    regresses is MISSED here, not on the day a note next carries one.
+    """
+    def patch(text):
+        for r in parse(text)[0]:
+            m = _EVIDENCE.match(r["evidence"]) if r["status"] == "verified" else None
+            if m and m.group("cadence") == cadence:
+                break
+        else:
+            return None
+        lead = f"| `{m.group('gate')}` ({cadence})"
+        row = re.search(rf"^\| {re.escape(r['id'])} \|.*$", text, re.M)
+        if not row or row.group(0).count(lead) != 1:
+            return None
+        section = _first_section(text)
+        if not section:
+            return None
+        decoy = (f"Planted by the sabotage: `{m.group('gate')}` ({cadence}) in "
+                 "prose, where no rule reads a citation.\n\n")
+        broken = row.group(0).replace(lead, f"| `no-such-gate` ({cadence})")
+        text = text.replace(row.group(0), broken, 1)
+        return text.replace(section, decoy + section, 1)
+    return patch
+
+
 def _every_pr_citations(sheet):
     """(unit, steps) for the sheet's `verified (every PR)` rows: `unit` holds
     (file, fn, id) for each row citing a test function, `steps` the ids of
@@ -1109,13 +1145,9 @@ SABOTAGES = [
     ("a smoke's declaration line is commented out", "pyproject",
      _comment_out_a_sole_covers_line, "no gate declares"),
     ("a weekly row names a gate no weekly workflow runs", "sheet",
-     lambda t: (lambda m: t.replace(m.group(0), "`no-such-gate` (weekly)", 1) if m else None)(
-         re.search(r"`[^`]+` \(weekly\)", t)),
-     "appears in neither"),
+     _break_a_leading_citation("weekly"), "appears in neither"),
     ("a monthly row names a gate citations.yml does not run", "sheet",
-     lambda t: (lambda m: t.replace(m.group(0), "`no-such-gate` (monthly)", 1) if m else None)(
-         re.search(r"`[^`]+` \(monthly\)", t)),
-     "does not appear in citations.yml"),
+     _break_a_leading_citation("monthly"), "does not appear in citations.yml"),
     ("the sheet is deleted", "sheet", None, "docs/SPEC.md is missing"),
 ]
 

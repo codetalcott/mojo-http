@@ -70,6 +70,12 @@ default is listed under **Behaviour changes**
     that started are not joined; the exit ends them.
   - Under `--threads`, a loop whose pool is refused ends the process with
     78. That loop used to end alone while the others served.
+- **`poe sabotage-spec`'s weekly and monthly arms break a row's leading
+  citation.** They took the sheet's first `` `gate` (weekly) `` wherever it
+  stood, and one in a row's note, which no rule reads, made the weekly arm
+  report MISSED for a working rule (#747). They now pick the first
+  `verified` row that leads with that cadence, and plant a mention in prose
+  where the old choice would land, so a regression shows as MISSED at once.
   - `PoolThreads.refused`, and `refused()` on `MojoPool` and m0-wsgi's
     `BlockingPool`, say that a start raised for this reason.
 
