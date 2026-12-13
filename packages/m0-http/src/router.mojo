@@ -93,18 +93,24 @@ struct MatchResult(Copyable, Movable):
     var method_not_allowed: Bool
     var handler_id: Int
     var params: List[String]
+    var head_by_get: Bool
+    """A HEAD answered by the route a GET would reach, no route of the
+    table registering HEAD for the path. Two tables compare matches by it:
+    a route registered for HEAD beats any GET's, whatever the order."""
 
     def __init__(out self):
         self.matched = False
         self.method_not_allowed = False
         self.handler_id = -1
         self.params = List[String]()
+        self.head_by_get = False
 
     def __init__(out self, handler_id: Int, var params: List[String]):
         self.matched = True
         self.method_not_allowed = False
         self.handler_id = handler_id
         self.params = params^
+        self.head_by_get = False
 
 
 struct Router:
@@ -349,7 +355,9 @@ struct Router:
             return self._captured(r, pb, req_count)
 
         if get_twin >= 0:
-            return self._captured(get_twin, pb, req_count)
+            var twin = self._captured(get_twin, pb, req_count)
+            twin.head_by_get = True
+            return twin^
 
         if path_matched:
             var r = MatchResult()

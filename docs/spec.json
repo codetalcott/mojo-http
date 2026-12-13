@@ -3378,6 +3378,14 @@
       "evidence": "`test_live.mojo:test_a_live_page_opens_as_a_stream_that_starts_with_it` (every PR) \u2014 with the fourteen tests after it, and `test_host.mojo:test_a_write_on_any_thread_reaches_every_loops_live_pages` (two loops and a pool thread). On the wire, `Smoke test the m0 scaffold` (every PR, Linux and macOS) serves the `board` scaffold's live page behind `--blocking-threads 2`: two streams of the page are each sent a post, and one opened after it the page as it stands (N52). Measured once (`experiments/live-pages/`, Apple M4, macOS 27.2.1, 2026-12-05; 1,000 tabs on 100 pages, ten writes a second, the load generator on the same machine): 0.095 of a core and a p99 of 14.12 ms from a write to the tab, against 1.1373 cores and 24.12 ms for Go with Datastar's SDK as its examples use it (m0 0.084 times its CPU), and 0.0133 cores and 1.63 ms for Go that renders only the page a write touched (0.14 times m0's). Phoenix LiveView, writes by another program, more than one loop and Linux are not measured"
     },
     {
+      "id": "N63",
+      "section": "N",
+      "category": "N. Writing an application in Mojo",
+      "capability": "Registration order decides which route answers a path, wherever each runs: the loop's routes sit in a router of their own, and `answer_on_loop`, with the state or without it, declines a path whose first registered route is not on the loop, so an `on_loop` route registered after a literal it would capture leaves that literal to `dispatch`; `dispatch` answers a stateless `add_loop` route registered before its match, as a host whose loop holds no Mojo table (`m0serve`) must. As within one router, a route registered for HEAD beats a GET's twin whatever the order",
+      "status": "verified",
+      "evidence": "`test_views.mojo:test_registration_order_decides_the_match_on_the_loop_and_off_it` (every PR)"
+    },
+    {
       "id": "O1",
       "section": "O",
       "category": "O. Storage packages",

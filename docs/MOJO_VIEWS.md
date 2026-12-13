@@ -47,6 +47,11 @@ does not take is answered 405 with an `Allow` header, and `OPTIONS` on a
 registered path 204. A GET route answers HEAD too, the body dropped and its
 `Content-Length` kept; a route registered for HEAD itself wins.
 
+When two routes match a path, the one registered first answers, wherever
+each runs: `GET /items/new` registered before an `on_loop` `GET /items/:id`
+answers `/items/new` on the pool, and the loop leaves it to it. Register a
+literal path before a capture that would take it.
+
 There is no middleware and no decorator. A stored view is a plain function
 pointer, and a closure is not one. A guard is a function returning
 `Optional[HTTPResponse]`, called on the view's first lines:
