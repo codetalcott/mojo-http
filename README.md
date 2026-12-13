@@ -98,6 +98,13 @@ Server-Sent Events and WebSockets, with a [Datastar](https://data-star.dev/)
 adapter for hypermedia UIs and SQLite and PostgreSQL bindings. The Python
 server above is one package in it (`m0-wsgi`).
 
+**mojo-http or flare.** For a Mojo service that needs TLS, HTTP/2 or HTTP/3
+in the server itself, or an HTTP client, use
+[flare](https://github.com/ehsanmok/flare), a full networking stack for
+Mojo. mojo-http is narrower on purpose: choose it when the application is
+Python (WSGI or ASGI, served by `m0serve`), or when it serves live
+server-rendered pages whose streams reach subscribers on every worker.
+
 The server itself, the package `m0_server`, is a hard fork of
 [lightbug_http](https://github.com/Lightbug-HQ/lightbug_http), taken from
 v26.1.2 and maintained here since upstream was archived on 2026-05-12. It adds
