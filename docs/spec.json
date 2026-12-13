@@ -978,6 +978,14 @@
       "evidence": "`Smoke test one views module on two hosts` (every PR) \u2014 the ramp module's `/x/hold`, asked of the host's lane of two, is a 500 without `M0-Hold`, and the host's stderr names `GET /x/hold`; `test_host.mojo:test_a_view_answering_a_hold_instruction_is_refused_by_name` the on-loop and dispatched answers each a 500 with neither header, an ordinary view 200, and the line escaping a request byte; `sabotage-host` (pre-release) reverts the refusal, each of its two call sites, and the line. The probe of all four placements, before and after: [hold-from-a-mojo-mount](notes/hold-from-a-mojo-mount.md#on-the-mojo-host)"
     },
     {
+      "id": "E46",
+      "section": "E",
+      "category": "E. Process and worker model",
+      "capability": "A pool thread the system will not start (`pthread_create` at a process or thread limit, a container's pids limit among them) is a refusal, not a crash the supervisor respawns into the same limit: `PoolThreads.spawn` raises naming how many of the pool's threads started, takes those that never will off their lanes and leaves the started ones for `stop_and_join`, which pills and joins exactly them; the Mojo host stops and joins them, so each `make` they had begun runs to its end, then exits 78 with the error on a `host:` line, as for a pool thread's raising `make` (E26). Under m0serve a pool that cannot start is reported as an application that could not be loaded, with exit 1",
+      "status": "verified",
+      "evidence": "`test_mojo_pool.mojo:test_a_pool_the_thread_limit_cuts_short_stops_what_started` (every PR) \u2014 and `test_host.mojo:test_a_pool_the_thread_limit_cuts_short_is_refused`, whose `make` takes 300 ms and counts itself built: each in a child with address space (RLIMIT_AS) for two more thread stacks and no more, after the stacks glibc cached across the fork are taken, so two of four start, as any user; each child is waited for within 60 s, and one still running fails naming where its threads wait. macOS does not enforce the limit, so both assert on the Linux leg only. The first form filled RLIMIT_NPROC, which counts every thread of the user on the machine: beside a neighbour churning threads as the same user, as a CI runner's agent does, 4 runs of 8 started the wrong count, and its first CI run hung. `sabotage-pool`, on the Linux leg, reverts the lane's count, the join's count and the pool's joinability, and insists the first test fails for each; in a Debian 12 container (2026-12-13), as uid 1000 and as root, beside that neighbour and pinned to four vCPUs, the tests passed every run, the lane's and the join's counts reverted each failed the first test, and the host test failed with the host's join removed (no `make` finished) and with its refusal removed (exit 1)"
+    },
+    {
       "id": "E4",
       "section": "E",
       "category": "E. Process and worker model",

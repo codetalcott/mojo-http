@@ -224,6 +224,12 @@ struct PoolThreads(Movable):
     """Threads `stop_and_join` gave up waiting for: still inside the handler
     when its budget ran out, left running and unjoined."""
     var started: Bool
+    """Some thread was started: every one, or those a refused `spawn` had
+    started before its refusal (`_spawned`)."""
+    var _spawned: Int
+    """How many threads `spawn` started, in index order: `count`, or fewer
+    after a refusal. `stop_and_join` pills and joins exactly these."""
+    var _pool_addr: Int
     var _set: ThreadSet
     var _lanes: List[Int]
     """Each thread's submit lane, filled by `deal` and read by
@@ -233,6 +239,8 @@ struct PoolThreads(Movable):
         self.count = count
         self.stragglers = 0
         self.started = False
+        self._spawned = 0
+        self._pool_addr = 0
         self._set = ThreadSet(count)
         self._lanes = List[Int]()
 
@@ -268,6 +276,7 @@ struct PoolThreads(Movable):
             unsafe_from_address=pool_addr
         )[]
         pool.reserve_threads(self.count)
+        self._pool_addr = pool_addr
         self._lanes = List[Int]()
         for i in range(self.count):
             var lane = -1 if len(lanes) == 0 else lanes[i % len(lanes)]
@@ -280,10 +289,36 @@ struct PoolThreads(Movable):
 
     def spawn(mut self, body_addr: Int) raises:
         """Start every thread on `body_addr`, a `def (arg: Int) -> Int` that
-        is handed its block's address. `deal` has written the blocks."""
+        is handed its block's address. `deal` has written the blocks.
+
+        A thread the system refuses (`pthread_create` at a process or
+        thread limit) raises, naming how many started, and leaves the pool
+        joinable: the threads `deal` registered that will never run are
+        taken off their lanes, as `leave_pool` would have, and those
+        already running are `stop_and_join`'s to pill and join. Without
+        that a caller had nothing to stop them with, and a lane counted
+        threads that did not exist as busy for good.
+        """
         for i in range(self.count):
-            self._set.spawn(i, body_addr)
-        self.started = True
+            try:
+                self._set.spawn(i, body_addr)
+            except e:
+                self._never_started(i)
+                raise Error(
+                    i, " of ", self.count, " pool threads started, then: ", e
+                )
+            self._spawned = i + 1
+            self.started = True
+
+    def _never_started(self, first: Int):
+        """Take threads `first` onward off the lanes `deal` put them on."""
+        ref pool = Pointer[OffloadPool, MutUntrackedOrigin](
+            unsafe_from_address=self._pool_addr
+        )[]
+        for i in range(first, self.count):
+            var block = self._set.block(i)
+            var lane = block.get(BLK_LANE)
+            pool.unregister_thread(block.get(BLK_THREAD_ID), lane if lane > 0 else 0)
 
     def stop_and_join(
         mut self, mut pool: OffloadPool, timeout_ns: Int = -1
@@ -314,13 +349,13 @@ struct PoolThreads(Movable):
         var deadline = stop_deadline(timeout_ns)
         for lane in range(1, len(pool.lane_prefixes)):
             var n = 0
-            for i in range(len(self._lanes)):
+            for i in range(self._spawned):
                 if self._lanes[i] == lane:
                     n += 1
             if n > 0:
                 pool.stop(n, lane, deadline)
         var zero = 0
-        for i in range(len(self._lanes)):
+        for i in range(self._spawned):
             if self._lanes[i] <= 0:
                 zero += 1
         if zero > 0:
@@ -330,7 +365,7 @@ struct PoolThreads(Movable):
         else:
             self._set.join_all()
         var failed = 0
-        for i in range(self.count):
+        for i in range(self._spawned):
             if self._set.status(i) != STATUS_OK:
                 failed += 1
         return failed

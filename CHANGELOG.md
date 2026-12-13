@@ -34,6 +34,19 @@ default is listed under **Behaviour changes**
   branding, on every application the Mojo host serves; it reads
   `m0_server: listening on http://…`. `Ready to accept connections...`
   follows it as before. m0serve prints its own line and is unchanged.
+- **A Mojo application whose pool threads cannot all start is refused,
+  not respawned** (SPEC E46).
+  - Under `M0_BLOCKING_THREADS`, a thread the system would not start (a
+    process or thread limit, such as a container's pids limit) left the
+    worker with an unhandled error and exit 1. The supervisor respawned it
+    into the same limit, and the threads that had started were left
+    running with nothing to stop them.
+  - The host now stops and joins the threads that started, so each `make`
+    they had begun runs to its end, and exits 78 on a `host:` line that says
+    how many of the pool's threads started.
+  - `PoolThreads.spawn` takes the threads that never started off their
+    lanes and leaves those that did for `stop_and_join`, which joins exactly
+    them. Under m0serve the failure is still `could not load` and exit 1.
 
 ## [1.19.0] — 2026-12-08
 

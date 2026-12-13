@@ -8,6 +8,7 @@ measurement in `scripts/pool_spike_probe.py` against a live server.
 
 from std.ffi import c_int, external_call
 from std.os import setenv
+from std.sys.info import CompilationTarget
 from std.testing import TestSuite, assert_equal, assert_true
 from std.time import perf_counter_ns
 
@@ -20,9 +21,12 @@ from m0_server.http import HTTPRequest, HTTPResponse
 from m0_server.offload import OffloadPool
 from m0_server.uri import URI
 
+from m0_server.c.process import exit_code, fork, process_exit
+
 from src.mojo_pool import MojoPool, PoolContext, PoolHandler
 from src.reply import json
-from test.support import _body
+from src.threads import STATUS_OK
+from test.support import ThreadLimit, _body, status_within
 
 
 @fieldwise_init
@@ -397,6 +401,92 @@ def test_an_unstarted_pool_joins_cleanly() raises:
     var pool = OffloadPool(4)
     var threads = MojoPool(2)
     assert_equal(threads.stop_and_join(pool, 1_000_000_000), 0)
+
+
+comptime _PARTIAL_OK = 0
+comptime _NOT_PARTIAL = 3
+"""Every thread started, or none did: the case was not reached."""
+comptime _UNSTARTED_COUNTED = 4
+"""A lane still counted the threads that never started."""
+comptime _NOT_JOINED = 5
+"""`stop_and_join` did not end exactly the threads that started."""
+comptime _UNNAMED = 6
+"""The raise did not say how many started."""
+comptime _NO_LIMIT = 7
+"""The limit could not be set (`ThreadLimit.allow` raised)."""
+comptime _CHILD_RAISED = 8
+
+
+def _spawn_into_a_limit() raises -> Int:
+    """Fill the thread limit, free two places, then start four pool
+    threads: the case a process or thread limit makes, as an exit code."""
+    var limit = ThreadLimit()
+    try:
+        limit.allow(2)
+    except:
+        return _NO_LIMIT
+    var pool = OffloadPool(8)
+    var threads = MojoPool(4)
+    var said = String()
+    try:
+        threads.start[EchoHandler](pool.addr())
+    except e:
+        said = String(e)
+    var started = threads._threads._spawned
+    var code = _PARTIAL_OK
+    if not said or started == 0 or started == 4:
+        code = _NOT_PARTIAL
+    elif said.find(String(started, " of 4 pool threads started")) < 0:
+        code = _UNNAMED
+    elif pool.thread_count(0) != started:
+        code = _UNSTARTED_COUNTED
+    else:
+        try:
+            var failed = threads.stop_and_join(pool, 5_000_000_000)
+            if failed != 0 or threads.stragglers != 0 or pool.thread_count(0) != 0:
+                code = _NOT_JOINED
+        except:
+            code = _NOT_JOINED
+        for i in range(started):
+            if threads._threads.status(i) != STATUS_OK:
+                code = _NOT_JOINED
+    limit.release()
+    return code
+
+
+def test_a_pool_the_thread_limit_cuts_short_stops_what_started() raises:
+    """A pool thread the system will not start (`pthread_create` at a
+    process or thread limit, a container's pids limit among them) raises
+    naming how many started, takes the threads that never will off their
+    lane, and leaves those that did for `stop_and_join`, which pills and
+    joins exactly them. It used to leave them running with nothing to
+    stop them, and the lane counting threads that did not exist as busy.
+
+    In a child of the test's own that reports by exit code, with room for
+    two more threads and no more (`ThreadLimit`: address space for two
+    stacks), so two of four start. The child is waited for within 60 s,
+    and one that has not ended is a failure naming where its threads wait.
+    macOS does not enforce the limit, so nothing is asserted there.
+
+    covers: E46
+    """
+    if not CompilationTarget.is_linux():
+        return
+    var child = fork()
+    if child == 0:
+        var code = _CHILD_RAISED
+        try:
+            code = _spawn_into_a_limit()
+        except:
+            pass
+        process_exit(code)
+    var code = exit_code(status_within(child, 60_000_000_000))
+    assert_true(code != _NO_LIMIT, "the thread limit could not be set")
+    assert_true(code != _NOT_PARTIAL, "the pool's start was not cut short at two of four")
+    assert_true(code != _UNNAMED, "the raise did not say how many pool threads started")
+    assert_true(code != _UNSTARTED_COUNTED, "the lane still counts the threads that never started")
+    assert_true(code != _NOT_JOINED, "stop_and_join did not end exactly the threads that started")
+    assert_equal(code, _PARTIAL_OK, "the child raised, or died")
 
 
 def main() raises:

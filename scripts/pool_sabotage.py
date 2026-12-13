@@ -29,7 +29,10 @@ TEST = Path("packages/m0-http/test/test_mojo_pool.mojo")
 #
 # `linux_only` marks a rule whose breakage is INVISIBLE on macOS, so the suite
 # genuinely cannot catch it here and reporting it as an uncovered gap would be
-# noise. There is exactly one, and it is not a weakness in the test: closing
+# noise. The three rules of a spawn the thread limit cuts short (SPEC E46) are
+# among them: macOS does not enforce the address-space limit (RLIMIT_AS) the
+# test that holds them sets, so it asserts on Linux only. The other is not a
+# weakness in the test either: closing
 # lane 0's write end wakes a blocked `recv` on macOS and does not on Linux
 # (`OffloadPool.stop`'s docstring, which records the 20-minute CI timeout that
 # established it). So a missing pill strands a thread only on Linux, where CI
@@ -62,6 +65,27 @@ SABOTAGES = [
         "        if job.kind == JOB_STOP:\n            break",
         "        if job.kind == JOB_STOP:\n            continue",
         False,
+    ),
+    # A spawn the thread limit cuts short (SPEC E46): the threads that never
+    # started leave their lane's count, the started ones are what the join
+    # waits for, and the pool is joinable at all.
+    (
+        "threads that never started still count on their lane",
+        "                self._never_started(i)\n",
+        "",
+        True,
+    ),
+    (
+        "the join counts threads that never started as failed",
+        "        for i in range(self._spawned):\n            if self._set.status(i) != STATUS_OK:",
+        "        for i in range(self.count):\n            if self._set.status(i) != STATUS_OK:",
+        True,
+    ),
+    (
+        "a pool cut short is not joinable (started only once all are)",
+        "            self._spawned = i + 1\n            self.started = True\n",
+        "            self._spawned = i + 1\n        self.started = True\n",
+        True,
     ),
     # The hold seam (SPEC N11). Two rules, one each way: a stream that is
     # NOT a hold must still be refused (the head would promise a body
