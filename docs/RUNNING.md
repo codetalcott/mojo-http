@@ -347,8 +347,8 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
   than sent with `sendfile`. There is no kernel TLS (D78).
   [The note](notes/tls-in-the-loop.md) measures it against flare and
   nginx.
-- The Mojo host does not serve TLS, and refuses `M0_TLS_CERT` and
-  `M0_TLS_KEY` with 78 rather than serve plain HTTP under them.
+- A Mojo application's host takes the same two flags
+  ([The host](MOJO_HOST.md#tls)).
 
 ## Observability
 

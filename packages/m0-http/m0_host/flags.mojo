@@ -33,7 +33,8 @@ application that prints its own address first takes its config from
 true under `--port`.
 
 Pure: `parse_host_flags` takes its arguments as a list and touches nothing
-but the `M0_BASE_URL` lookup `AppConfig` itself makes. `host.mojo` owns the
+but the `M0_BASE_URL` lookup `AppConfig` itself makes: `--tls-cert` and
+`--tls-key` are paths here, and `serve` opens them. `host.mojo` owns the
 exits.
 """
 
@@ -70,6 +71,8 @@ def _takes_value(name: String) -> Bool:
         or name == "--app-tick-ms"
         or name == "--max-keepalive-requests"
         or name == "--max-connections"
+        or name == "--tls-cert"
+        or name == "--tls-key"
     )
 
 
@@ -103,6 +106,10 @@ def _env_of(name: String) -> String:
         return "M0_MAX_KEEPALIVE_REQUESTS"
     if name == "--max-connections":
         return "M0_MAX_CONNECTIONS"
+    if name == "--tls-cert":
+        return "M0_TLS_CERT"
+    if name == "--tls-key":
+        return "M0_TLS_KEY"
     if name == "--access-log":
         return "M0_ACCESS_LOG"
     if name == "--qos":
@@ -183,10 +190,7 @@ def _apply(mut config: AppConfig, name: String, value: String) raises:
         # 78, as it refuses `M0_PORT` (review record LF56).
         var port = parse_int(value, "--port")
         config.port = port
-        # `AppConfig` derives the base URL from the port it resolved; keep
-        # that true of the port a flag moved, unless the URL was given.
-        if getenv("M0_BASE_URL", "").byte_length() == 0:
-            config.base_url = "http://localhost:" + String(port)
+        config.resolve_base_url()
     elif name == "--workers":
         config.workers = parse_int(value, "--workers")
         config.workers_set = True
@@ -206,6 +210,16 @@ def _apply(mut config: AppConfig, name: String, value: String) raises:
         # Read whatever count it names; 0 or one above 65536 is the
         # `max-connections` check's to refuse, with 78, as its variable's is.
         config.max_connections = parse_int(value, "--max-connections")
+    elif name == "--tls-cert" or name == "--tls-key":
+        # A path is read whatever it names; a half alone, or a pair that
+        # does not load, is `host_checks`' to refuse, with 78.
+        var path = String(value.strip())
+        if path.byte_length() == 0:
+            raise Error(name + " needs a path")
+        if name == "--tls-cert":
+            config.tls_cert = path^
+        else:
+            config.tls_key = path^
     else:
         # Unreachable: `_takes_value` gated entry. Explicit, so a flag added
         # there and forgotten here fails instead of being silently dropped.
@@ -256,6 +270,12 @@ def parse_host_flags(args: List[String], seed: AppConfig) raises -> HostFlags:
                 " flags only, and its own settings from its own variables"
             )
         i += 1
+    # The host serves the pair, so the host says `https` (SPEC H10). Only
+    # over the default: a base URL the application set in code, or one from
+    # M0_BASE_URL, stands.
+    var plain = String("http://localhost:", flags.config.port)
+    if flags.config.tls_given() and flags.config.base_url == plain:
+        flags.config.resolve_base_url(secure=True)
     return flags^
 
 
@@ -287,6 +307,14 @@ def host_usage(program: String = "server") -> String:
         "                              once, 1-65536 (M0_MAX_CONNECTIONS;\n"
         "                              1024). Streams take all but N/16 of\n"
         "                              them, at most 16, kept for requests\n"
+        "  --tls-cert PATH             serve TLS 1.2 and 1.3 with this PEM\n"
+        "                              certificate chain, the server's first\n"
+        "                              (M0_TLS_CERT; needs --tls-key and\n"
+        "                              OpenSSL 3, M0_LIBSSL naming its libssl).\n"
+        "                              Every connection is then TLS; a new\n"
+        "                              certificate takes a restart\n"
+        "  --tls-key PATH              the certificate's private key, PEM\n"
+        "                              (M0_TLS_KEY)\n"
         "  --qos                       macOS: keep the loop on performance\n"
         "                              cores (M0_QOS)\n"
         "  --spawn-workers             m0serve's; refused here with 78\n"

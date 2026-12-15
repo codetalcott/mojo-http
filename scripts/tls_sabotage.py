@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Break each rule behind SPEC H1-H8 and insist the gate citing it fails.
+"""Break each rule behind SPEC H1-H8 and H10, and insist the gate citing it fails.
 
 TLS fails quietly in both directions: a server that skips close_notify,
 loses resumption across workers or tells an application `http` still
@@ -7,7 +7,8 @@ serves every request a browser makes, and the user sees nothing until a
 client is strict, a reconnect is slow, or a CSRF check refuses a form. So
 every rule here is broken on purpose and must be caught by the gate the
 SPEC row names: `smoke-tls`, `smoke-tls-gateway`, `smoke-doctor`,
-`smoke-host-doctor`, `test_tls.mojo` or `test_host_flags.mojo`.
+`smoke-host-tls`, `smoke-host-doctor`, `test_tls.mojo`,
+`test_host_flags.mojo` or `test_config.mojo`.
 
 A smoke arm rebuilds what its edit reaches first -- `build-wsgi` when it
 edits `packages/m0-wsgi/src`, then `build-serve`; the fork resolves from
@@ -34,6 +35,8 @@ RESPONSE = Path("packages/m0-http/m0_server/loop/response.mojo")
 REQUEST = Path("packages/m0-http/m0_server/loop/request.mojo")
 EVENT_LOOP = Path("packages/m0-http/m0_server/event_loop.mojo")
 HOST = Path("packages/m0-http/m0_host/host.mojo")
+FLAGS = Path("packages/m0-http/m0_host/flags.mojo")
+CONFIG = Path("packages/m0-http/src/config.mojo")
 OPENSSL = Path("packages/m0-http/m0_server/c/openssl.mojo")
 CONTEXT = Path("packages/m0-http/m0_server/tls_context.mojo")
 M0SERVE = Path("packages/m0-wsgi/m0serve.mojo")
@@ -51,6 +54,20 @@ GATEWAY = "smoke-tls-gateway"
 DOCTOR = "smoke-doctor"
 HOST_UNIT = "test_host_flags"
 HOST_DOCTOR = "smoke-host-doctor"
+HOST_SMOKE = "smoke-host-tls"
+CONFIG_UNIT = "test_config"
+
+# A context of its own for whoever calls it, from this process's own command
+# line: what the host did not do, and would look right doing until a client
+# reconnected to another loop.
+OWN_TLS = """\
+def _own_tls(config: ServerConfig) -> ServerConfig:
+    var own = config.copy()
+    own.tls = load_host_tls(read_flags_or_exit(AppConfig()).config).context
+    return own^
+
+
+"""
 
 RULES = [
     # H6: plain HTTP on the TLS port is answered in plain HTTP.
@@ -109,11 +126,11 @@ RULES = [
     rule("the certificate's refusal", CHECKS,
          "        elif facts.tls_error.byte_length() > 0:",
          "        elif False:",
-         gate=DOCTOR),
+         gate=DOCTOR, expect="an expired certificate: server exits 0, want 78"),
     rule("one half of the pair refused", CHECKS,
-         "        if opts.tls_cert.byte_length() == 0 or opts.tls_key.byte_length() == 0:",
+         "        if half.byte_length() > 0:",
          "        if False:",
-         gate=DOCTOR),
+         gate=DOCTOR, expect="a certificate without its key: server exits 78, want 2"),
     # H5: one context, before the fork; the knob.
     rule("the context built after the fork", M0SERVE,
          "    bind_accept_share(share, worker, shared_id_addr())\n",
@@ -187,16 +204,60 @@ RULES = [
          "        elif st.tls.owes_reads() and owed_reads > 0:\n            owed_reads -= 1\n",
          "",
          gate=GATEWAY, expect="a read waited for a tick"),
-    # H1, E31: the Mojo host refuses m0serve's certificate rather than
-    # serve a configuration written for HTTPS in plain HTTP.
-    rule("the host refuses m0serve's certificate (unit)", HOST,
-         "    if tls_cert.byte_length() > 0 or tls_key.byte_length() > 0:\n",
-         "    if tls_cert.byte_length() < 0 or tls_key.byte_length() < 0:\n",
-         gate=HOST_UNIT, expect="test_m0serves_certificate_is_refused_not_served_in_plain_http"),
-    rule("the host refuses m0serve's certificate (doctor)", HOST,
-         "    if tls_cert.byte_length() > 0 or tls_key.byte_length() > 0:\n",
-         "    if tls_cert.byte_length() < 0 or tls_key.byte_length() < 0:\n",
-         gate=HOST_DOCTOR, expect="M0_TLS_CERT"),
+    # H4, H10: what the Mojo host refuses, and that it names it.
+    rule("the host refuses half a pair (unit)", HOST,
+         '    if half.byte_length() > 0:\n        out.append(HostCheck("tls", half, TLS_PAIR_FIX))\n    elif not',
+         "    if not",
+         gate=HOST_UNIT, expect="test_half_a_tls_pair_is_refused_naming_the_half_given"),
+    rule("the host refuses half a pair (doctor)", HOST,
+         '    if half.byte_length() > 0:\n        out.append(HostCheck("tls", half, TLS_PAIR_FIX))\n    elif not',
+         "    if not",
+         gate=HOST_DOCTOR, expect="--tls-cert alone: both exited 0, want 78"),
+    rule("the host says why a pair did not load", HOST,
+         "    elif not tls.ok():\n        out.append(HostCheck(\"tls\", tls.error, TLS_LOAD_FIX))\n",
+         "",
+         gate=HOST_DOCTOR, expect="an expired certificate: the refusal does not say"),
+    rule("the host refuses a pair nobody loaded", HOST,
+         "    elif not tls.context.on():\n",
+         "    elif False:\n",
+         gate=HOST_UNIT, expect="test_the_tls_check_says_what_loading_the_pair_found"),
+    # H10: the context the host loaded is the one it serves, and says so.
+    rule("the host serves the context it loaded", HOST,
+         "    server_config.tls = tls.context\n",
+         "",
+         gate=HOST_DOCTOR, expect="a request over TLS failed"),
+    rule("the host's listening line says https", HOST,
+         "    var workers = config.workers\n\n    var listener = ListenConfig(secure=server_config.tls.on())",
+         "    var workers = config.workers\n\n    var listener = ListenConfig()",
+         gate=HOST_DOCTOR, expect="listening on https://"),
+    rule("the application's own context stands", HOST,
+         "    var tls = load_host_tls(config, server_config.tls)\n",
+         "    var tls = load_host_tls(config)\n",
+         gate=HOST_DOCTOR, expect="the application's own TLS context: serving on port"),
+    rule("the pair alone does not make the base URL https", CONFIG,
+         '            "https" if secure else "http", "://localhost:", self.port\n',
+         '            "https" if self.tls_given() else "http", "://localhost:", self.port\n',
+         gate=CONFIG_UNIT, expect="test_the_tls_pair_is_two_paths_and_leaves_the_base_url_alone"),
+    rule("the host that serves the pair makes it https", FLAGS,
+         "        flags.config.resolve_base_url(secure=True)\n",
+         "        pass\n",
+         gate=HOST_UNIT, expect="test_the_tls_flags_outrank_their_variables_and_move_the_base_url"),
+    rule("the host's base URL is moved only from the default", FLAGS,
+         "    if flags.config.tls_given() and flags.config.base_url == plain:\n",
+         "    if flags.config.tls_given():\n",
+         gate=HOST_UNIT, expect="test_the_tls_flags_outrank_their_variables_and_move_the_base_url"),
+    # H5 on the host: one context for every loop, on a thread or forked.
+    rule("the host's loops on threads share one context", HOST,
+         ("def _run_loop[H: AppHandler](\n", "        backend,\n        config,\n        address,\n"),
+         (OWN_TLS + "def _run_loop[H: AppHandler](\n",
+          "        backend,\n        _own_tls(config),\n        address,\n"),
+         gate=HOST_SMOKE, expect="did not resume on worker"),
+    rule("the host's forked workers share one context", HOST,
+         "    var shutdown_fd = install_shutdown_signals()\n    if forked and shutdown_fd >= 0:\n",
+         "    var shutdown_fd = install_shutdown_signals()\n"
+         "    server_config.tls = load_host_tls(config).context\n"
+         "    if forked and shutdown_fd >= 0:\n",
+         gate=HOST_SMOKE, expect="did not resume on worker"),
 ]
 
 
@@ -240,6 +301,8 @@ GATES = {
     HOST_UNIT: MojoRun("packages/m0-http/test/test_host_flags.mojo"),
     # The host builds its own gate app from source: nothing to rebuild.
     HOST_DOCTOR: Command([POE, HOST_DOCTOR], passes="smoke-host-doctor OK", timeout=900),
+    HOST_SMOKE: Command([POE, HOST_SMOKE], passes="smoke-host-tls OK", timeout=900),
+    CONFIG_UNIT: MojoRun("packages/m0-http/test/test_config.mojo"),
 }
 
 

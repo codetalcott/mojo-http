@@ -49,7 +49,9 @@ from m0_server.server_config import ServerConfig
 from m0_http import GRANT_KEY_ENV, threads_conflict
 from m0_http.parallel_runtime import parallel_runtime_linked
 
-from m0_server.tls_context import TlsContext, TlsLoad
+from m0_server.tls_context import (
+    TLS_LOAD_FIX, TLS_PAIR_FIX, TlsContext, TlsLoad, tls_half,
+)
 from .cli import (
     ServeOptions,
     usage,
@@ -469,12 +471,9 @@ def flag_checks(opts: ServeOptions, facts: CheckFacts) -> List[ServeCheck]:
     # caller exactly when either half is given (`tls_wanted`), before the
     # bind and the fork, so every worker serves the one context.
     if tls_wanted(opts):
-        if opts.tls_cert.byte_length() == 0 or opts.tls_key.byte_length() == 0:
-            out.append(ServeCheck("tls-pair",
-                "--tls-cert and --tls-key go together; "
-                + ("--tls-key" if opts.tls_key.byte_length() > 0 else "--tls-cert")
-                + " was given alone",
-                "give both (M0_TLS_CERT and M0_TLS_KEY), or neither", EXIT_USAGE,
+        var half = tls_half(opts.tls_cert, opts.tls_key)
+        if half.byte_length() > 0:
+            out.append(ServeCheck("tls-pair", half, TLS_PAIR_FIX, EXIT_USAGE,
                 usage=True))
         elif not facts.tls_probed:
             # A caller that skipped the load `tls_wanted` asked for. Refused
@@ -483,10 +482,7 @@ def flag_checks(opts: ServeOptions, facts: CheckFacts) -> List[ServeCheck]:
             out.append(ServeCheck("tls", "the certificate was not loaded",
                 "load it with load_tls where tls_wanted says to", EXIT_CONFIG))
         elif facts.tls_error.byte_length() > 0:
-            out.append(ServeCheck("tls", facts.tls_error,
-                "give --tls-cert a PEM certificate chain, the server's first, and"
-                + " --tls-key its private key; set M0_LIBSSL to a libssl from"
-                + " OpenSSL 3 where none is found", EXIT_CONFIG))
+            out.append(ServeCheck("tls", facts.tls_error, TLS_LOAD_FIX, EXIT_CONFIG))
         else:
             out.append(ServeCheck("tls", facts.tls_found))
 

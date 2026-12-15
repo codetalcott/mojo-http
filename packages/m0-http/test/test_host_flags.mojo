@@ -10,12 +10,14 @@ arrived, and that the report's exit code is `host_refusal`'s verdict.
 """
 
 from std.os import setenv, unsetenv
-from std.testing import TestSuite, assert_equal, assert_false, assert_true
+from std.testing import TestSuite, assert_equal, assert_false, assert_raises, assert_true
 
 from m0_server.http import HTTPRequest, HTTPResponse, OK
+from m0_server.tls_context import TlsContext, TlsLoad
 from m0_host.flags import HostFlags, host_usage, parse_host_flags
 from m0_host.host import (
-    AppHandler, HostContext, _set_notices, host_checks, host_refusal, host_report,
+    AppHandler, HostCheck, HostContext, _set_notices, host_checks, host_refusal,
+    host_report, load_host_tls,
 )
 from m0_http.config import AppConfig
 from m0_http.parallel_runtime import parallel_runtime_linked
@@ -503,22 +505,101 @@ def test_the_checks_are_whole_and_in_the_order_serve_refuses() raises:
     assert_true("M0_WORKERS=2" in first.value())
 
 
-def test_m0serves_certificate_is_refused_not_served_in_plain_http() raises:
-    """`M0_TLS_CERT` or `M0_TLS_KEY` set: refused with 78, naming both,
-    where the host would have answered plain HTTP to a configuration
-    written for HTTPS. Either alone is enough.
-
-    covers: E31
-    """
-    for name in ["M0_TLS_CERT", "M0_TLS_KEY"]:
-        _ = setenv(name, "/srv/tls/pem", True)
-        var refused = host_refusal(AppConfig())
-        _ = unsetenv(name)
-        assert_true(Bool(refused), name + " was served")
-        assert_true("M0_TLS_CERT and M0_TLS_KEY are m0serve's" in refused.value(), refused.value())
-    var checks = host_checks(AppConfig())
+def _tls_check(config: AppConfig, tls: TlsLoad = TlsLoad()) raises -> HostCheck:
+    var checks = host_checks(config, tls=tls)
     assert_equal(checks[len(checks) - 2].name, "tls")
-    assert_true(checks[len(checks) - 2].ok)
+    return checks[len(checks) - 2].copy()
+
+
+def test_half_a_tls_pair_is_refused_naming_the_half_given() raises:
+    """Either half alone, by flag or by variable: 78, and no library opened
+    to say so (`load_host_tls` loads nothing for it).
+
+    covers: H4
+    """
+    var by_flag = _parse("--tls-cert", "/srv/tls/cert.pem").config.copy()
+    assert_false(load_host_tls(by_flag).context.on())
+    assert_true(load_host_tls(by_flag).ok())
+    var refused = host_refusal(by_flag)
+    assert_true(Bool(refused), "half a pair was served")
+    assert_true("--tls-cert was given alone" in refused.value(), refused.value())
+    assert_true("give both (M0_TLS_CERT and M0_TLS_KEY), or neither" in refused.value(), refused.value())
+    _ = setenv("M0_TLS_KEY", "/srv/tls/key.pem", True)
+    var by_variable = host_refusal(AppConfig())
+    _ = unsetenv("M0_TLS_KEY")
+    assert_true(Bool(by_variable), "half a pair was served")
+    assert_true("--tls-key was given alone" in by_variable.value(), by_variable.value())
+    assert_true(_tls_check(AppConfig()).ok)
+    assert_equal(_tls_check(AppConfig()).detail, "plain HTTP")
+
+
+def test_the_tls_check_says_what_loading_the_pair_found() raises:
+    """The refusal is the load's own, with m0serve's fix; a pair that loaded
+    is named; and a pair nobody loaded is refused, never served in plain
+    HTTP.
+
+    covers: H4, H10
+    """
+    var pair = _parse("--tls-cert", "/srv/cert.pem", "--tls-key", "/srv/key.pem").config.copy()
+    assert_true(pair.tls_given())
+    var failed = TlsLoad()
+    failed.error = String("the certificate /srv/cert.pem expired")
+    var refused = _tls_check(pair, failed)
+    assert_false(refused.ok)
+    assert_equal(refused.detail, failed.error)
+    assert_true("M0_LIBSSL" in refused.fix, refused.fix)
+    var loaded = TlsLoad()
+    loaded.context = TlsContext(1, True)
+    loaded.found = String("/CN=localhost until 2027")
+    assert_true(_tls_check(pair, loaded).ok)
+    assert_equal(_tls_check(pair, loaded).detail, loaded.found)
+    assert_false(_tls_check(pair).ok, "a pair nobody loaded was served")
+
+
+def test_an_applications_own_context_stands_with_no_pair() raises:
+    """A context the application put in its `ServerConfig` is what the host
+    serves when neither half of the pair is given, and the check says so;
+    replaced by an empty one, that port had answered in plain HTTP.
+
+    covers: H10
+    """
+    var own = load_host_tls(AppConfig(), TlsContext(1, True))
+    assert_true(own.context.on())
+    assert_true(_tls_check(AppConfig(), own).ok)
+    assert_equal(_tls_check(AppConfig(), own).detail, "the application's own context")
+
+
+def test_the_tls_flags_outrank_their_variables_and_move_the_base_url() raises:
+    """`--tls-cert` over `M0_TLS_CERT`; the address an application prints
+    says `https` once both halves are given, whichever way and in whichever
+    order the port and the pair arrive, and `M0_BASE_URL` outranks it.
+
+    covers: E30, H10
+    """
+    _ = setenv("M0_TLS_CERT", "/env/cert.pem", True)
+    var one = _parse("--tls-key", "/flag/key.pem", "--port", "9100")
+    var both = _parse("--tls-cert", "/flag/cert.pem", "--tls-key", "/flag/key.pem")
+    _ = unsetenv("M0_TLS_CERT")
+    assert_equal(one.config.tls_cert, "/env/cert.pem")
+    assert_equal(one.config.base_url, "https://localhost:9100")
+    assert_equal(both.config.tls_cert, "/flag/cert.pem")
+    assert_equal(both.config.base_url, "https://localhost:8080")
+    assert_equal(_parse("--tls-cert", "/flag/cert.pem").config.base_url, "http://localhost:8080")
+    _ = setenv("M0_BASE_URL", "http://example.test", True)
+    var given = _parse("--tls-cert", "/c.pem", "--tls-key", "/k.pem")
+    _ = unsetenv("M0_BASE_URL")
+    assert_equal(given.config.base_url, "http://example.test")
+    # One the application set in code stands too, and a second overlay of
+    # the same command line (`serve` after `host_config`) changes nothing.
+    var pair: List[String] = ["--port", "9100", "--tls-cert", "/c.pem", "--tls-key", "/k.pem"]
+    var again = parse_host_flags(pair, parse_host_flags(pair, AppConfig()).config)
+    assert_equal(again.config.base_url, "https://localhost:9100")
+    var own = AppConfig()
+    own.base_url = String("http://notes.test")
+    var kept = parse_host_flags(List[String](pair[2:]), own)
+    assert_equal(kept.config.base_url, "http://notes.test")
+    with assert_raises(contains="--tls-key needs a path"):
+        _ = _parse("--tls-key", " ")
 
 
 def test_the_doctor_leaves_with_the_servers_code() raises:
@@ -566,7 +647,7 @@ def test_the_usage_names_every_flag_and_its_variable() raises:
         "--host", "--port", "--workers", "--threads", "--blocking-threads",
         "--access-log", "--sse-heartbeat-ms", "--app-tick-ms",
         "--max-keepalive-requests", "--max-connections", "--qos",
-        "--spawn-workers", "--doctor", "--help",
+        "--spawn-workers", "--tls-cert", "--tls-key", "--doctor", "--help",
     )
     for i in range(len(flags)):
         assert_true(flags[i] in text, flags[i] + " is missing from the usage")
@@ -578,6 +659,8 @@ def test_the_usage_names_every_flag_and_its_variable() raises:
             )
     assert_true("M0_MAX_KEEPALIVE_REQUESTS" in text)
     assert_true("M0_MAX_CONNECTIONS" in text)
+    assert_true("M0_TLS_CERT" in text)
+    assert_true("M0_TLS_KEY" in text)
     assert_true(text.startswith("usage: server [OPTIONS]"))
 
 

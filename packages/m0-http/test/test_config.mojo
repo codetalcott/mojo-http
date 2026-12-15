@@ -32,6 +32,8 @@ def _clear():
         String("M0_APP_TICK_MS"),
         String("M0_MAX_KEEPALIVE_REQUESTS"),
         String("M0_MAX_CONNECTIONS"),
+        String("M0_TLS_CERT"),
+        String("M0_TLS_KEY"),
     ]:
         _ = setenv(name, "", True)
 
@@ -138,6 +140,29 @@ def test_base_url_is_derived_from_the_configured_port() raises:
     _ = setenv("M0_PORT", "1234", True)
     var c = AppConfig()
     assert_equal(c.base_url, "http://localhost:1234")
+
+
+def test_the_tls_pair_is_two_paths_and_leaves_the_base_url_alone() raises:
+    """`M0_TLS_CERT` and `M0_TLS_KEY`, trimmed, read by this loader for both
+    entry points. The derived URL stays `http`: a program that gives this
+    config to a `Server` of its own serves plain HTTP, pair or no pair, and
+    the host, which serves it, says `https` itself.
+
+    covers: H10
+    """
+    _clear()
+    _ = setenv("M0_TLS_CERT", " /srv/cert.pem ", True)
+    var half = AppConfig()
+    assert_equal(half.tls_cert, "/srv/cert.pem")
+    assert_false(half.tls_given())
+    _ = setenv("M0_TLS_KEY", "/srv/key.pem", True)
+    var whole = AppConfig()
+    _clear()
+    assert_true(whole.tls_given())
+    assert_equal(whole.tls_key, "/srv/key.pem")
+    assert_equal(whole.base_url, "http://localhost:8080")
+    whole.resolve_base_url(secure=True)
+    assert_equal(whole.base_url, "https://localhost:8080")
 
 
 def test_access_log_accepts_true_and_one() raises:

@@ -577,10 +577,10 @@ def open_openssl(candidates: List[String]) raises -> OpenSslLibrary:
 
     var names = String("")
     for i in range(len(tried)):
-        names += ("\n  " if i else "") + tried[i]
+        names += (", " if i else "") + tried[i]
     raise Error(
         "OpenSSL 3 could not be opened. Set M0_LIBSSL to its libssl, or install"
-        " one where it can be found. Tried:\n  " + names
+        " one where it can be found. Tried: " + names
     )
 
 

@@ -81,9 +81,8 @@ multi-tab sync**, and CI runs every command in it on every pull request.
 ### What it is not
 
 - **No HTTP/2.** Terminate it at a proxy — gunicorn's answer, and the
-  same one applies here. m0serve serves TLS itself
-  ([TLS](docs/RUNNING.md#tls)); a Mojo application's host does not, so
-  terminate TLS in front of that.
+  same one applies here. TLS needs no proxy: m0serve and a Mojo
+  application's host both serve it ([TLS](docs/RUNNING.md#tls)).
 - **The served contract is stable from 1.0** — flags and environment
   variables, the `M0-Hold`/`M0-Channel` headers, and `m0pub.publish()`.
   A minor release does not break them. Everything else, such as the Mojo
@@ -100,8 +99,8 @@ Server-Sent Events and WebSockets, with a [Datastar](https://data-star.dev/)
 adapter for hypermedia UIs and SQLite and PostgreSQL bindings. The Python
 server above is one package in it (`m0-wsgi`).
 
-**mojo-http or flare.** For a Mojo service that needs TLS, HTTP/2 or HTTP/3
-in the server itself, or an HTTP client, use
+**mojo-http or flare.** For a Mojo service that needs HTTP/2 or HTTP/3 in
+the server itself, or an HTTP client, use
 [flare](https://github.com/ehsanmok/flare), a full networking stack for
 Mojo. mojo-http is narrower on purpose: choose it when the application is
 Python (WSGI or ASGI, served by `m0serve`), or when it serves live
@@ -214,12 +213,12 @@ def main() raises:
 | Package | Description | Tests |
 | --- | --- | --- |
 | `m0-core` | wyhash64, SHA-256 and HMAC-SHA256, SIMD JSON escape, HTML escape, JSON field parser, a C-ABI export | 89 |
-| `m0-http` | Router, content negotiation, ETag, SSE, WebSockets, CORS, config, health, logging, multi-worker supervisor, cross-worker broadcast bus, accept sharing, the Mojo host, request-parsing hardening, view table, HTML builder and fragment, fragment-or-page, url_for and Query, form bodies, signed session cookies, CSRF, a one-user login and live pages | 1298 |
+| `m0-http` | Router, content negotiation, ETag, SSE, WebSockets, CORS, config, health, logging, multi-worker supervisor, cross-worker broadcast bus, accept sharing, the Mojo host, request-parsing hardening, view table, HTML builder and fragment, fragment-or-page, url_for and Query, form bodies, signed session cookies, CSRF, a one-user login and live pages | 1303 |
 | `m0-datastar` | Datastar v1.0.4 wire format, `DatastarStream` fan-out with `Last-Event-ID` replay or the newest state at open and cross-worker broadcast, `read_signals`, a `Fragment[Datastar]` inside a frame, checked against the SDK's own conformance cases | 100 |
 | `m0-wsgi` | WSGI/ASGI gateway — run Django, Flask, FastHTML, or any WSGI/ASGI app on this server | 230 |
 | `m0-sqlite` | SQLite bindings, libsqlite3 opened with `dlopen` rather than linked — connections, statements, typed columns, queries checked when the database opens, transactions, migrations, bulk read-out, array virtual table, scalar functions written in Mojo, stamps that say which rows changed, a witness that says whether a table's pages were written | 203 |
 | `m0-postgres` | PostgreSQL bindings over libpq, opened with `dlopen` rather than linked — connections, bound parameters, text and binary results, SQLSTATE, `LISTEN`/`NOTIFY` | 84 |
-| **Total** | | **2004** |
+| **Total** | | **2009** |
 
 Modules are named `m0_*` — `mojo-http` is the repository, `m0` is the import prefix. Every capability, with the gate that proves it, is a row of [docs/SPEC.md](docs/SPEC.md).
 
@@ -637,7 +636,7 @@ different number.
 ```bash
 uv run poe                  # every task, with what it does
 uv run poe build-all        # compile each package to .mojoc
-uv run poe test-all         # 2004 unit tests, then compiles every example
+uv run poe test-all         # 2009 unit tests, then compiles every example
 uv run poe check-docs       # the docs gate, as the required check runs it
 uv run poe canary           # the whole suite against the Mojo nightly, then restore the pin
 ```

@@ -437,8 +437,11 @@ the static file's TLS write, a bare FIN, the TLS 1.2 floor, suites and
 order, the context built before the fork and the resumption knob;
 `smoke-doctor` for the refusal list; `smoke-tls-gateway` for the scheme
 at each of the six places an application is built and for the reads the
-inverted driver owes; and `test_host_flags.mojo` and `smoke-host-doctor`
-for the Mojo host's refusal of m0serve's certificate. Pre-release because
+inverted driver owes; and, for the Mojo host, `test_host_flags.mojo` and
+`smoke-host-doctor` for what it refuses and for serving the context it
+loaded or the application's own, `test_config.mojo` for a base URL that
+stays `http` where nothing serves the pair, and `smoke-host-tls`
+for one context across its loops and its workers. Pre-release because
 each smoke arm rebuilds `bin/m0serve`, and `m0_wsgi.mojoc` first when the
 arm edits m0-wsgi.
 

@@ -1171,6 +1171,10 @@ jobs:
       # smoke-doctor's shape, for the Mojo host.
       - name: Smoke test the Mojo host's flags and doctor
         run: uv run poe smoke-host-doctor
+      # SPEC H10: the same application over TLS in every shape the host has,
+      # a session resuming across loops on threads and across forked workers.
+      - name: Smoke test the Mojo host over TLS
+        run: uv run poe smoke-host-tls
       # SPEC M29: `--host ::` takes IPv6 and IPv4, `::1` IPv6 alone, and a
       # client is reported in its own family, through m0serve and the Mojo
       # host (here, beside host_check's other smokes, for their compile

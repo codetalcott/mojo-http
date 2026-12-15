@@ -77,6 +77,16 @@ measured nothing.
 
     python3 scripts/accept_spread.py --reaped --modes fork,spawn
 
+`--tls CERT KEY` serves every measurement but `--unstarted-gap` over TLS,
+the pair given to the server as `M0_TLS_CERT` and `M0_TLS_KEY`. A
+connection is handed over before a byte of it is read, so what changes
+hands is a connection whose handshake has not begun: a worker that will
+never run leaves its client waiting for a ServerHello, not for an answer.
+Each connection makes its handshake in its own thread, and one that times
+out there stays open, for the close to be read off its socket.
+
+    python3 scripts/accept_spread.py --reaped --tls cert.pem key.pem
+
 Every server is measured once all its workers have started, which each
 announces with its `Accept sharing: worker I of N` line: a worker that
 has not started is handed nothing, so a burst sent before then measures
@@ -103,7 +113,7 @@ import time
 
 import threading
 
-from probelib import NotServing, free_port, phase, stamp, stop, wait_healthy
+from probelib import NotServing, TlsClient, free_port, phase, stamp, stop, wait_healthy
 
 REPO = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 # SIGTERM to SIGKILL. The probe has closed every connection before it stops a
@@ -119,6 +129,32 @@ STARTED = "Accept sharing: worker %d of %d passes"
 
 GAVE_UP = ("reached, not respawning", "rapid crashes detected, stopping respawn")
 """What the supervisor prints when it stops respawning (`_try_respawn`)."""
+
+ASK = b"GET /pid HTTP/1.1\r\nHost: x\r\n\r\n"
+
+TLS = None
+"""`--tls`: a `TlsClient`, and its server's environment in `TLS_ENV`."""
+TLS_ENV = {}
+
+
+def dial(port):
+    """A connection to the server. Over TLS its handshake is still to come
+    (`pid_over`): made here, the first one a stopped worker held would stop
+    the burst behind it."""
+    s = socket.create_connection(("127.0.0.1", port), 5)
+    if TLS:
+        s = TLS.ctx.wrap_socket(s, server_hostname="localhost",
+                                do_handshake_on_connect=False)
+    return s
+
+
+def send_asks(conns):
+    """Every `/pid` request at once, ahead of any answer. Over TLS nothing
+    can be sent before the handshake, so `pid_over` sends each its own."""
+    if not TLS:
+        for c in conns:
+            c.sendall(ASK)
+
 
 INCARNATION = re.compile(r"^\[worker (?:respawn )?(\d+)\] pid=(\d+) starting", re.M)
 """The line each worker prints as it is forked, first or respawned."""
@@ -153,7 +189,7 @@ def start(bin_path, app_dir, port, workers, extra, log, app_bin=None,
           env_extra=None, target=None):
     """Start the server and return it once it listens (`target`, a URL,
     once that answers). The caller waits for the workers it needs."""
-    env = dict(os.environ, **(env_extra or {}))
+    env = dict(os.environ, **TLS_ENV, **(env_extra or {}))
     if app_bin:
         cmd = [app_bin]
         env.update(M0_PORT=str(port), M0_WORKERS=str(workers))
@@ -182,8 +218,12 @@ def stop_server(p):
 
 
 def pid_over(conn, send=True):
-    if send:
-        conn.sendall(b"GET /pid HTTP/1.1\r\nHost: x\r\n\r\n")
+    """The pid `conn` is answered with; `send` unless `send_asks` sent its
+    request. Over TLS the handshake and the request are both made here."""
+    if TLS:
+        conn.do_handshake()
+    if send or TLS:
+        conn.sendall(ASK)
     data = b""
     while True:
         head, sep, body = data.partition(b"\r\n\r\n")
@@ -206,7 +246,7 @@ def spread(port, n, gap):
     largest first."""
     conns = []
     for _ in range(n):
-        conns.append(socket.create_connection(("127.0.0.1", port), 5))
+        conns.append(dial(port))
         if gap:
             time.sleep(gap)
     counts = collections.Counter(pid_over(c) for c in conns)
@@ -333,7 +373,7 @@ def reaped(args, logs, mode, extra, port):
     """The `--reaped` measurement for one worker mode: a worker the
     supervisor reaps and does not replace is handed nothing. Returns a
     list of failures."""
-    name = "reaped " + mode
+    name = "reaped " + mode + (" tls" if TLS else "")
     log_path = os.path.join(logs, "accept-reaped-%s.log" % mode)
     phase("%s: start the server on %d" % (name, port))
     with open(log_path, "w") as log:
@@ -351,11 +391,9 @@ def reaped(args, logs, mode, extra, port):
             raise SystemExit("%s: worker 0 did not stay one process: %s"
                              % (name, worker0))
         phase("%s: a burst of %d with worker 1 gone" % (name, args.n))
-        conns = [socket.create_connection(("127.0.0.1", port), 5)
-                 for _ in range(args.n)]
+        conns = [dial(port) for _ in range(args.n)]
         began = time.monotonic()
-        for c in conns:
-            c.sendall(b"GET /pid HTTP/1.1\r\nHost: x\r\n\r\n")
+        send_asks(conns)
         answers = [None] * len(conns)
 
         def ask(i):
@@ -397,7 +435,7 @@ def queued(args, logs, mode, extra):
     was handed to a worker before it died, and was never received, is
     closed once the supervisor gives up on it (review RB). Returns a list
     of failures."""
-    name = "queued " + mode
+    name = "queued " + mode + (" tls" if TLS else "")
     port = free_port()
     log_path = os.path.join(logs, "accept-queued-%s.log" % mode)
     phase("%s: start the server on %d, no respawns allowed" % (name, port))
@@ -417,10 +455,8 @@ def queued(args, logs, mode, extra):
                              % (name, victim))
         phase("%s: stop worker 1, parked, and send a burst of %d" % (name, args.n))
         os.kill(victim, signal.SIGSTOP)
-        conns = [socket.create_connection(("127.0.0.1", port), 5)
-                 for _ in range(args.n)]
-        for c in conns:
-            c.sendall(b"GET /pid HTTP/1.1\r\nHost: x\r\n\r\n")
+        conns = [dial(port) for _ in range(args.n)]
+        send_asks(conns)
         answers = [None] * len(conns)
 
         def ask(i):
@@ -465,7 +501,9 @@ def queued(args, logs, mode, extra):
             for s in ready:
                 i = open_.pop(s)
                 try:
-                    data = s.recv(4096)
+                    # The socket's own bytes: over TLS the handshake is
+                    # unfinished, and what is asked is whether it was closed.
+                    data = socket.socket.recv(s, 4096)
                 except OSError:  # a reset is a close
                     data = b""
                 if data:
@@ -547,7 +585,16 @@ def main():
                     help="with --reaped: how long worker 0's answers are "
                          "waited for, and then how long a connection queued "
                          "to the dead worker may stay open after its death")
+    ap.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"),
+                    help="serve and measure over TLS, the chain verified "
+                         "against CERT")
     args = ap.parse_args()
+    if args.tls:
+        global TLS
+        TLS = TlsClient(args.tls[0])
+        TLS_ENV.update(M0_TLS_CERT=args.tls[0], M0_TLS_KEY=args.tls[1])
+        if args.unstarted_gap > 0:
+            raise SystemExit("--unstarted-gap is measured in plain HTTP")
     if args.workers < 2:
         raise SystemExit("--workers must be >= 2: one worker has nothing to share")
     extra_common = args.extra.split() if args.extra else []

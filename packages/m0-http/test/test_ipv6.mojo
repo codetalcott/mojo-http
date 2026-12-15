@@ -593,7 +593,7 @@ files as one program, where a second `external_call["read"]` with another
 signature is a conflicting declaration."""
 
 
-def _banner_of(address: String) raises -> Tuple[String, Int]:
+def _banner_of(address: String, secure: Bool = False) raises -> Tuple[String, Int]:
     """What `ListenConfig.listen(address)` prints with its banner on, read
     from a pipe standing in for stdout during the call, and the port the
     listener is bound to."""
@@ -614,7 +614,7 @@ def _banner_of(address: String) raises -> Tuple[String, Int]:
         try:
             if Int(external_call["dup2", c_int, c_int, c_int](c_int(w), c_int(1))) != 1:
                 raise Error("dup2() onto stdout failed, errno ", get_errno())
-            var ln = ListenConfig(max_bind_retries=1).listen(address)
+            var ln = ListenConfig(max_bind_retries=1, secure=secure).listen(address)
             port = Int(ln.socket.local_address.port)
             _ = ln^
         finally:
@@ -665,6 +665,19 @@ def test_the_banner_names_the_port_bound() raises:
             String("the banner does not name the port bound (", port, "): ", repr(text)),
         )
         assert_true(text.find("Lightbug") == -1, String("the banner names the upstream: ", repr(text)))
+
+
+def test_the_banner_of_a_tls_port_says_https() raises:
+    """A server that will speak TLS on the port says so: the Mojo host's
+    listening line is the address a person copies.
+
+    covers: H10
+    """
+    var got = _banner_of("127.0.0.1:0", secure=True)
+    assert_true(
+        got[0].find(String("m0_server: listening on https://127.0.0.1:", got[1], "\n")) != -1,
+        String("the banner of a TLS port: ", repr(got[0])),
+    )
 
 
 def main() raises:

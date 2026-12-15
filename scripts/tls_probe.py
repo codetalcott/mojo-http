@@ -6,6 +6,7 @@
     tls_probe.py suites  PORT CERT        T5: what the server will negotiate
     tls_probe.py stall   PORT CERT        a peer that stops inside its handshake
     tls_probe.py randoms PORT CERT ROUNDS every worker's ServerHello random its own
+    tls_probe.py host    PORT CERT        a Mojo host application over TLS
 
 CERT is the server's self-signed certificate, which every connection
 verifies the chain against, for the name `localhost`. `serve` expects
@@ -21,7 +22,15 @@ least a quarter of the rounds must have crossed workers. `--expect-none`
 is the knob's arm (`M0_TLS_RESUME=0`): no connection may resume.
 `--per-worker` is `--spawn-workers`, where each worker draws its own key:
 a reconnect resumes exactly when the worker that issued its ticket serves
-it, and a quarter of the rounds must still cross.
+it, and a quarter of the rounds must still cross. `--loops` is the Mojo
+host on threads (`M0_THREADS`), whose loops share one pid: `/instance`'s
+`x-worker` says which loop served.
+
+`host` is `poe smoke-host-tls`'s arm against `apps/host_check` (SPEC H10):
+the chain verified, 50 requests and then three pipelined on one connection,
+close_notify after `Connection: close` and after a half-closed request,
+and the plain `400`. What the host adds to `serve`'s subject is who
+answers, the loop or a pool thread behind it, so the smoke runs it on both.
 
 `stall` opens three connections at once, one that sends part of a
 ClientHello and stops, one that sends nothing, and one that completes its
@@ -320,26 +329,29 @@ def _read_all(raw):
     return got
 
 
-def _pid_and_ticket(port, ctx, session):
+def _who_and_ticket(port, ctx, session, loops):
     s = connect(port, ctx, session=session)
-    _, _, body, _ = get(s, "/pid")
-    return s, body.decode(), s.session_reused, s.session
+    status, headers, body, _ = get(s, "/instance" if loops else "/pid")
+    who = headers.get("x-worker") if loops else body.decode()
+    if not status.startswith("HTTP/1.1 200") or not who:
+        fail("asked who served a connection, the server answered %s %r" % (status, body[:80]))
+    return s, who, s.session_reused, s.session
 
 
-def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False):
+def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False, loops=False):
     phase("resume")
     ctx = context(cert, tls12)
     session = issuer = None
     reused = crossed = attempts = 0
     for r in range(rounds):
-        first, pid1, reused1, ticket = _pid_and_ticket(port, ctx, session)
+        first, pid1, reused1, ticket = _who_and_ticket(port, ctx, session, loops)
         if session is not None:
             attempts += 1
             reused += reused1
             if per_worker and bool(reused1) != (issuer == pid1):
                 fail("round %d: a ticket from worker %s %s on worker %s"
                      % (r, issuer, "resumed" if reused1 else "did not resume", pid1))
-        second, pid2, reused2, session = _pid_and_ticket(port, ctx, ticket)
+        second, pid2, reused2, session = _who_and_ticket(port, ctx, ticket, loops)
         issuer = pid2
         attempts += 1
         reused += reused2
@@ -354,6 +366,7 @@ def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False):
                 fail("round %d: a ticket from worker %s did not resume on worker %s"
                      % (r, pid1, pid2))
     proto = "TLS 1.2" if tls12 else "TLS 1.3"
+    kind = "loops" if loops else "workers"
     if per_worker:
         if crossed * 4 < rounds:
             fail("only %d of %d rounds reached two workers: accept sharing did not spread them"
@@ -370,10 +383,10 @@ def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False):
     if reused != attempts:
         fail("%d of %d reconnects resumed (%s)" % (reused, attempts, proto))
     if crossed * 4 < rounds:
-        fail("only %d of %d rounds reached two workers: accept sharing did not spread them"
-             % (crossed, rounds))
-    print("tls_probe: resume passed: %d of %d reconnects resumed, %d rounds across workers (%s)"
-          % (reused, attempts, crossed, proto))
+        fail("only %d of %d rounds reached two %s: accept sharing did not spread them"
+             % (crossed, rounds, kind))
+    print("tls_probe: resume passed: %d of %d reconnects resumed, %d rounds across %s (%s)"
+          % (reused, attempts, crossed, kind, proto))
 
 
 # A TLS 1.1 ClientHello, written by hand so the arm does not depend on what
@@ -547,6 +560,70 @@ def check_randoms(port, cert, rounds):
           % (len(seen), rounds))
 
 
+def _ends_in_close_notify(s, what):
+    """Everything `s` reads until the server's close_notify."""
+    got = b""
+    try:
+        while True:
+            c = s.recv(4096)
+            if not c:
+                return got
+            got += c
+    except ssl.SSLEOFError as e:
+        fail("%s ended with a bare FIN (%r; %r)" % (what, e, got[:60]))
+    except (ssl.SSLError, ConnectionResetError, BrokenPipeError) as e:
+        fail("%s ended in an error (%r; %r)" % (what, e, got[:60]))
+
+
+def check_host(port, cert):
+    phase("host: handshake")
+    ctx = context(cert)
+    s = connect(port, ctx)
+    if s.version() != "TLSv1.3":
+        fail("TLS 1.3 was not negotiated: %s" % s.version())
+
+    phase("host: keep-alive and pipelining")
+    _, _, pid, _ = get(s, "/pid")
+    if not pid.isdigit():
+        fail("/pid answered %r" % pid[:80])
+    for i in range(49):
+        status, _, body, _ = get(s, "/pid")
+        if body != pid:
+            fail("keep-alive request %d answered %s %r, want %r" % (i, status, body[:40], pid))
+    s.sendall(b"".join(b"GET /slow?ms=%d HTTP/1.1\r\nHost: localhost\r\n\r\n" % ms
+                       for ms in (3, 2, 1)))
+    left = b""
+    for ms in (3, 2, 1):
+        status, _, body, left = read_response(_Prefixed(s, left))
+        if not body.startswith(b'{"ms":%d,' % ms):
+            fail("pipelined request /slow?ms=%d answered %s %r" % (ms, status, body[:40]))
+    s.close()
+
+    phase("host: close_notify")
+    s = connect(port, ctx)
+    get(s, "/pid", b"Connection: close\r\n")
+    tail = _ends_in_close_notify(s, "a Connection: close response")
+    if tail:
+        fail("bytes after a Connection: close response: %r" % tail[:80])
+    s.close()
+    s = connect(port, ctx)
+    s.sendall(b"GET /pid HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    socket.socket.shutdown(s, socket.SHUT_WR)
+    got = _ends_in_close_notify(s, "a half-closed request")
+    if not got.startswith(b"HTTP/1.1 200") or not got.endswith(pid):
+        fail("a half-closed request was answered %r" % got[:80])
+    s.close()
+
+    phase("host: plain http")
+    raw = socket.create_connection(("127.0.0.1", port), timeout=15)
+    raw.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
+    got = _read_all(raw)
+    if not got.startswith(b"HTTP/1.1 400 ") or b"use an https:// URL" not in got:
+        fail("plain HTTP on the TLS port was answered %r" % got[:200])
+    print("tls_probe: host passed: 53 requests on one connection, three of them pipelined;"
+          " each close a close_notify; plain HTTP told to use https")
+
+
 def main(argv):
     if len(argv) < 4:
         sys.exit(__doc__)
@@ -555,13 +632,15 @@ def main(argv):
         check_serve(port, cert)
     elif cmd == "resume":
         check_resume(port, cert, int(argv[4]), "--tls12" in argv, "--expect-none" in argv,
-                     "--per-worker" in argv)
+                     "--per-worker" in argv, "--loops" in argv)
     elif cmd == "suites":
         check_suites(port, cert)
     elif cmd == "stall":
         check_stall(port, cert)
     elif cmd == "randoms":
         check_randoms(port, cert, int(argv[4]))
+    elif cmd == "host":
+        check_host(port, cert)
     else:
         sys.exit(__doc__)
 

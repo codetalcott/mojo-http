@@ -400,14 +400,14 @@
    "page": "llms.txt",
    "opens": "Exit codes, from `m0` and from the binary: 0; 1 the tool that ran failed;",
    "rows": {
-    "E30": "cb0e8b8d00f7"
+    "E30": "90c325d8f204"
    }
   },
   {
    "page": "llms.txt",
    "opens": "Flags are strict and named in `m0serve --help`; flags override `M0_*`",
    "rows": {
-    "E30": "cb0e8b8d00f7",
+    "E30": "90c325d8f204",
     "M6": "f23475cc8a96"
    }
   },
@@ -416,7 +416,7 @@
    "opens": "Platforms: macOS arm64 (13+), Linux x86_64 and aarch64 with glibc 2.35+",
    "rows": {
     "L18": "6d17cc34a372",
-    "H1": "70f5d1069ad7"
+    "H1": "9f1f8c36a272"
    }
   },
   {
@@ -458,7 +458,8 @@
    "opens": "The binary: flag over `M0_*` variable over default.",
    "rows": {
     "E27": "65498053162e",
-    "E30": "cb0e8b8d00f7"
+    "E30": "90c325d8f204",
+    "H10": "53c50c53bd2a"
    }
   },
   {
@@ -868,7 +869,7 @@
    "page": "packaging/m0/src/m0/templates/_common/AGENTS.md",
    "opens": "Every refusal, from `m0` and from the binary, is exit **78**",
    "rows": {
-    "E30": "cb0e8b8d00f7",
+    "E30": "90c325d8f204",
     "N25": "a0e9cbedf8ff"
    }
   },
@@ -877,9 +878,10 @@
    "opens": "Flag > environment > default; `bin/server --doctor` prints the result.",
    "rows": {
     "E27": "65498053162e",
-    "E30": "cb0e8b8d00f7",
+    "E30": "90c325d8f204",
     "E31": "9642f9150528",
-    "E32": "00dcaf573c56"
+    "E32": "00dcaf573c56",
+    "H10": "53c50c53bd2a"
    }
   },
   {
@@ -1287,7 +1289,7 @@
    "page": "skills/m0/SKILL.md",
    "opens": "- Exit codes from `m0` and",
    "rows": {
-    "E30": "cb0e8b8d00f7",
+    "E30": "90c325d8f204",
     "N25": "a0e9cbedf8ff"
    }
   },
@@ -1500,7 +1502,7 @@
    "opens": "A WSGI and ASGI server, `pip",
    "rows": {
     "L18": "6d17cc34a372",
-    "H1": "70f5d1069ad7"
+    "H1": "9f1f8c36a272"
    }
   },
   {
@@ -1582,10 +1584,10 @@
    "page": "llms.txt",
    "opens": "`--tls-cert FILE --tls-key FILE` (`M0_TLS_CERT`, `M0_TLS_KEY`) serves",
    "rows": {
-    "H1": "70f5d1069ad7",
+    "H1": "9f1f8c36a272",
     "H3": "cf455fc64f22",
-    "H4": "71be9b3a4527",
-    "H5": "5cbdd2c6d25c",
+    "H4": "c2d334109e2d",
+    "H5": "4014bc217af1",
     "H6": "0fafa7dbbfe4",
     "H8": "066de3e4598a"
    }
@@ -1594,21 +1596,23 @@
    "page": "packaging/m0serve/README.md",
    "opens": "HTTP/1.1 only, over TLS 1.2 and 1.3 with `--tls-cert` and `--tls-key`:",
    "rows": {
-    "H1": "70f5d1069ad7"
+    "H1": "9f1f8c36a272"
    }
   },
   {
    "page": "apps/site/home.md",
-   "opens": "No HTTP/2: terminate it at a proxy, as with gunicorn. m0serve serves",
+   "opens": "No HTTP/2: terminate it at a proxy, as with gunicorn. TLS needs none:",
    "rows": {
-    "H1": "70f5d1069ad7"
+    "H1": "9f1f8c36a272",
+    "H10": "53c50c53bd2a"
    }
   },
   {
    "page": "README.md",
    "opens": "**No HTTP/2.** Terminate it at a proxy",
    "rows": {
-    "H1": "70f5d1069ad7"
+    "H1": "9f1f8c36a272",
+    "H10": "53c50c53bd2a"
    }
   }
  ]

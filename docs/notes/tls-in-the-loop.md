@@ -2,7 +2,8 @@
 
 > A design note from the engineering record.
 
-How m0serve terminates TLS itself (SPEC H1-H9; DECISIONS D75-D78): OpenSSL
+How m0serve and the Mojo host terminate TLS themselves (SPEC H1-H10;
+DECISIONS D75-D78): OpenSSL
 opened at run time, an `SSL` on each connection's socket, driven by the
 event loop on its own thread, and one context built before the bind and
 the fork so every worker resumes every other's sessions. Before it the
@@ -226,6 +227,28 @@ the paths tried. The spike loaded its context in each worker after the
 fork: an unreadable key printed the banner, forked, and exited 78, while
 `--doctor` exited 0 for the same arguments.
 
+## The Mojo host
+
+The host runs the same event loop, so a Mojo application's TLS is the
+context and nothing else (SPEC H10, 2026-12-15). `serve` loads the pair
+once (`load_host_tls`), ahead of the doctor, the refusal list, the bind,
+the fork and the threads, and puts the context in the `ServerConfig` every
+loop is given. `M0_THREADS` is the shape the gateway had not shown: N
+loops in one process, one `SSL_CTX` between them, set up before the first
+loop starts and not changed after. Sessions resume across the two loops as
+they do across two forked workers, and a context loaded per loop or per
+worker is caught by `smoke-host-tls` as resumption lost.
+
+Two things differ from m0serve. Half a pair is 78 rather than a usage
+error, because the host gives everything it read and will not serve one
+code, whether a flag or a variable brought it. And the host has a base URL
+(`config.base_url`, for an application that prints or builds absolute
+links), which its command line turns to `https` when the pair is whole;
+`M0_BASE_URL` still outranks it. `AppConfig()` alone says `http`, pair or
+no pair: an application that hands it to a `Server` of its own serves plain
+HTTP, and a first cut that read the scheme off the environment had such an
+application print an `https` address nothing answered on.
+
 ## What it does not do
 
 - **Handshakes run on the loop's thread.** A full handshake is a
@@ -235,10 +258,6 @@ fork: an unreadable key printed the banner, forked, and exited 78, while
   returning clients; an ECDSA certificate signs faster.
 - **One certificate**, and a new one takes a restart (D76). No SNI, no
   mutual TLS, no OCSP stapling, no ALPN (SPEC H2).
-- **The Mojo host does not serve TLS.** It refuses `M0_TLS_CERT` and
-  `M0_TLS_KEY` with 78 (its `tls` check) rather than answer a
-  configuration written for HTTPS in plain HTTP. Its entry point, refusal
-  list and threads need the same context; that is the next change.
 - **No kernel TLS** (D78).
 - **`SSL_read` returning `SSL_ERROR_WANT_WRITE`** waits for the next read
   event rather than for the socket to drain. OpenSSL's TLS 1.3 server

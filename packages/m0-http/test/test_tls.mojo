@@ -78,6 +78,8 @@ def test_absent_paths_are_each_named() raises:
         assert_true("/nonexistent/m0-tls/a/libssl.so.3" in msg, msg)
         assert_true("/nonexistent/m0-tls/b/libssl.so.3" in msg, msg)
         assert_true("M0_LIBSSL" in msg, msg)
+        # One line: both refusal lists print it behind their own prefix.
+        assert_false("\n" in msg, msg)
         return
     raise Error("absent paths opened a library")
 

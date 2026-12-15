@@ -30,10 +30,16 @@ default is listed under **Behaviour changes**
   server's order; a plain `http://` request to the port is answered `400`
   saying to use `https://`. Applications see `https` (`wss` for a
   WebSocket), so Django's CSRF check needs no `SECURE_PROXY_SSL_HEADER`.
-  No HTTP/2, SNI or certificate reload; the Mojo host does not serve TLS,
-  and refuses `M0_TLS_CERT` and `M0_TLS_KEY` with 78 rather than serve
-  plain HTTP under them ([RUNNING](docs/RUNNING.md#tls), SPEC H1–H9,
-  [the note](docs/notes/tls-in-the-loop.md)).
+  No HTTP/2, SNI or certificate reload ([RUNNING](docs/RUNNING.md#tls),
+  SPEC H1–H9, [the note](docs/notes/tls-in-the-loop.md)).
+- **A Mojo application's host serves TLS**, with the same two flags and
+  variables and no change to the application. One context is loaded before
+  the bind and serves every loop, so a session resumes on any worker of
+  `M0_WORKERS` and any loop of `M0_THREADS`. The listening line says
+  `https`, and so does `host_config()`'s `base_url` unless `M0_BASE_URL`
+  is set. A pair that cannot be served, half of one included, is the
+  `tls` check's 78. The deployed image needs `libssl3` in `RUNTIME_LIBS`
+  ([The host](docs/MOJO_HOST.md#tls), SPEC H10).
 - m0serve's listen backlog is a setting: `--backlog N` or `M0_BACKLOG`, 1
   to 65535, asks the kernel for an accept queue of N, which it still holds
   to its own `somaxconn`. Unset, the listener asks for the system's limit,
@@ -50,7 +56,7 @@ default is listed under **Behaviour changes**
   `m0_server: listening on http://…`. `Ready to accept connections...`
   follows it as before. m0serve prints its own line and is unchanged.
 - **The README says when to use flare instead.** For a Mojo service that
-  needs TLS, HTTP/2 or HTTP/3 in the server, or an HTTP client, it points
+  needs HTTP/2 or HTTP/3 in the server, or an HTTP client, it points
   to [flare](https://github.com/ehsanmok/flare); it names mojo-http for a
   Python application and for live pages whose streams reach every worker.
 

@@ -153,7 +153,8 @@ platforms: macOS arm64, glibc Linux x86_64 and aarch64.
   the fix. Read the line; do not retry.
 - The binary: flag over `M0_*` variable over default. `--workers N` forks,
   `--threads N` is loops in one process (not both above 1),
-  `--blocking-threads N` is a handler pool behind each loop. `--doctor`
+  `--blocking-threads N` is a handler pool behind each loop, and
+  `--tls-cert FILE --tls-key FILE` serve TLS as m0serve's do. `--doctor`
   prints the resolved configuration as the last line of stdout, binds
   nothing, and exits with the code serving would. SIGTERM drains and
   exits 0.

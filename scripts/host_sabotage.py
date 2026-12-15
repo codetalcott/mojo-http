@@ -279,9 +279,9 @@ SABOTAGES = [
         HOST,
         "    var refusal = host_refusal(\n"
         "        config, H.max_workers(), H.max_threads(),\n"
-        "        pool_state_routes=_pool_state_routes[H](),\n"
+        "        pool_state_routes=_pool_state_routes[H](), tls=tls,\n"
         "    )\n",
-        "    var refusal = host_refusal(config)\n",
+        "    var refusal = host_refusal(config, tls=tls)\n",
     ),
     (
         "ViewsApp drops its state's worker limit",
@@ -296,12 +296,12 @@ SABOTAGES = [
         HOST,
         "    var refusal = host_refusal(\n"
         "        config, H.max_workers(), H.max_threads(),\n"
-        "        pool_state_routes=_pool_state_routes[H](),\n"
+        "        pool_state_routes=_pool_state_routes[H](), tls=tls,\n"
         "    )\n",
         "    var early_listener = ListenConfig().listen(config.address())\n"
         "    var refusal = host_refusal(\n"
         "        config, H.max_workers(), H.max_threads(),\n"
-        "        pool_state_routes=_pool_state_routes[H](),\n"
+        "        pool_state_routes=_pool_state_routes[H](), tls=tls,\n"
         "    )\n",
     ),
     # --- round 4: the id space and a raising make (SPEC E25) -------------------
@@ -607,9 +607,9 @@ SABOTAGES = [
         HOST,
         "    var checks = host_checks(\n"
         "        config, H.max_workers(), H.max_threads(), parallel_runtime,\n"
-        "        _pool_state_routes[H](),\n"
+        "        _pool_state_routes[H](), tls,\n"
         "    )\n",
-        "    var checks = host_checks(config, parallel_runtime=parallel_runtime)\n",
+        "    var checks = host_checks(config, parallel_runtime=parallel_runtime, tls=tls)\n",
     ),
     (
         "the doctor always exits 0",
@@ -671,8 +671,8 @@ SABOTAGES = [
         "a moved port leaves the base URL naming the old one",
         FLAGS,
         FLAGS_SRC,
-        '            config.base_url = "http://localhost:" + String(port)\n',
-        "            pass\n",
+        "        config.port = port\n        config.resolve_base_url()\n",
+        "        config.port = port\n",
     ),
     (
         "a flag that was not given overwrites tuning the application set",

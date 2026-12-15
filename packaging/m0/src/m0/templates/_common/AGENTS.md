@@ -303,7 +303,9 @@ Flag > environment > default; `bin/server --doctor` prints the result.
 comment that follows an SSE event), `M0_STREAM_KEEPALIVE_S` (TCP keepalive
 on a stream's socket), `M0_APP_TICK_MS`, `M0_MAX_KEEPALIVE_REQUESTS`,
 `M0_MAX_CONNECTIONS` (connections per loop; 1024, at most 65536),
-`M0_QOS`. A count that cannot be
+`M0_TLS_CERT` and `M0_TLS_KEY` (PEM files: the host then serves HTTPS,
+through an OpenSSL 3 opened at run time, and the image needs `libssl3` in
+`RUNTIME_LIBS`), `M0_QOS`. A count that cannot be
 served is a 78 whichever way it arrived. More than one core is
 `M0_THREADS=N`; `M0_WORKERS` forks, and is refused when the binary links
 MAX's parallel runtime (`max.algorithm.parallelize`), whose threads a
