@@ -123,9 +123,9 @@ def seal_key(lib: OpenSslFns, keys: KeysPtr, now_ns: Int, to: Int) -> Bool:
 
 def open_key(lib: OpenSslFns, keys: KeysPtr, now_ns: Int, name: Int, to: Int) -> Int:
     """The key that sealed a ticket named by the 16 bytes at `name`, copied
-    to `to`: 1 for this epoch's, 2 for the last one's (OpenSSL then sends
-    the client a fresh ticket), 0 for any other, which is a full handshake
-    and not an error."""
+    to `to`: 1 for this epoch's, 2 for the last one's (the client is then
+    owed a ticket under this epoch's), 0 for any other, which is a full
+    handshake and not an error."""
     var held = _lock(keys)
     if held == 0:
         return 0
@@ -166,8 +166,14 @@ def _ticket_key(
 ) abi("C") -> c_int:
     """OpenSSL's callback, on the loop's thread inside a handshake. Sealing:
     1 with `name`, `iv` and both contexts set, or 0 for no ticket. Opening:
-    `open_key`'s answer. Never an error, which would end the handshake: a
-    client that cannot resume is served by a full one."""
+    `open_key`'s answer, where 2 has OpenSSL send the client a new ticket
+    and 1 has it send none. Never an error, which would end the handshake:
+    a client that cannot resume is served by a full one.
+
+    On TLS 1.3 a ticket that opens is always a 2, which is OpenSSL's own
+    rule for the key it draws itself: a client uses each ticket once, so one
+    resumed without a new ticket makes a full handshake next time, and
+    resumes every second connection."""
     var library = opened_library()
     if library == 0:
         return 0
@@ -188,6 +194,8 @@ def _ticket_key(
             answer = 1
     else:
         answer = open_key(lib, keys, now, name, at)
+        if answer == 1 and lib.is_tls13(ssl):
+            answer = 2
     if answer != 0 and not (
         lib.cipher_init(cipher_ctx, at + _AES_AT, iv, seal == 1)
         and lib.mac_init(mac_ctx, at, MAC_KEY_SIZE)

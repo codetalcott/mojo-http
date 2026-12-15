@@ -90,6 +90,7 @@ comptime _SSL_OP_NO_TICKET = UInt64(1) << 14
 comptime _SSL_OP_SERVER_PREFERENCE = UInt64(1) << 22
 comptime _SSL_OP_NO_RENEGOTIATION = UInt64(1) << 30
 comptime _TLS1_2_VERSION = 0x0303
+comptime _TLS1_3_VERSION = 0x0304
 
 comptime TLS12_CIPHERS = "ECDHE-ECDSA-AES128-GCM-SHA256:ECDHE-RSA-AES128-GCM-SHA256:ECDHE-ECDSA-AES256-GCM-SHA384:ECDHE-RSA-AES256-GCM-SHA384:ECDHE-ECDSA-CHACHA20-POLY1305:ECDHE-RSA-CHACHA20-POLY1305"
 """TLS 1.2's suites, in the server's order: an ECDHE key exchange (forward
@@ -290,6 +291,7 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
     var _has_pending: _SslIntFn
     var _shutdown: _SslIntFn
     var _session_reused: _SslIntFn
+    var _ssl_version: _SslIntFn
     var _err_get: _ErrGetFn
     var _err_peek: _ErrGetFn
     var _err_string: _ErrStringFn
@@ -346,6 +348,7 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         self._has_pending = _checked[_SslIntFn](handle, "SSL_has_pending", path)
         self._shutdown = _checked[_SslIntFn](handle, "SSL_shutdown", path)
         self._session_reused = _checked[_SslIntFn](handle, "SSL_session_reused", path)
+        self._ssl_version = _checked[_SslIntFn](handle, "SSL_version", path)
         self._err_get = _checked[_ErrGetFn](handle, "ERR_get_error", path)
         self._err_peek = _checked[_ErrGetFn](handle, "ERR_peek_error", path)
         self._err_string = _checked[_ErrStringFn](handle, "ERR_error_string_n", path)
@@ -561,6 +564,11 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
 
     def ticket_state(self, ssl: Int) -> Int:
         return self._ctx_get_ex_data(self._get_ctx(ssl), c_int(0))
+
+    def is_tls13(self, ssl: Int) -> Bool:
+        """The handshake settled on TLS 1.3, known by the time OpenSSL asks
+        for a ticket's key."""
+        return self._ssl_version(ssl) == _TLS1_3_VERSION
 
     def random(self, to: Int, n: Int) -> Bool:
         """`n` bytes at `to` from OpenSSL's generator for secrets, which

@@ -331,7 +331,8 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
   server's order first; TLS 1.1 and older are refused (SPEC H7). No ALPN:
   a client offering `h2` is served HTTP/1.1.
 - Sessions resume on every worker: they share one ticket key, so a client
-  that reconnects to a sibling resumes rather than paying a full handshake
+  that reconnects to a sibling resumes rather than paying a full handshake,
+  and on TLS 1.3 is given a new ticket each time it does
   (SPEC H5). The key turns over every twelve hours and opens tickets for
   twelve more; the next handshake after that overwrites it, so an idle
   server keeps its last keys until somebody connects. Clients keep a
