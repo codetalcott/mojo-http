@@ -269,9 +269,15 @@ configuration applies first (`OPENSSL_CONF`, or the distribution's
 `openssl.cnf`) and the server's floor, list and order then override it:
 `smoke-tls` runs the suites check under a configuration that allows TLS 1.0
 at security level 0, because under OpenSSL 3's defaults the floor removed
-went unnoticed, the default security level refusing TLS 1.1 by itself. `testssl.sh` has not
-been run against the lifted server; `smoke-tls` holds the floor and the
-list on every pull request.
+went unnoticed, the default security level refusing TLS 1.1 by itself.
+
+`testssl.sh` 3.2.5 was run against the lifted server on 2026-12-15
+(`bin/m0serve` at `20f344c0`, two workers, OpenSSL 3.6.4, an M4, a
+certificate from a local CA): grade A+, nothing HIGH or CRITICAL, and
+neither of the spike's two LOW findings. What it still lists is not the
+server's TLS: the application's missing security headers and HSTS, and a
+CAA record `localhost` cannot have. That was one run by hand; what holds
+the floor, the list and the order on every pull request is `smoke-tls`.
 
 ## Refusals
 
