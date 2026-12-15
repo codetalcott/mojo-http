@@ -166,6 +166,7 @@ struct WSGIApp(Movable):
         protocol: String = "auto",
         lifespan: Bool = True,
         script_name: String = "",
+        secure: Bool = False,
     ) raises:
         """Import `module_name` and take its application callable.
 
@@ -195,6 +196,8 @@ struct WSGIApp(Movable):
                 remainder, and ASGI as `root_path` with `path` left whole —
                 the two protocols disagree about that, and `set_base` is
                 the one place either learns it.
+            secure: The server terminates TLS: `wsgi.url_scheme` and the
+                ASGI scope's `scheme` say `https` (`wss` for a WebSocket).
         """
         self._bridge = PyBridge()
         self.is_asgi = False
@@ -213,7 +216,7 @@ struct WSGIApp(Movable):
         self.is_asgi = resolved == "asgi"
         self._bridge.set_base(
             server_name, server_port, multiprocess, multithread,
-            script_name=script_name,
+            script_name=script_name, secure=secure,
         )
 
     def serve(mut self, req: HTTPRequest) raises -> HTTPResponse:

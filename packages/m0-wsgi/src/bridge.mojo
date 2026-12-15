@@ -726,6 +726,7 @@ struct PyBridge(Movable):
         multiprocess: Bool,
         multithread: Bool = False,
         script_name: String = String(""),
+        secure: Bool = False,
     ) raises:
         """Build the request-invariant environ entries, once.
 
@@ -737,8 +738,14 @@ struct PyBridge(Movable):
         `multithread` is what `wsgi.multithread` reports: True when this
         bridge is one of several serving threads in a process (the threaded
         execution mode), False under prefork or a single loop.
+
+        `secure` is whether the server terminates TLS (SPEC H8): the
+        scheme every request reports, `https` (`wss` for a WebSocket's
+        scope) rather than `http`, so a framework builds its absolute URLs
+        and checks its origins against what the browser sent.
         """
         ref cpy = Python().cpython()
+        var scheme = String("https") if secure else String("http")
         var d = cpy.PyDict_New()
         if not d:
             raise cpy.get_error()
@@ -756,7 +763,7 @@ struct PyBridge(Movable):
         # unmounted server, which is what both specs want at the root.
         _base_set(d, "SCRIPT_NAME", _py_str(script_name))
         _base_set(d, "REMOTE_ADDR", _py_str(""))
-        _base_set(d, "wsgi.url_scheme", _py_str("http"))
+        _base_set(d, "wsgi.url_scheme", _py_str(scheme))
 
         # (1, 0) — PyTuple_SetItem steals, so the two ints are handed over
         # and never freed here.
@@ -790,7 +797,7 @@ struct PyBridge(Movable):
         _base_set(ad, "version", _py_str("3.0"))
         _base_set(ad, "spec_version", _py_str("2.3"))
         _base_set(sd, "asgi", asgi^)
-        _base_set(sd, "scheme", _py_str("http"))
+        _base_set(sd, "scheme", _py_str(scheme))
         # ASGI's `root_path` is the mount prefix, and `path` stays whole
         # (Django's ASGIHandler strips it itself) -- the one place the two
         # protocols disagree about the prefix, see `build_environ`.
@@ -816,7 +823,8 @@ struct PyBridge(Movable):
         # WebSocket scope, which `spawn_ws` still builds in Python.
         # Startup-only PythonObject call.
         _ = self._ns["set_scope_base"](
-            _py_str(server_name), _py_str(server_port), _py_str(script_name)
+            _py_str(server_name), _py_str(server_port), _py_str(script_name),
+            _py_bool(secure),
         )
         self._script_len = script_name.byte_length()
 

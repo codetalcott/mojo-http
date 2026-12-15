@@ -43,7 +43,9 @@ import os
 import random
 import re
 import signal
+import select
 import socket
+import ssl
 import struct
 import subprocess
 import sys
@@ -390,6 +392,53 @@ def free_port(count=1):
     return base
 
 
+# --- TLS -------------------------------------------------------------------------
+
+
+class _SocketLikeTLS(ssl.SSLSocket):
+    """An `SSLSocket` that reads and half-closes as the socket a probe was
+    written against does. `shutdown(SHUT_WR)` sends a FIN alone: the
+    `SSLSocket`'s drops the TLS object, after which a read returns raw
+    ciphertext. `recv(n)` returns everything available up to `n`, where
+    the `SSLSocket`'s returns one record (16 KiB at most), so a probe that
+    paces its reads would read sixteen times slower than it was written to,
+    and a send deadline would meet a client the probe never meant."""
+
+    def shutdown(self, how):
+        socket.socket.shutdown(self, how)
+
+    def recv(self, n, flags=0):
+        data = super().recv(n, flags)
+        while data and len(data) < n:
+            if not self.pending():
+                readable, _, _ = select.select([self], [], [], 0)
+                if not readable:
+                    break
+            more = super().recv(n - len(data), flags)
+            if not more:
+                break
+            data += more
+        return data
+
+
+class TlsClient:
+    """Connections that speak TLS, verified against `cafile` for
+    `localhost`, for a probe that also runs in plain HTTP: `connect` stands
+    in for `socket.create_connection`, `wrap` takes a socket the probe set
+    up and connected itself. A bare FIN reads as an end, as it does on a
+    socket; a probe asserting close_notify reads it its own way."""
+
+    def __init__(self, cafile):
+        self.ctx = ssl.create_default_context(cafile=cafile)
+        self.ctx.sslsocket_class = _SocketLikeTLS
+
+    def wrap(self, sock):
+        return self.ctx.wrap_socket(sock, server_hostname="localhost")
+
+    def connect(self, address, timeout=socket._GLOBAL_DEFAULT_TIMEOUT):
+        return self.wrap(socket.create_connection(address, timeout))
+
+
 # --- server-sent events ------------------------------------------------------------
 
 
@@ -629,11 +678,13 @@ class WebSocket:
         self.status_line = None
 
     @classmethod
-    def connect(cls, host, port, path="/ws", timeout=10.0, host_header=None, headers=()):
+    def connect(cls, host, port, path="/ws", timeout=10.0, host_header=None, headers=(),
+                dial=socket.create_connection):
         """Connect, send the upgrade for `path` and read the head; check
         `status_line` for the answer. The Host header is `host:port` unless
-        `host_header` says otherwise."""
-        ws = cls(socket.create_connection((host, port), timeout=timeout))
+        `host_header` says otherwise. `dial` opens the connection
+        (`TlsClient.connect` for TLS)."""
+        ws = cls(dial((host, port), timeout=timeout))
         ws.handshake(path, "%s:%d" % (host, port) if host_header is None else host_header,
                      headers)
         return ws

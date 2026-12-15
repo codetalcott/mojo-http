@@ -12,7 +12,7 @@ and discarded until the client stops (`_reject_and_linger`).
 """
 
 from m0_server.event_loop_backend import EventLoopBackend
-from m0_server.c.socket import recv, shutdown, spare_capacity, ShutdownOption
+from m0_server.c.socket import shutdown, spare_capacity, ShutdownOption
 from m0_server.connection import ConnectionState
 from m0_server.framing import (
     BODY_CHUNKED, BODY_NONE, FRAME_INCOMPLETE, FRAME_REFUSED, FRAME_REQUEST,
@@ -45,6 +45,7 @@ from m0_server.loop.response import (
     _finish_response, _send_error_to_fd, _send_interim, _take_owed_interim,
 )
 from m0_server.loop.streams import _read_websocket
+from m0_server.loop.tls import conn_recv
 from m0_server.loop.offload import _hold_unsent
 
 
@@ -228,14 +229,12 @@ def _read_body[T: HTTPService, B: EventLoopBackend](
 
     # recv into per-slot staging buffer (avoids per-recv heap alloc)
     st.provision_pool.provisions[slot].recv_staging.clear()
-    var fd_desc = RawFileDescriptor(c_int(fd_val))
     var want = st.provision_pool.provisions[slot].recv_staging.capacity()
     var bytes_read: UInt
     try:
-        bytes_read = recv(
-            fd_desc,
+        bytes_read = conn_recv(
+            st.tls, slot, fd_val,
             spare_capacity(st.provision_pool.provisions[slot].recv_staging),
-            0,
         )
     except recv_err:
         if recv_err.would_block():
@@ -246,6 +245,9 @@ def _read_body[T: HTTPService, B: EventLoopBackend](
     if bytes_read == 0:
         _close_slot(handler, backend, st, slot, fd_val)
         return False
+    if st.tls.peer_ended(slot):
+        # TLS: as the head's read (`LoopTls.ended`).
+        st.provision_pool.provisions[slot].peer_eof = True
 
     st.provision_pool.provisions[slot].recv_staging._len = Int(bytes_read)
     st.provision_pool.provisions[slot].recv_buffer.extend(
@@ -332,7 +334,7 @@ def _decode_chunked_tail[T: HTTPService, B: EventLoopBackend](
         Span(st.provision_pool.provisions[slot].recv_buffer)[tail_start:]
     )
     if ret == -1:
-        _send_error_to_fd(fd_val, BadRequest(), _take_owed_interim(st, slot))
+        _send_error_to_fd(st.tls, slot, fd_val, BadRequest(), _take_owed_interim(st, slot))
         _close_slot(handler, backend, st, slot, fd_val)
         return -1
     var leftover = st.provision_pool.provisions[slot].chunk_decoder.pending_bytes
@@ -456,7 +458,6 @@ def _handle_read_headers[T: HTTPService, B: EventLoopBackend](
     # on that size -- but the staging copy that used to follow it is gone:
     # `List.extend` was 2.7 % of the loop thread and this was its largest
     # caller. The body and WebSocket paths keep the staging buffer.
-    var fd_desc = RawFileDescriptor(c_int(fd_val))
     var bytes_read: UInt
     # True only when recv itself RETURNED 0 — the peer's EOF. `bytes_read`
     # alone cannot carry that: the EAGAIN branch below reuses 0 as its
@@ -468,13 +469,12 @@ def _handle_read_headers[T: HTTPService, B: EventLoopBackend](
     var want = st.provision_pool.provisions[slot].recv_staging.capacity()
     st.provision_pool.provisions[slot].recv_buffer.reserve(have + want)
     try:
-        bytes_read = recv(
-            fd_desc,
+        bytes_read = conn_recv(
+            st.tls, slot, fd_val,
             Span(
                 unsafe_ptr=st.provision_pool.provisions[slot].recv_buffer.unsafe_ptr().unsafe_offset(have),
                 length=want,
             ),
-            0,
         )
         recv_eof = bytes_read == 0
     except recv_err:
@@ -497,6 +497,11 @@ def _handle_read_headers[T: HTTPService, B: EventLoopBackend](
         # PARTIAL request would re-arm and re-poll a socket that can never
         # complete it — on kqueue a level-triggered event storm until the
         # header timeout — instead of closing at the peer_eof check below.
+        st.provision_pool.provisions[slot].peer_eof = True
+    if st.tls.peer_ended(slot):
+        # TLS: the `SSL` read the peer's end behind these bytes, and the
+        # socket's FIN with it, so no event's EOF flag will say so
+        # (`LoopTls.ended`).
         st.provision_pool.provisions[slot].peer_eof = True
 
     if bytes_read > 0:
@@ -574,7 +579,7 @@ def _frame_buffered[T: HTTPService, B: EventLoopBackend](
         # on how its reads fell (review record LF72's head-path half).
         var pending = st.provision_pool.provisions[slot].pending_len()
         if pending > st.config.recv_buffer_limit():
-            _send_error_to_fd(fd_val, BadRequest())
+            _send_error_to_fd(st.tls, slot, fd_val, BadRequest())
             _close_slot(handler, backend, st, slot, fd_val)
             return FRAME_REFUSED
         # Scanned this far: the next call starts its terminator search, and
@@ -589,7 +594,7 @@ def _frame_buffered[T: HTTPService, B: EventLoopBackend](
         if framing.rule == REFUSED_BODY_TOO_LARGE:
             _refuse_too_large(handler, backend, st, slot, fd_val)
         else:
-            _send_error_to_fd(fd_val, _refusal(framing.rule))
+            _send_error_to_fd(st.tls, slot, fd_val, _refusal(framing.rule))
             _close_slot(handler, backend, st, slot, fd_val)
         return FRAME_REFUSED
 
@@ -835,7 +840,7 @@ def _process_request[T: HTTPService, B: EventLoopBackend](
             st.config.max_request_uri_length,
         )
     except from_parsed_err:
-        _send_error_to_fd(fd_val, BadRequest(), _take_owed_interim(st, slot))
+        _send_error_to_fd(st.tls, slot, fd_val, BadRequest(), _take_owed_interim(st, slot))
         _close_slot(handler, backend, st, slot, fd_val)
         return
 
@@ -1043,9 +1048,13 @@ def _reject_and_linger[T: HTTPService, B: EventLoopBackend](
     close linger is: that sweep is what bounds the wait, and with idle
     timeouts off the old immediate close is better than a held slot.
     """
-    _send_error_to_fd(fd_val, response^, _take_owed_interim(st, slot))
+    _send_error_to_fd(st.tls, slot, fd_val, response^, _take_owed_interim(st, slot))
     var linger = st.config.idle_timeout > 0
     if linger:
+        # Under TLS the close_notify goes ahead of the half-close: the
+        # socket takes nothing after `SHUT_WR`, so `detach`'s would never
+        # leave and the client would read a bare FIN (SPEC H1).
+        st.tls.close_notify(slot)
         try:
             shutdown(RawFileDescriptor(c_int(fd_val)), ShutdownOption.SHUT_WR)
         except:
@@ -1089,10 +1098,9 @@ def _linger_discard[T: HTTPService, B: EventLoopBackend](
         st.provision_pool.provisions[slot].recv_staging.clear()
         var n: UInt
         try:
-            n = recv(
-                RawFileDescriptor(c_int(fd_val)),
+            n = conn_recv(
+                st.tls, slot, fd_val,
                 spare_capacity(st.provision_pool.provisions[slot].recv_staging),
-                0,
             )
         except linger_err:
             if linger_err.would_block():

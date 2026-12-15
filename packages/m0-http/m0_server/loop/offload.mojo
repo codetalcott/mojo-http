@@ -12,7 +12,7 @@ credit the ack channel refused is retried every pass (`_retry_owed_acks`).
 """
 
 from m0_server.event_loop_backend import EventLoopBackend
-from m0_server.c.socket import send
+from m0_server.loop.tls import conn_send
 from m0_server.http import HTTPRequest, HTTPResponse
 from m0_server.http.common_response import InternalError
 from m0_server.http.chunked import encode_chunk
@@ -215,7 +215,7 @@ def _service_completions[T: HTTPService, B: EventLoopBackend](
         if len(last) > 0:
             var out = encode_chunk(Span(last)) if st.offload.chunked[abort_slot] else Bytes(Span(last))
             try:
-                _ = send(RawFileDescriptor(c_int(st.slot_fds[abort_slot])), Span(out), 0)
+                _ = conn_send(st.tls, abort_slot, st.slot_fds[abort_slot], Span(out))
             except:
                 pass
         st.offload.clear_stream(abort_slot)

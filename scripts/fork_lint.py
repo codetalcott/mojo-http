@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two mechanical defects of the lightbug fork, refused by text.
+"""Three mechanical defects of the lightbug fork, refused by text.
 
 1. A variadic libc function called through `external_call` outside its
    sanctioned wrapper. Darwin arm64 passes ALL variadic arguments on the
@@ -30,6 +30,20 @@
    a line number) with the reason its string cannot hold request bytes.
    It is empty: the fork holds no such slice. An entry that matches nothing
    is refused, so the list cannot rot.
+
+3. A socket read or write in the event loop that bypasses its TLS layer
+   (SPEC H9). Under `--tls-cert` a connection's bytes are OpenSSL's: a
+   bare `send`, `recv`, `send_file`, `sendmsg` or `writev` on a client
+   socket would put plaintext on the wire, or read ciphertext as a
+   request. So `event_loop.mojo` and `loop/` call them only through
+   `loop/tls.mojo` (`conn_send`, `conn_recv`, `conn_peek_ended`), and a
+   call by bare name, or an `external_call` of one of those symbols, is
+   refused elsewhere in the loop. ALLOWED_RAW_IO lists the sites that
+   cannot reach a TLS connection, by file and snippet, with the reason;
+   the one entry, `_pump_body_fd`'s `send_file`, is checked to follow the
+   function's return into its TLS branch. An entry that matches nothing is
+   refused. Scope: the loop alone. Elsewhere the fork sends bus datagrams,
+   hand-off descriptors and pool frames, none of them a client's bytes.
 
 Comments, docstrings and string literals are not code, and are not read.
 
@@ -91,6 +105,27 @@ ALLOWED_BYTE_SLICES = {
         "the mount's prefix is configuration, always ending in '/', which the "
         "cut drops: a codepoint boundary (both sites)",
 }
+
+# The event loop's files, where a client socket is read and written.
+LOOP = ("packages/m0-http/m0_server/event_loop.mojo", "packages/m0-http/m0_server/loop/")
+TLS_LAYER = "packages/m0-http/m0_server/loop/tls.mojo"
+RAW_IO = ("send", "recv", "send_file", "sendmsg", "writev")
+
+# (file, snippet of the code line) -> why that call never meets a TLS
+# connection.
+ALLOWED_RAW_IO = {
+    ("packages/m0-http/m0_server/loop/response.mojo", "var r = send_file("):
+        "`_pump_body_fd`'s plain branch: a TLS connection returns into "
+        "`_pump_body_fd_tls` before it, which reads the file and writes it "
+        "through the `SSL` (checked: GUARDED below)",
+}
+
+# (file, guard, call): in `file`, `guard` must come before `call` in the
+# same function, so the allowed raw call cannot be reached under TLS.
+GUARDED = [
+    ("packages/m0-http/m0_server/loop/response.mojo",
+     "return _pump_body_fd_tls(", "var r = send_file("),
+]
 
 # (file, snippet) of an `external_call` whose first argument is not a string
 # literal -> why it is not a variadic symbol. Empty.
@@ -222,6 +257,58 @@ def check_byte_slices(rel, src, allowed):
     return found, used
 
 
+_RAW = re.compile(r"(?<![\w.])(" + "|".join(RAW_IO) + r")\s*\(")
+_RAW_EXTERNAL = re.compile(
+    r"external_call\s*\[\s*[\"']{1,3}(" + "|".join(RAW_IO + ("write", "read")) + r")[\"']")
+
+
+def check_raw_io(rel, src, allowed):
+    """Findings for one loop file: a raw socket call outside `allowed`; and
+    the keys of `allowed` it matched."""
+    if not rel.startswith(LOOP) or rel == TLS_LAYER:
+        return [], set()
+    code = code_only(src, keep_strings=True)
+    bare = code_only(src, keep_strings=False)
+    lines = code.split("\n")
+    found, used = [], set()
+    hits = [(m.start(), m.group(1)) for m in _RAW.finditer(bare)]
+    hits += [(m.start(), m.group(1)) for m in _RAW_EXTERNAL.finditer(code)]
+    for pos, name in sorted(hits):
+        ln = code.count("\n", 0, pos) + 1
+        text = lines[ln - 1]
+        key = next((k for k in allowed if k[0] == rel and k[1] in text), None)
+        if key:
+            used.add(key)
+        else:
+            found.append(
+                f"{rel}:{ln}: `{name}` on a socket in the event loop -- under TLS it "
+                f"bypasses the `SSL` (SPEC H9); go through loop/tls.mojo's conn_send, "
+                f"conn_recv or conn_peek_ended, or allow it in scripts/fork_lint.py "
+                f"ALLOWED_RAW_IO with the reason it never meets a TLS connection"
+            )
+    return found, used
+
+
+def check_guarded(rel, src, guarded):
+    """Each GUARDED call in `rel` follows its guard within one function."""
+    out = []
+    code = code_only(src, keep_strings=True)
+    for f, guard, call in guarded:
+        if f != rel:
+            continue
+        at = code.find(call)
+        if at < 0:
+            out.append(f"{rel}: GUARDED names `{call}`, which is not there")
+            continue
+        start = code.rfind("\ndef ", 0, at)
+        if code.find(guard, max(start, 0), at) < 0:
+            out.append(
+                f"{rel}: `{call}` is not preceded by `{guard}` in its function: a TLS "
+                f"connection could reach it (SPEC H9)"
+            )
+    return out
+
+
 def mojo_files(root):
     for d in SCAN_DIRS:
         base = root / d
@@ -251,9 +338,19 @@ def lint(root):
             f, u = check_byte_slices(rel, src, ALLOWED_BYTE_SLICES)
             problems += f
             used |= u
+        f, u = check_raw_io(rel, src, ALLOWED_RAW_IO)
+        problems += f
+        used |= u
+        problems += check_guarded(rel, src, GUARDED)
     for key in ALLOWED_BYTE_SLICES:
         if key not in used:
             problems.append(f"ALLOWED_BYTE_SLICES entry {key} matches no line: delete it")
+    for key in ALLOWED_RAW_IO:
+        if key not in used:
+            problems.append(f"ALLOWED_RAW_IO entry {key} matches no line: delete it")
+    for f, _, _ in GUARDED:
+        if not (root / f).is_file():
+            problems.append(f"GUARDED names {f}, which does not exist")
     for rels in [*SANCTIONED.values(), *SANCTIONED_LINUX_ONLY.values()]:
         for rel in rels:
             if not (root / rel).is_file():
@@ -349,6 +446,45 @@ def selftest():
     expect("... marks its entry used", len(used) == 1, True)
     f, _ = check_byte_slices("g.mojo", "out += HEX[byte=1:2]\n", allowed)
     expect("an allowlist key is per file", f, True)
+    loop = "packages/m0-http/m0_server/loop/streams.mojo"
+    for name, call in [
+        ("a bare send", "    _ = send(RawFileDescriptor(c_int(fd)), Span(b), 0)\n"),
+        ("a bare recv", "    var n = recv(fd, Span(buf), 0)\n"),
+        ("a sendfile", "    var r = send_file(fd, body, 0, n)\n"),
+        ("a spaced call", "    _ = send (fd, b, 0)\n"),
+        ("a declared write", '    _ = external_call["write", Int](fd, p, n)\n'),
+        ("a declared send in single quotes", "    _ = external_call['send', Int](fd, p, n, 0)\n"),
+    ]:
+        f, _ = check_raw_io(loop, call, {})
+        expect("raw io: " + name, f, True)
+    f, _ = check_raw_io("packages/m0-http/m0_server/event_loop.mojo", "    _ = send(fd, b, 0)\n", {})
+    expect("raw io in event_loop.mojo", f, True)
+    for name, call in [
+        ("conn_send", "    _ = conn_send(st.tls, slot, fd, Span(b))\n"),
+        ("a method named send", "    _ = st.accept_share.send(target, fd)\n"),
+        ("a send in a comment", "    # never send(fd, b, 0)\n"),
+        ("a send in a string", '    print("send(fd)")\n'),
+    ]:
+        f, _ = check_raw_io(loop, call, {})
+        expect("raw io, clean: " + name, f, False)
+    expect("raw io in the TLS layer",
+           check_raw_io(TLS_LAYER, "    return send(fd, b, 0)\n", {})[0], False)
+    expect("raw io outside the loop",
+           check_raw_io("packages/m0-http/m0_server/offload_wire.mojo", "    _ = send(fd, b, 0)\n", {})[0],
+           False)
+    allowed = {(loop, "var r = send_file("): "r"}
+    f, used = check_raw_io(loop, "    var r = send_file(fd, b, 0, n)\n", allowed)
+    expect("an allowlisted raw call", f, False)
+    expect("... marks its entry used", len(used) == 1, True)
+    g = [(loop, "return tls_path(", "var r = send_file(")]
+    expect("a guarded call with its guard",
+           check_guarded(loop, "def p():\n    if t:\n        return tls_path(x)\n    var r = send_file(fd)\n", g),
+           False)
+    expect("a guarded call without its guard",
+           check_guarded(loop, "def p():\n    var r = send_file(fd)\n", g), True)
+    expect("a guard in another function",
+           check_guarded(loop, "def q():\n    return tls_path(x)\n\ndef p():\n    var r = send_file(fd)\n", g),
+           True)
     expect("a docstring missing a sanctioned symbol", check_docstring('"""fcntl only"""'), True)
     expect("a docstring naming them all",
            check_docstring('"""' + " ".join(SANCTIONED) + '"""'), False)
@@ -368,7 +504,8 @@ def main(argv):
         for p in problems:
             print("  " + p)
         return 1
-    print("fork_lint: no variadic libc symbol called outside its wrapper, no `[byte=` slice in the fork")
+    print("fork_lint: no variadic libc symbol called outside its wrapper, no `[byte=` slice in the fork,"
+          " no socket call in the event loop past its TLS layer")
     return 0
 
 

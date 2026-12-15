@@ -26,6 +26,8 @@ SESSION_ENGINE = "django.contrib.sessions.backends.signed_cookies"
 USE_TZ = True
 DEFAULT_CHARSET = "utf-8"
 
-# The server terminates plain HTTP; a TLS-terminating proxy should forward the
-# scheme in this header. m0-wsgi always reports wsgi.url_scheme as "http".
+# Behind a proxy that terminates TLS, the server hears plain HTTP and reports
+# wsgi.url_scheme "http"; the proxy forwards the scheme in this header. When
+# the server terminates TLS itself (--tls-cert) it reports "https", and a
+# request without the header falls back to that.
 SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")

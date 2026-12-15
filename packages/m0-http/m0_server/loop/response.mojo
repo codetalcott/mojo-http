@@ -9,7 +9,7 @@ next request. `_send_error_to_fd` is the best-effort answer before a close.
 """
 
 from m0_server.event_loop_backend import EventLoopBackend
-from m0_server.c.socket import MSG_PEEK, recv, send, close, set_tcp_keepalive
+from m0_server.c.socket import close, set_tcp_keepalive
 from m0_server.connection import ConnectionState
 from m0_server.header import HeaderKey, KH_DATE
 from m0_server.http import (
@@ -18,6 +18,7 @@ from m0_server.http import (
 )
 from m0_server.http.date import http_date_from_unix, unix_now
 from m0_server.c.sendfile import send_file
+from m0_server.loop.tls import LoopTls, conn_send, conn_peek_ended
 from m0_server.c.zstd import ZstdCompressor
 from m0_server.io.bytes import Bytes
 from m0_server.server import ConnectionProvision
@@ -31,7 +32,7 @@ from m0_server.loop.state import (
     _slot_of, _stream_idle, _ws_linger,
 )
 from m0_server.loop.request import _drain_pipelined
-from std.ffi import c_int
+from std.ffi import c_int, external_call
 from std.sys import stderr
 
 
@@ -56,13 +57,11 @@ def _on_write[T: HTTPService, B: EventLoopBackend](
     # send deadline restarts on progress (`_arm_send_deadline`).
     var moved = False
     if remaining > 0:
-        var fd_desc = RawFileDescriptor(c_int(fd_val))
         var sent: UInt
         try:
-            sent = send(
-                fd_desc,
+            sent = conn_send(
+                st.tls, slot, fd_val,
                 Span(st.slot_response[slot])[st.slot_send_offset[slot]:],
-                0,
             )
         except send_err:
             if send_err.would_block():
@@ -109,7 +108,7 @@ def _on_write[T: HTTPService, B: EventLoopBackend](
     # predecessor or a slow reader of `--static` files provides.
     var file_owed = st.provision_pool.provisions[slot].body_fd_remaining
     var pumped = _pump_body_fd(
-        st.provision_pool.provisions[slot], fd_val
+        st.tls, slot, st.provision_pool.provisions[slot], fd_val
     )
     if pumped == BODY_FD_FATAL:
         _close_slot(handler, backend, st, slot, fd_val)
@@ -135,7 +134,50 @@ comptime BODY_FD_MORE = 0
 comptime BODY_FD_FATAL = -1
 
 
-def _pump_body_fd(mut provision: ConnectionProvision, fd_val: Int) -> Int:
+def _pread(fd: Int, mut buf: List[UInt8], n: Int, offset: Int) -> Int:
+    """`pread` into `buf`, declared as m0-sqlite's witness declares it (one
+    declaration per C symbol per program)."""
+    var r = external_call["pread", Int, c_int, Pointer[NoneType, MutUntrackedOrigin], Int, Int](
+        c_int(fd),
+        buf.unsafe_ptr().unsafe_bitcast[NoneType]().unsafe_origin_cast[MutUntrackedOrigin](),
+        n,
+        offset,
+    )
+    _ = buf
+    return r
+
+
+def _pump_body_fd_tls(mut tls: LoopTls, slot: Int, mut provision: ConnectionProvision) -> Int:
+    """`_pump_body_fd` for a TLS connection: `sendfile` would put the file
+    on the wire in the clear, so it is read and written through the `SSL`.
+    A chunk the socket takes only part of is read again from its offset
+    next time, the same bytes, which a moving-buffer retry accepts."""
+    var chunk = List[UInt8](length=min(65536, provision.body_fd_remaining), fill=0)
+    while provision.body_fd_remaining > 0:
+        var want = min(len(chunk), provision.body_fd_remaining)
+        var got = _pread(provision.body_fd, chunk, want, provision.body_fd_offset)
+        if got <= 0:
+            provision.close_body_fd()
+            return BODY_FD_FATAL
+        var sent: UInt
+        try:
+            sent = conn_send(tls, slot, -1, Span(chunk)[:got])
+        except e:
+            if e.would_block():
+                return BODY_FD_MORE
+            provision.close_body_fd()
+            return BODY_FD_FATAL
+        provision.body_fd_offset += Int(sent)
+        provision.body_fd_remaining -= Int(sent)
+        if Int(sent) < got:
+            return BODY_FD_MORE
+    provision.close_body_fd()
+    return BODY_FD_DONE
+
+
+def _pump_body_fd(
+    mut tls: LoopTls, slot: Int, mut provision: ConnectionProvision, fd_val: Int
+) -> Int:
     """Push the pending file body at the socket until it stops taking it.
 
     Returns `BODY_FD_DONE` when nothing is owed (including the common case
@@ -154,6 +196,8 @@ def _pump_body_fd(mut provision: ConnectionProvision, fd_val: Int) -> Int:
     if provision.body_fd < 0 or provision.body_fd_remaining <= 0:
         provision.close_body_fd()
         return BODY_FD_DONE
+    if tls.ssl[slot] != 0:
+        return _pump_body_fd_tls(tls, slot, provision)
 
     while provision.body_fd_remaining > 0:
         var r = send_file(
@@ -240,15 +284,8 @@ def _answers_the_last_request(mut st: LoopState, slot: Int, fd_val: Int) -> Bool
         return False
     # Into a byte of its own: the look keeps nothing, so it has no reason
     # to touch, or grow, the receive buffer.
-    var one = Array[UInt8, 1](fill=0)
-    var n: UInt
-    try:
-        n = recv(RawFileDescriptor(c_int(fd_val)), Span(one), MSG_PEEK)
-    except:
-        # A reset, or a read that would wait, which a FIN rules out: no
-        # further request will be read either way.
-        return True
-    return n == 0
+    # TLS: the `SSL`'s buffer first, then the socket's (`conn_peek_ended`).
+    return conn_peek_ended(st.tls, slot, fd_val)
 
 
 
@@ -570,9 +607,8 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
     # and won't fire for a socket that was already writable before the filter was
     # added. Attempt an immediate send; fall back to kqueue only on EAGAIN.
     if response_len > 0:
-        var fd_desc = RawFileDescriptor(c_int(fd_val))
         try:
-            var sent = send(fd_desc, Span(st.slot_response[slot]), 0)
+            var sent = conn_send(st.tls, slot, fd_val, Span(st.slot_response[slot]))
             st.slot_send_offset[slot] = Int(sent)
         except send_err:
             if not send_err.would_block():
@@ -583,7 +619,7 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
     if st.slot_send_offset[slot] >= response_len:
         # The head has landed. A file body, if any, follows it — the two
         # are separate transfers and this is the ordering between them.
-        var pumped = _pump_body_fd(st.provision_pool.provisions[slot], fd_val)
+        var pumped = _pump_body_fd(st.tls, slot, st.provision_pool.provisions[slot], fd_val)
         if pumped == BODY_FD_FATAL:
             _close_slot(handler, backend, st, slot, fd_val)
             return
@@ -660,7 +696,8 @@ def _after_send[T: HTTPService, B: EventLoopBackend](
 
 
 def _send_error_to_fd(
-    fd_val: Int, var response: HTTPResponse, var owed: Bytes = Bytes()
+    mut tls: LoopTls, slot: Int, fd_val: Int, var response: HTTPResponse,
+    var owed: Bytes = Bytes(),
 ):
     """Best-effort send an error response on a raw fd.
 
@@ -684,11 +721,7 @@ def _send_error_to_fd(
         owed.extend(Span(encoded))
         encoded = owed^
     try:
-        _ = send(
-            RawFileDescriptor(c_int(fd_val)),
-            Span(encoded),
-            0,
-        )
+        _ = conn_send(tls, slot, fd_val, Span(encoded))
     except:
         pass
 
@@ -716,7 +749,7 @@ def _send_interim(
     """
     var sent = 0
     try:
-        sent = Int(send(RawFileDescriptor(c_int(fd_val)), data, 0))
+        sent = Int(conn_send(st.tls, slot, fd_val, data))
     except:
         pass
     _owe_interim(st, slot, data, sent)

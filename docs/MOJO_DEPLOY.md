@@ -117,7 +117,9 @@ loop.
 
 ## Behind a proxy
 
-The server speaks HTTP/1.1 and no TLS; terminate TLS in front of it.
+The host speaks HTTP/1.1 and no TLS; terminate TLS in front of it. (m0serve
+serves TLS itself; the Mojo host does not, and refuses `M0_TLS_CERT` and
+`M0_TLS_KEY` with 78 rather than serve plain HTTP under them.)
 SIGTERM drains and exits 0 within five seconds, which is inside
 `docker stop`'s default grace. [The host](MOJO_HOST.md) has the shutdown
 rules and the configuration the binary reads.

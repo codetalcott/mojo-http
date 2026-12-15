@@ -53,10 +53,12 @@ from std.sys import stderr
 # The loop's modules. `LoopState`, `service_direct_completions` and the
 # shutdown's steps are imported for callers too: the ASGI executor takes
 # them from this module, as it did before the split.
-from m0_server.loop.state import LoopState, TIMER_APP_TICK
+from m0_server.loop.state import LoopState, TIMER_APP_TICK, UNUSED
+from m0_server.connection import ConnectionState
 from m0_server.loop.timers import _on_timer, _sweep_deadlines
 from m0_server.loop.accept import _admit_batches
 from m0_server.loop.request import _on_read
+from m0_server.loop.tls import OWED_READ_PASSES
 from m0_server.loop.response import _on_write
 from m0_server.loop.streams import (
     _deliver_bus_frames, _drain_outboxes, _linger_handler_closes,
@@ -241,6 +243,7 @@ def run_event_loop[T: HTTPService, B: EventLoopBackend](
             st.offload.note_pass(perf_counter_ns() - pass_start)
             if stop:
                 _run_shutdown(handler, backend, st)
+                st.tls.report()
                 if st.offload.ring_active() and getenv("M0_POOL_DEBUG", "") != "":
                     print(st.offload.wait_report(), file=stderr)
                 break
@@ -295,7 +298,8 @@ def _wait_for_events[B: EventLoopBackend](
     listener and the hand-off channel are edge-triggered, so what is still
     queued there will not wake it.
     """
-    var timeout = 0 if st.owes_accepts() else timeout_ms
+    # TLS: bytes an `SSL` holds raise no event (`loop/tls.mojo`).
+    var timeout = 0 if st.owes_accepts() or st.tls.owes_reads() else timeout_ms
     # A request waiting for the executor with room for it was refused by
     # the submit channel (`_hold_unsent`): no event announces the channel
     # draining, so the loop looks again when the refusal's wait ends, and
@@ -472,6 +476,19 @@ def _run_pass[T: HTTPService, B: EventLoopBackend](
         if backend.event_filter(i) == EVFILT_WRITE:
             _on_write(handler, backend, st, Int(backend.event_ident(i)))
 
+    # TLS: the reads owed to slots whose `SSL` holds bytes no event will
+    # announce, each while its read interest stands (`loop/tls.mojo`).
+    if st.tls.owes_reads():
+        var owed = st.tls.take_owed()
+        for s in owed:
+            if st.tls.ssl[s] == 0 or st.slot_fds[s] == UNUSED:
+                continue
+            if not st.slot_read_armed[s]:
+                continue
+            if st.provision_pool.provisions[s].state.kind == ConnectionState.RESPONDING:
+                continue
+            _on_read(handler, backend, st, st.slot_fds[s], False)
+
     # New connections, after every event of the connections already held
     # (ACCEPT_BATCH): at most one batch per door per pass, whether this
     # pass saw the door's edge or a previous batch left some owed. Not
@@ -545,12 +562,22 @@ def run_pass_once[T: HTTPService, B: EventLoopBackend](
     `max_connections` accepts' worth of passes, the bound one drain had
     before batches: under a flood the backlog never empties, and this
     callback must return for the application's tasks to run.
+
+    A TLS read owed (`loop/tls.mojo`) produces no readiness either, and is
+    taken the same way, up to `OWED_READ_PASSES` passes: a request whose
+    end OpenSSL read ahead waited a second for the tick before.
     """
     var n_events = backend.wait(0)
     var stop = _run_pass(handler, backend, st, n_events)
     var extra = st.max_conns // st.accept_batch if st.accept_batch > 0 else 0
-    while not stop and st.owes_accepts() and extra > 0:
-        extra -= 1
+    var owed_reads = OWED_READ_PASSES
+    while not stop:
+        if st.owes_accepts() and extra > 0:
+            extra -= 1
+        elif st.tls.owes_reads() and owed_reads > 0:
+            owed_reads -= 1
+        else:
+            break
         n_events = backend.wait(0)
         stop = _run_pass(handler, backend, st, n_events)
     return stop

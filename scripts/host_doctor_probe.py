@@ -313,6 +313,11 @@ def main() -> int:
     p = P()
     rows.append(("--spawn-workers", ["--port", str(p), "--spawn-workers"], {}, 78,
                  {"check": "spawn-workers"}))
+    # m0serve's certificate, which the host does not read: refused, never
+    # served in plain HTTP.
+    p = P()
+    rows.append(("M0_TLS_CERT", ["--port", str(p)], {"M0_TLS_CERT": "/srv/tls/cert.pem"}, 78,
+                 {"check": "tls"}))
     # The connections each loop holds (SPEC E43): flag over variable over
     # default, in both application shapes, as the doctor and the loop report
     # it; a count one loop cannot hold is refused with 78 whichever way it

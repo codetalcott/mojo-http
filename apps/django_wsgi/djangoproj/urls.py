@@ -4,7 +4,9 @@ import os
 import time
 
 from django.http import HttpResponse, StreamingHttpResponse
+from django.middleware.csrf import get_token
 from django.urls import path
+from django.views.decorators.csrf import csrf_protect
 
 
 def hello(request):
@@ -144,8 +146,23 @@ def pep3333_canary(request):
     return response
 
 
+@csrf_protect
+def csrf_form(request):
+    """A form Django's CSRF check guards, without the middleware on every
+    other view: GET is the token (and its cookie), POST the check.
+
+    Under TLS (`smoke-tls-gateway`) the POST carries an `https` Origin and no
+    forwarded-proto header, and passes only if the server says the request
+    is secure: Django compares the Origin with the scheme it was told.
+    """
+    if request.method == "GET":
+        return HttpResponse(get_token(request), content_type="text/plain")
+    return HttpResponse("accepted over " + request.scheme, content_type="text/plain")
+
+
 urlpatterns = [
     path("", hello),
+    path("csrf", csrf_form),
     path("cookies", cookies),
     path("cookies/echo", cookies_echo),
     path("session/bump", session_bump),

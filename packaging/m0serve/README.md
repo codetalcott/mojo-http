@@ -94,7 +94,8 @@ binary at each release. On an older system `pip` declines the wheel.
 
 ## Status
 
-HTTP/1.1 only: terminate TLS and HTTP/2 at a proxy, as with gunicorn. From
+HTTP/1.1 only, over TLS 1.2 and 1.3 with `--tls-cert` and `--tls-key`:
+terminate HTTP/2 at a proxy, as with gunicorn. From
 1.0 the served contract (the flags and environment variables, the
 `M0-Hold`/`M0-Channel` headers and `m0pub.publish()`) does not break in a
 minor release, and a minor leaves every other Thursday

@@ -26,8 +26,10 @@ Known limits, all inherited from the server rather than the bridge:
 - **Request bodies are fully buffered too**, and capped by
   `ServerConfig.max_request_body_size` (4 MB by default). Raise it for uploads.
 - **One request at a time per process.** See `WSGIApp` for why.
-- **No TLS.** `wsgi.url_scheme` is always `http`; terminate at a proxy and set
-  Django's `SECURE_PROXY_SSL_HEADER`.
+- **TLS is the server's when it is given a certificate** (`--tls-cert`,
+  `--tls-key`): `wsgi.url_scheme` and the ASGI scope's `scheme` then say
+  `https` (`wss` for a WebSocket). Behind a proxy that terminates TLS they
+  say `http`, and Django's `SECURE_PROXY_SSL_HEADER` is the answer.
 """
 
 from .bridge import PyBridge
@@ -94,7 +96,7 @@ from .cli import (
     wsgi_lanes_unserved,
     mounts_need_threads,
     pool_is_default, parallel_runtime_forked,
-    supervised, forks_without_exec, pg_listen_forked,
+    supervised, forks_without_exec, pg_listen_forked, tls_wanted,
     serves_offloaded, pool_thread_count, MAX_MOUNTS,
     asgi_mount_names,
     effective_cpus, performance_cpus, pool_cpus, usable_cpus, clamp_cpus,

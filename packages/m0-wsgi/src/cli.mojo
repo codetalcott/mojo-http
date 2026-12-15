@@ -34,6 +34,7 @@ from m0_server.c.platform import SC_NPROCESSORS_ONLN
 from m0_server.c.socket import SOMAXCONN
 from m0_server.address import join_host_port
 from m0_server.server_config import ServerConfig, reclaim_from_env
+from m0_server.tls_context import TlsContext
 from m0_server.header import Headers
 from m0_http.cmdline import is_long_flag, parse_int, read_long_flag
 from m0_http.config import AppConfig, listen_host, parse_env_int
@@ -327,6 +328,16 @@ struct ServeOptions(Copyable, Movable):
     Needs `--realtime`, which is what creates the bus and the subscriber
     registries there would otherwise be nothing to publish INTO.
     """
+    var tls_cert: String
+    """`--tls-cert PATH` (`M0_TLS_CERT`): the certificate chain to serve TLS
+    with, PEM, the server's certificate first. With `--tls-key`, every
+    connection is TLS; neither, none is; one alone is refused."""
+    var tls_key: String
+    """`--tls-key PATH` (`M0_TLS_KEY`): the certificate's private key, PEM."""
+    var tls: TlsContext
+    """The context `main` built from the pair before the checks, the bind
+    and the fork (`m0_server.tls_context.load_tls`), which `server_config`
+    hands every loop. Not a flag: plain until `main` sets it."""
     var show_version: Bool
     var show_doctor: Bool
     """`--doctor`: report what this configuration would do, and start nothing.
@@ -387,6 +398,9 @@ struct ServeOptions(Copyable, Movable):
         self.reload_dirs = List[String]()
         self.health_path = String("")
         self.pg_listen = String("")
+        self.tls_cert = String("")
+        self.tls_key = String("")
+        self.tls = TlsContext()
         self.show_help = False
         self.show_version = False
         self.show_doctor = False
@@ -419,6 +433,10 @@ struct ServeOptions(Copyable, Movable):
         # option, not a server one, so it has no ServerConfig field to
         # reach — the same position `M0_GRANT_KEY` is in.
         opts.pg_listen = String(getenv("M0_PG_LISTEN", "").strip())
+        # The certificate and key, m0serve's for the same reason. The Mojo
+        # host serves no TLS and refuses both names (its `tls` check).
+        opts.tls_cert = String(getenv("M0_TLS_CERT", "").strip())
+        opts.tls_key = String(getenv("M0_TLS_KEY", "").strip())
         # The two body limits, read with their flags' own parsers: a
         # container raises them without a start script. Not `AppConfig`'s,
         # for M0_PG_LISTEN's reason -- the Mojo host has no such flags.
@@ -587,6 +605,11 @@ struct ServeOptions(Copyable, Movable):
             out += self.mount_modules[i] + ":" + self.mount_attributes[i]
         return out^
 
+    def scheme(self) -> String:
+        """`https` once `main` has loaded a TLS context, else `http`: the
+        startup line's."""
+        return String("https") if self.tls.on() else String("http")
+
     def server_config(self, base: AppConfig) -> ServerConfig:
         """`base.server_config()` with the flags that reach `ServerConfig` applied.
 
@@ -614,6 +637,7 @@ struct ServeOptions(Copyable, Movable):
         if self.body_timeout >= 0:
             sc.body_read_timeout = self.body_timeout
         sc.enable_metrics = self.metrics
+        sc.tls = self.tls
         sc.body_size_notice = String(
             "m0serve: a request body over --max-body (",
             format_size(sc.max_request_body_size),
@@ -1203,6 +1227,12 @@ def forks_without_exec(opts: ServeOptions) -> Bool:
     return supervised(opts) and not opts.spawn_workers
 
 
+def tls_wanted(opts: ServeOptions) -> Bool:
+    """Whether either half of the TLS pair was given: the TLS rule reads
+    the pair, and the caller loads it, exactly then."""
+    return opts.tls_cert.byte_length() > 0 or opts.tls_key.byte_length() > 0
+
+
 def pg_listen_forked(opts: ServeOptions, macos: Bool) -> Bool:
     """Whether this configuration would connect to libpq in a forked child.
 
@@ -1651,6 +1681,8 @@ def _takes_value(name: String) -> Bool:
         or name == "--mount"
         or name == "--pg-listen"
         or name == "--ws-origin"
+        or name == "--tls-cert"
+        or name == "--tls-key"
     )
 
 
@@ -1817,6 +1849,14 @@ def _apply(mut opts: ServeOptions, name: String, value: String) raises:
         if not url:
             raise Error("--pg-listen needs a connection string")
         opts.pg_listen = url^
+    elif name == "--tls-cert" or name == "--tls-key":
+        var path = String(value.strip())
+        if not path:
+            raise Error(name + " needs a path")
+        if name == "--tls-cert":
+            opts.tls_cert = path^
+        else:
+            opts.tls_key = path^
     elif name == "--health-path":
         var path = String(value.strip())
         if not path.startswith("/"):
@@ -1991,6 +2031,14 @@ def usage() -> String:
         "                              LISTEN, so a trigger, a cron job or psql\n"
         "                              can reach a held stream (needs --realtime;\n"
         "                              M0_PG_LISTEN)\n"
+        "  --tls-cert PATH             serve TLS 1.2 and 1.3 with this PEM\n"
+        "                              certificate chain, the server's first\n"
+        "                              (M0_TLS_CERT; needs --tls-key and\n"
+        "                              OpenSSL 3, M0_LIBSSL naming its libssl).\n"
+        "                              Every connection is then TLS; a new\n"
+        "                              certificate takes a restart\n"
+        "  --tls-key PATH              the certificate's private key, PEM\n"
+        "                              (M0_TLS_KEY)\n"
         "  --health-path PATH          answer PATH in Mojo with a liveness JSON,\n"
         "                              never entering the application\n"
         "  --reload                    restart workers when a watched .py changes\n"

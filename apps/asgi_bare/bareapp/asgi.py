@@ -145,6 +145,14 @@ async def application(scope, receive, send):
     if scope["type"] == "websocket":
         # The echo server: accept, prefix-echo text, byte-echo binary,
         # close(1000) on "bye", reject any path but /ws.
+        if scope["path"] == "/ws/scheme":
+            # The scope's scheme, which is `wss` when the server terminates
+            # TLS (smoke-tls-gateway), and the HTTP scope's `https` beside
+            # it is reported by django_asgi's /meta.
+            await send({"type": "websocket.accept"})
+            await send({"type": "websocket.send", "text": scope["scheme"]})
+            await send({"type": "websocket.close", "code": 1000})
+            return
         if scope["path"] == "/ws/oversized":
             # One message the outbox can hold, then one it cannot, then a
             # marker. A server that dropped the oversized frame silently

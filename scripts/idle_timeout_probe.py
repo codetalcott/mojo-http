@@ -41,9 +41,12 @@ works" from "the server hangs up on everyone":
     but steadily arrives whole -- in memory and from a file, which refresh
     the deadline on separate paths
 
-usage: idle_timeout_probe.py PORT IDLE_TIMEOUT_SECONDS
+usage: idle_timeout_probe.py PORT IDLE_TIMEOUT_SECONDS [--tls CERT]
   against apps/asgi_bare with `--max-body 32m` and `--static /files=DIR`,
-  DIR holding `big.bin` (16 MiB); see `poe smoke-idle-timeout`
+  DIR holding `big.bin` (16 MiB); see `poe smoke-idle-timeout`. With
+  `--tls`, every connection speaks TLS, verified against CERT for
+  `localhost` (`poe smoke-tls`): the deadlines over the TLS layer's reads
+  and writes, and a WebSocket's linger inside it.
 """
 
 import socket
@@ -53,11 +56,13 @@ import time
 import traceback
 
 import probelib
-from probelib import CLOSE, TEXT, WebSocket, phase, stamp
+from probelib import CLOSE, TEXT, TlsClient, WebSocket, phase, stamp
 
 HOST = "127.0.0.1"
 PORT = int(sys.argv[1]) if len(sys.argv) > 1 else 8080
 IDLE = float(sys.argv[2]) if len(sys.argv) > 2 else 3.0
+TLS = TlsClient(sys.argv[sys.argv.index("--tls") + 1]) if "--tls" in sys.argv else None
+dial = TLS.connect if TLS else socket.create_connection
 
 # loop/state.mojo's WS_CLOSE_LINGER_NS, in seconds. Not configurable, and
 # deliberately not read from anywhere: if it changes, this constant is a
@@ -130,7 +135,7 @@ def get(sock, path="/"):
 
 
 def ws_handshake(path="/ws"):
-    ws = WebSocket.connect(HOST, PORT, path, timeout=15, host_header="x")
+    ws = WebSocket.connect(HOST, PORT, path, timeout=15, host_header="x", dial=dial)
     if ws.status_line is None:
         fail("connection closed during the WebSocket handshake")
         return None
@@ -152,7 +157,7 @@ def read_data_frame(ws, timeout=15):
 
 # --- 1. an idle keep-alive connection is closed, at the deadline -------------
 phase("an idle keep-alive connection, which must be closed at the deadline")
-sock = socket.create_connection((HOST, PORT), timeout=15)
+sock = dial((HOST, PORT), timeout=15)
 status = get(sock)
 if status is None or b"200" not in status:
     fail("the first request was not answered 200: %r" % status)
@@ -178,7 +183,7 @@ sock.close()
 # The control. Without it a server that closed every connection immediately
 # would pass phase 1's upper bound and read as working.
 phase("an active connection, which the idle deadline must NOT close")
-sock = socket.create_connection((HOST, PORT), timeout=15)
+sock = dial((HOST, PORT), timeout=15)
 if get(sock) is None:
     fail("the first request was not answered")
 else:
@@ -285,7 +290,7 @@ def bounded_rcvbuf(size):
     sock.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, size)
     sock.settimeout(15)
     sock.connect((HOST, PORT))
-    return sock
+    return TLS.wrap(sock) if TLS else sock
 
 
 def big_request(kind):
@@ -325,7 +330,7 @@ def drain(sock, want, budget, every=0.0, chunk=1 << 20):
 
 def late_upload():
     where = "an upload begun just before the previous response's idle deadline"
-    sock = socket.create_connection((HOST, PORT), timeout=15)
+    sock = dial((HOST, PORT), timeout=15)
     if get(sock) is None:
         fail_in(where, "the first request was not answered")
         sock.close()

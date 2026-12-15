@@ -2176,6 +2176,18 @@ lightbug_http, as the package m0_server
         `m0_server: listening on http://…`, where it read `🔥🐝 Lightbug is
         listening on http://…`, upstream's branding on every Mojo host
         application's first line (SPEC F25).
+      - c/openssl.mojo, tls_context.mojo, server_config.mojo,
+        event_loop.mojo, and loop/'s tls, state, accept, request, response,
+        streams, timers and offload (2026-12-14): TLS 1.2 and 1.3 terminated in the
+        event loop (SPEC H1-H9, docs/notes/tls-in-the-loop.md). OpenSSL 3
+        is opened with `dlopen` at run time, never linked; one context,
+        and with it the ticket key, is built before the fork and carried in
+        `ServerConfig.tls`; each loop's `LoopTls` holds an `SSL` per
+        connection and every read and write of a client's socket goes
+        through it (`conn_recv`, `conn_send`), a static file leaving
+        `sendfile` for a read and a TLS write. A plain HTTP request on a TLS
+        port is answered 400 in plain HTTP. Unused socket imports were
+        removed from offload.mojo and loop/.
 
     For the modification history carried into this repository:
         git log --no-merges -- packages/m0-http/lightbug_http \

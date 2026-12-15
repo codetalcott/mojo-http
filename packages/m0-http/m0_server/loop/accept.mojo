@@ -220,6 +220,10 @@ def _admit_connection[T: HTTPService, B: EventLoopBackend](
     st.active_count += 1
     if st.config.enable_metrics:
         st.metrics.accepts_total += 1
+    # TLS: the connection's `SSL`, whose handshake the eager read begins.
+    if not st.tls.attach(slot, fd_val):
+        _close_slot(handler, backend, st, slot, fd_val)
+        return
 
     st.provision_pool.provisions[slot].prepare_for_new_request()
     st.provision_pool.provisions[slot].keepalive_count = 0

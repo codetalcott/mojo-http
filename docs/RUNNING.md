@@ -241,8 +241,9 @@ has the Flask version of the whole thing.
 
 ## In front of it
 
-- Terminate TLS at a proxy. The server speaks plain HTTP/1.1. Fly, nginx,
-  Caddy and a cloud load balancer all speak HTTP/1.1 to the app.
+- The server speaks HTTP/1.1, over TLS when it is given a certificate
+  ([TLS](#tls)). HTTP/2 is a proxy's: Fly, nginx, Caddy and a cloud load
+  balancer all speak HTTP/1.1 to the app.
 - Compression is the proxy's, and a stream needs two things from it.
   The server sends no `Content-Encoding` (SPEC J8). A proxy that
   compresses a held SSE stream must flush at every event, or the stream
@@ -304,6 +305,50 @@ has the Flask version of the whole thing.
   IPv6, so an app a sibling calls there listens on `::`. An IPv4 client of
   `::` is reported as IPv4 (`127.0.0.1`), as a `0.0.0.0` listener reports
   it.
+
+## TLS
+
+`--tls-cert FILE --tls-key FILE` (`M0_TLS_CERT`, `M0_TLS_KEY`) serves every
+connection over TLS 1.2 or 1.3, on the port the server would otherwise
+serve in plain HTTP; the startup line says `https://`. The certificate file
+is PEM, the server's certificate first and its chain after it.
+
+```bash
+m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privkey.pem
+```
+
+- The pair is read once, before the bind and the fork. One half alone is
+  a usage error (2). A file that cannot be read, a key that is not the
+  certificate's, and a certificate that has expired or is not valid yet
+  are each refused with 78, naming the file or the date, and `--doctor`
+  reports the same with the same exit, and a pair that loads with its
+  subject and expiry (SPEC H4). A renewed certificate takes a restart:
+  there is no reload, and one certificate per server, so no SNI (D76).
+- OpenSSL 3 is opened at run time, never linked: on Linux the system's
+  `libssl.so.3`, on macOS Homebrew's or MacPorts' `openssl@3`, never
+  Apple's. `M0_LIBSSL` names the file outright (SPEC H3).
+- TLS 1.2's suites are ECDHE with AES-GCM or ChaCha20-Poly1305, the
+  server's order first; TLS 1.1 and older are refused (SPEC H7). No ALPN:
+  a client offering `h2` is served HTTP/1.1.
+- Sessions resume on every worker: the ticket key is drawn once, before
+  the fork, so a client that reconnects to a sibling resumes rather than
+  paying a full handshake (SPEC H5). The key is not rotated while the
+  server runs. `M0_TLS_RESUME=0` issues no tickets. Under
+  `--spawn-workers` each worker draws its own key, and a ticket resumes
+  only where it was issued.
+- A plain `http://` request to the port is answered `400` with a body
+  saying to use `https://`, then closed (SPEC H6).
+- The application sees `https`: `wsgi.url_scheme`, the ASGI scope's
+  `scheme`, and `wss` for a WebSocket. Django's CSRF check accepts the
+  `https` origin with no `SECURE_PROXY_SSL_HEADER` (SPEC H8); set that
+  only behind a proxy that terminates TLS for you.
+- The encryption runs on the loop's thread, a full handshake's key
+  operation included, and `--static` files are read and encrypted rather
+  than sent with `sendfile`. There is no kernel TLS (D78).
+  [The note](notes/tls-in-the-loop.md) measures it against flare and
+  nginx.
+- The Mojo host does not serve TLS, and refuses `M0_TLS_CERT` and
+  `M0_TLS_KEY` with 78 rather than serve plain HTTP under them.
 
 ## Observability
 
@@ -475,11 +520,12 @@ has the Flask version of the whole thing.
 These flags have an `M0_*` variable: `--host`, `--port`, `--workers`,
 `--threads`, `--blocking-threads`, `--access-log`, `--qos`,
 `--spawn-workers`, `--max-body`, `--body-timeout`, `--max-connections`,
-`--backlog`, `--replay-frames`, `--max-keepalive-requests`, `--ws-origin` and
-`--pg-listen`, each named in `--help`. These variables have no flag:
-`M0_SSE_HEARTBEAT_MS`, `M0_SSE_FLUSH_MS`, `M0_STREAM_KEEPALIVE_S`,
-`M0_THREAD_HEADER`, `M0_INVERTED`, `M0_GRANT_KEY`, `M0_GRANT_KEY_PREV` and
-`M0_GRANT_COOKIE`. A flag beats the
+`--backlog`, `--replay-frames`, `--max-keepalive-requests`, `--ws-origin`,
+`--pg-listen`, `--tls-cert` and `--tls-key`, each named in `--help`. These
+variables have no flag: `M0_SSE_HEARTBEAT_MS`, `M0_SSE_FLUSH_MS`,
+`M0_STREAM_KEEPALIVE_S`, `M0_THREAD_HEADER`, `M0_INVERTED`, `M0_GRANT_KEY`,
+`M0_GRANT_KEY_PREV`, `M0_GRANT_COOKIE`, `M0_TLS_RESUME` and `M0_LIBSSL`. A
+flag beats the
 variable, which beats the default. Flags are strict: `--port 80eighty` is
 a usage error. Variables are lenient: `M0_PORT=80eighty` serves on the
 default port, and m0serve prints a line at startup naming the value it
