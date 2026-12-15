@@ -24,7 +24,8 @@ default is listed under **Behaviour changes**
   it, and `--doctor` reports the same, with the subject and expiry when the
   pair loads. Sessions resume on every worker (under `--spawn-workers`
   only on the one that issued the ticket; `M0_TLS_RESUME=0` issues no
-  tickets), under a key every worker shares, which turns over every twelve
+  tickets), each TLS 1.3 resumption handing the client its next ticket,
+  under a key every worker shares, which turns over every twelve
   hours and is overwritten by the first handshake after twenty-four;
   TLS 1.2
   takes only ECDHE suites with AES-GCM or ChaCha20-Poly1305, in the

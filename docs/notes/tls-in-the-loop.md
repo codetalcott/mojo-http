@@ -175,6 +175,21 @@ shown in the epoch after its own is answered with a fresh one, which the
 gate sees on TLS 1.2, where a resumed client is sent a ticket for no other
 reason.
 
+**The answer to a ticket that opens decides whether the client gets
+another.** Told `1`, OpenSSL resumes the session and sends nothing; told
+`2`, it sends a new ticket as well. Under the key it draws itself it
+renews every TLS 1.3 ticket, and a callback takes that over with the key.
+The first cut answered `1` for a ticket of the current epoch. A TLS 1.3
+client is to use a ticket once, and a server to issue one with every
+connection (RFC 9846 §C.4), so such a client resumed, had nothing to show
+next time, and made a full handshake: `wrk` opening a connection per
+request resumed 64,767 of 129,830 handshakes, where the spike, on
+OpenSSL's own key, had resumed 334,807 of 335,513 (Debian 12 aarch64 in
+colima, OpenSSL 3.6.4, 2026-12-15). Python's `ssl`, the gate's client,
+offers the old session again, so every reconnect there had resumed. A
+TLS 1.3 ticket that opens is now always a `2`, and the gate compares the
+ticket a resumed client holds with the one it showed.
+
 **One record, in a page shared across the fork.** The plan was a key each
 process works out for itself, from the epoch and a secret copied to it at
 the fork, and the first cut did that, hashing the secret forward at every

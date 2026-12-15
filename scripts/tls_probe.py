@@ -19,7 +19,11 @@ verifies the chain against, for the name `localhost`. `serve` expects
 opens a connection, keeps it open, and opens a second on the first's
 ticket, which accept sharing hands to the less loaded worker, the other
 one; `/pid` says which served each. Every reconnect must resume, and at
-least a quarter of the rounds must have crossed workers. `--expect-none`
+least a quarter of the rounds must have crossed workers. On TLS 1.3 each
+that resumed must also have been given its next ticket: a client that uses
+a ticket once, as TLS 1.3 asks, has nothing to show next time otherwise,
+and resumes every second connection. This client would show the old one
+again, so only the ticket's name tells. `--expect-none`
 is the knob's arm (`M0_TLS_RESUME=0`): no connection may resume.
 `--per-worker` is `--spawn-workers`, where each worker draws its own key:
 a reconnect resumes exactly when the worker that issued its ticket serves
@@ -359,12 +363,14 @@ def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False, loops
     phase("resume")
     ctx = context(cert, tls12)
     session = issuer = None
-    reused = crossed = attempts = 0
+    reused = crossed = attempts = renewed = 0
     for r in range(rounds):
         first, pid1, reused1, ticket = _who_and_ticket(port, ctx, session, loops)
         if session is not None:
             attempts += 1
             reused += reused1
+            # A client names its session after its ticket.
+            renewed += reused1 and ticket.id != session.id
             if per_worker and bool(reused1) != (issuer == pid1):
                 fail("round %d: a ticket from worker %s %s on worker %s"
                      % (r, issuer, "resumed" if reused1 else "did not resume", pid1))
@@ -375,6 +381,7 @@ def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False, loops
         issuer = pid2
         attempts += 1
         reused += reused2
+        renewed += reused2 and session.id != ticket.id
         first.close()
         second.close()
         if per_worker and bool(reused2) != (pid1 == pid2):
@@ -387,6 +394,9 @@ def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False, loops
                      % (r, pid1, pid2))
     proto = "TLS 1.2" if tls12 else "TLS 1.3"
     kind = "loops" if loops else "workers"
+    if not tls12 and renewed != reused:
+        fail("%d of %d resumed connections were given a next ticket: a client that uses each once"
+             " then makes a full handshake (%s)" % (renewed, reused, proto))
     if per_worker:
         if crossed * 4 < rounds:
             fail("only %d of %d rounds reached two workers: accept sharing did not spread them"
@@ -405,8 +415,8 @@ def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False, loops
     if crossed * 4 < rounds:
         fail("only %d of %d rounds reached two %s: accept sharing did not spread them"
              % (crossed, rounds, kind))
-    print("tls_probe: resume passed: %d of %d reconnects resumed, %d rounds across %s (%s)"
-          % (reused, attempts, crossed, kind, proto))
+    print("tls_probe: resume passed: %d of %d reconnects resumed, %d given a next ticket, %d rounds"
+          " across %s (%s)" % (reused, attempts, renewed, crossed, kind, proto))
 
 
 def check_rotate(port, cert, epoch, loops):
