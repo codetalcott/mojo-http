@@ -10,11 +10,14 @@ be green having tested nothing. Certificates are made per test by
 root as the suite is.
 """
 
-from std.ffi import c_int
-from std.subprocess import run
+from std.ffi import c_int, external_call
+from std.os import getenv
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
-from m0_server.c.openssl import OPENSSL_MIN_VERSION, open_openssl, openssl_library, openssl_path
+from m0_server.c.openssl import (
+    OPENSSL_MIN_VERSION, c_string, open_openssl, openssl_library, openssl_path,
+)
+from m0_server.c.process import getpid
 from m0_server.c.socket import close, recv, send
 from m0_server.c.socket_error import SysError
 from m0_server.loop.tls import LoopTls, PLAIN_HTTP_ON_TLS_PORT, conn_recv
@@ -22,16 +25,30 @@ from m0_server.tls_context import TlsContext, load_tls
 from test.support import _stream_pair
 
 
+def _shell(cmd: String) -> Int:
+    """`system(3)`'s exit status for `cmd`. Not `std.subprocess`: it
+    declares libc's `free` with a pointer, and `src/threads.mojo` declares
+    it with an `Int`, so the two cannot be in one program, and `test-http`
+    builds every test file as one."""
+    var buf = c_string(cmd)
+    var status = Int(external_call["system", c_int, Int](Int(buf.unsafe_ptr())))
+    _ = buf
+    return (status >> 8) & 0xFF
+
+
 def _certs(kind: String) raises -> String:
     """A fresh directory holding `cert.pem` and `key.pem` of `kind`."""
-    var dir = run("mktemp -d").strip()
-    var out = run("python3 scripts/tls_cert.py " + kind + " " + String(dir) + " 2>&1").strip()
-    assert_equal(String(out), String(dir), "tls_cert.py " + kind + " failed")
-    return String(dir)
+    var dir = getenv("TMPDIR", "/tmp").rstrip("/") + "/m0-test-tls-" + String(getpid()) + "-" + kind
+    var code = _shell(
+        "rm -rf '" + dir + "' && mkdir -p '" + dir + "' && python3 scripts/tls_cert.py "
+        + kind + " '" + dir + "' > /dev/null"
+    )
+    assert_equal(code, 0, "tls_cert.py " + kind + " failed")
+    return dir
 
 
 def _drop(dir: String) raises:
-    _ = run("rm -rf " + dir)
+    _ = _shell("rm -rf '" + dir + "'")
 
 
 def test_library_opens_at_or_above_the_floor() raises:
