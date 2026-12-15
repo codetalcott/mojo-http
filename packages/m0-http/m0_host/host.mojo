@@ -24,7 +24,13 @@ wrong. In this order:
    together, the two being one choice; and more workers than
    `AppHandler.max_workers()` allows, or more loops than `max_threads()`
    (which defaults to it), for an application whose state lives in one
-   handler. Exit 78, before anything is bound.
+   handler. Exit 78, before anything is bound. A certificate and its key
+   (`--tls-cert`, `--tls-key`) are loaded first, once, and the list is
+   given what came of it: half a pair, an expired certificate or no
+   OpenSSL is refused here like the rest, and a pair that loads is the one
+   context every worker and every loop serves, so a session resumes on any
+   of them (SPEC H5, H10). Nothing after this step opens a file or the
+   library.
 2. **Listen**, once, in the process that will fork.
 3. **The shared pages**, before the fork. The host's own page is
    m0serve's, made by the same function (`m0_http.prefork.prefork_page`):
@@ -200,6 +206,10 @@ from m0_server.offload import OffloadPool
 from m0_server.server_config import ServerConfig, reclaim_from_env
 from m0_server.http import HTTPRequest, HTTPResponse, InternalError
 from m0_server.service import HTTPService
+from m0_server.tls_context import (
+    TLS_LOAD_FIX, TLS_PAIR_FIX, TlsContext, TlsLoad, load_tls, tls_half,
+    tls_resume_from_env,
+)
 
 # Downward, through `m0_http.mojoc`: this package sits above both the fork
 # and `m0_http`, and neither imports it. See the module docstring.
@@ -931,6 +941,7 @@ def host_checks(
     max_threads: Int = 0,
     parallel_runtime: Optional[Bool] = None,
     pool_state_routes: List[String] = List[String](),
+    tls: TlsLoad = TlsLoad(),
 ) -> List[HostCheck]:
     """Every rule the host refuses a configuration by, in the order `serve`
     applies them, each evaluated.
@@ -948,7 +959,9 @@ def host_checks(
     letting this gather it (`parallel_runtime_linked`): the unit test links
     no MAX and still has to see the refusal, and the smoke that links it
     (SPEC E32) is where the gathered fact is proven. `pool_state_routes`
-    is the application's `AppHandler.pool_state_routes`.
+    is the application's `AppHandler.pool_state_routes`, and `tls` what
+    `load_host_tls` made of the certificate and its key: loaded by the
+    caller, because the context it holds is the one served.
     """
     var out = List[HostCheck]()
     # The port, first: what the listener binds. `--port` and `M0_PORT` are
@@ -1133,20 +1146,26 @@ def host_checks(
         ))
     else:
         out.append(HostCheck("spawned-marker", "not an exec'd m0serve worker"))
-    # m0serve's certificate and key, which the host does not read: served,
-    # a configuration written for HTTPS would answer in plain HTTP.
-    var tls_cert = String(getenv("M0_TLS_CERT", "").strip())
-    var tls_key = String(getenv("M0_TLS_KEY", "").strip())
-    if tls_cert.byte_length() > 0 or tls_key.byte_length() > 0:
+    # TLS (SPEC H10): the pair, then what loading it found, in m0serve's
+    # words (`m0_server.tls_context`). 78 for half a pair, where m0serve's
+    # is its usage error: the host refuses what it read and will not serve
+    # with one code, whether a flag or a variable brought it.
+    var half = tls_half(config.tls_cert, config.tls_key)
+    if half.byte_length() > 0:
+        out.append(HostCheck("tls", half, TLS_PAIR_FIX))
+    elif not config.tls_given():
+        out.append(HostCheck("tls", tls.found if tls.context.on() else "plain HTTP"))
+    elif not tls.ok():
+        out.append(HostCheck("tls", tls.error, TLS_LOAD_FIX))
+    elif not tls.context.on():
+        # A caller that skipped the load. Refused rather than passed: the
+        # host would answer in plain HTTP on a port configured for TLS.
         out.append(HostCheck(
-            "tls",
-            "M0_TLS_CERT and M0_TLS_KEY are m0serve's: the Mojo host serves"
-            " plain HTTP only",
-            "unset M0_TLS_CERT and M0_TLS_KEY, and terminate TLS at a proxy"
-            " in front of the host",
+            "tls", "the certificate was not loaded",
+            "load it with load_host_tls and pass the result",
         ))
     else:
-        out.append(HostCheck("tls", "plain HTTP"))
+        out.append(HostCheck("tls", tls.found))
     var linked: Bool
     if parallel_runtime:
         linked = parallel_runtime.value()
@@ -1187,17 +1206,34 @@ def host_refusal(
     max_threads: Int = 0,
     parallel_runtime: Optional[Bool] = None,
     pool_state_routes: List[String] = List[String](),
+    tls: TlsLoad = TlsLoad(),
 ) -> Optional[String]:
     """Why the host will not serve `config`, or None: the first of
-    `host_checks` that failed, with its fix. `parallel_runtime` and
-    `pool_state_routes` are `host_checks`' own."""
+    `host_checks` that failed, with its fix. `parallel_runtime`,
+    `pool_state_routes` and `tls` are `host_checks`' own."""
     var checks = host_checks(
-        config, max_workers, max_threads, parallel_runtime, pool_state_routes
+        config, max_workers, max_threads, parallel_runtime, pool_state_routes, tls
     )
     for i in range(len(checks)):
         if not checks[i].ok:
             return String(checks[i].detail, " (", checks[i].fix, ")")
     return None
+
+
+def load_host_tls(config: AppConfig, own: TlsContext = TlsContext()) -> TlsLoad:
+    """The certificate and key `config` names, loaded: what `host_checks`
+    refuses by, and the context every loop then serves. Neither named, or
+    half a pair, loads nothing and opens no library. `own` is the context
+    the application set in the `ServerConfig` it gave `serve`: a pair
+    outranks it, as a flag outranks tuning set in code, and with no pair it
+    stands."""
+    if not config.tls_given():
+        var out = TlsLoad()
+        out.context = own
+        if own.on():
+            out.found = String("the application's own context")
+        return out^
+    return load_tls(config.tls_cert, config.tls_key, tls_resume_from_env())
 
 
 def _pool_state_routes[H: AppHandler]() -> List[String]:
@@ -1214,6 +1250,7 @@ def host_report[H: AppHandler](
     flags: HostFlags,
     server_config: ServerConfig,
     parallel_runtime: Optional[Bool] = None,
+    tls: TlsLoad = TlsLoad(),
 ) -> Report:
     """`--doctor`: the configuration `serve` would run, and whether it would.
 
@@ -1227,8 +1264,7 @@ def host_report[H: AppHandler](
     cannot be built, is reported by the run. The application's own
     configuration is not rendered either; its checks run in its `main`
     before `serve` and so fire under `--doctor` exactly as they do without.
-    `parallel_runtime` is `host_checks`' own optional, for the test that
-    pins the fact.
+    `parallel_runtime` and `tls` are `host_checks`' own.
     """
     ref config = flags.config
     var report = Report(String(DOCTOR_FORMAT), String("m0_host"))
@@ -1274,6 +1310,17 @@ def host_report[H: AppHandler](
     report.add_fact("sources", "max_connections", flags.source("--max-connections"))
     report.add_fact("sources", "qos", flags.source("--qos"))
     report.add_fact("sources", "spawn_workers", flags.source("--spawn-workers"))
+    report.add_fact("sources", "tls_cert", flags.source("--tls-cert"))
+    report.add_fact("sources", "tls_key", flags.source("--tls-key"))
+
+    # m0serve's own two facts: whether TLS was asked for, and what loaded.
+    report.add_bool(
+        "tls", "on",
+        config.tls_cert.byte_length() > 0 or config.tls_key.byte_length() > 0
+        or tls.context.on(),
+    )
+    if tls.context.on():
+        report.add_fact("tls", "certificate", tls.found)
 
     var loops = config.threads if config.threads > 1 else config.workers
     var mode = String("single")
@@ -1307,7 +1354,7 @@ def host_report[H: AppHandler](
 
     var checks = host_checks(
         config, H.max_workers(), H.max_threads(), parallel_runtime,
-        _pool_state_routes[H](),
+        _pool_state_routes[H](), tls,
     )
     for i in range(len(checks)):
         if checks[i].ok:
@@ -1531,19 +1578,23 @@ def serve[H: AppHandler, P: Producer = NoProducer](
     var flags = read_flags_or_exit(seed)
     var config = flags.config.copy()
     flags.apply_to(server_config)
+    # The certificate, before the checks that refuse by it, and before the
+    # bind, the fork and the threads that will share its context (step 1).
+    var tls = load_host_tls(config, server_config.tls)
     if flags.doctor:
         # Before the refusal, not instead of it: the report carries the
         # same checks and leaves with the same code, having bound nothing.
-        var report = host_report[H](flags, server_config)
+        var report = host_report[H](flags, server_config, tls=tls)
         print(report.render(), flush=True)
         process_exit(report.exit_code())
     var refusal = host_refusal(
         config, H.max_workers(), H.max_threads(),
-        pool_state_routes=_pool_state_routes[H](),
+        pool_state_routes=_pool_state_routes[H](), tls=tls,
     )
     if refusal:
         print("host: " + refusal.value(), file=stderr)
         process_exit(EX_CONFIG)
+    server_config.tls = tls.context
     # The descriptors the connections need, before the bind, the fork and
     # the threads, so every loop inherits them (SPEC C21).
     _raise_descriptors(config, server_config)
@@ -1554,7 +1605,7 @@ def serve[H: AppHandler, P: Producer = NoProducer](
         return
     var workers = config.workers
 
-    var listener = ListenConfig().listen(config.address())
+    var listener = ListenConfig(secure=server_config.tls.on()).listen(config.address())
     var pieces = _prefork_pieces[H](workers)
 
     var worker = 0
@@ -1887,7 +1938,7 @@ def _serve_threaded[H: AppHandler, P: Producer](
     `exit_worker` -- nothing here was forked, so `main` returns.
     """
     var loops = config.threads
-    var listener = ListenConfig().listen(config.address())
+    var listener = ListenConfig(secure=server_config.tls.on()).listen(config.address())
     var pieces = _prefork_pieces[H](loops)
     var shutdown_fd = install_shutdown_signals()
     if shutdown_fd < 0:

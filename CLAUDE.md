@@ -246,10 +246,11 @@ history for both.
   bare `send`, `recv`, `send_file`, `sendmsg` or `writev` in
   `event_loop.mojo` or `loop/` is refused by `poe fork-lint`, whose
   allowlist holds the static file's `send_file` behind its TLS branch. The
-  TLS context is built ONCE, in m0serve's `_check_facts` before the bind
-  and the fork, and reaches every loop through `ServerConfig.tls`: one
-  built after the fork draws a ticket key per worker, and resumption
-  across workers (H5) is lost with nothing failing but `smoke-tls`.
+  TLS context is built ONCE, before the bind and the fork, in m0serve's
+  `_check_facts` and the host's `serve` (`load_host_tls`), and reaches
+  every loop through `ServerConfig.tls`: one built after the fork, or per
+  thread, draws a ticket key each, and resumption across loops (H5, H10)
+  is lost with nothing failing but `smoke-tls` and `smoke-host-tls`.
   OpenSSL is `dlopen`ed (`c/openssl.mojo`) like libpq, never linked;
   `smoke-tls` reads `bin/m0serve`'s link line. Bytes OpenSSL read ahead
   raise no event, so a slot is OWED a read: whatever drives passes itself
@@ -1021,8 +1022,8 @@ holds the bound and the full-loop lines both print, SPEC C20, E43),
 for, 1 to 65535, the system's `SOMAXCONN` unset; SPEC C28),
 `M0_INVERTED` (`1`
 runs the loop inside the executor's asyncio loop, where the topology
-allows), `M0_TLS_CERT` and `M0_TLS_KEY` (m0serve's `--tls-cert` and
-`--tls-key`; SPEC H1), and `M0_LIBPQ`, `M0_LIBSQLITE3`, `M0_LIBZSTD` and
+allows), `M0_TLS_CERT` and `M0_TLS_KEY` (`--tls-cert` and `--tls-key`, in
+m0serve and in the host; SPEC H1, H10), and `M0_LIBPQ`, `M0_LIBSQLITE3`, `M0_LIBZSTD` and
 `M0_LIBSSL` (the library to `dlopen`).
 
 A/B knobs, not flags, each a gate's negative arm or a measurement's:

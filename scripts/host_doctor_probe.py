@@ -20,6 +20,10 @@ carries a `fix` -- the server's on stderr, never stdout, as a usage error is
 both ways -- and no doctor run ever logs `listening` -- nothing was bound,
 which one row proves outright by doctoring a port a live server holds.
 
+A row given the TLS pair (SPEC H4, H10) is served over HTTPS and asked over
+it, the chain verified: a host that read the pair and answered in plain
+HTTP is not serving that row.
+
 Exits 0 printing one summary line, or 1 naming the first row that failed.
 Stdlib only.
 """
@@ -31,6 +35,7 @@ import json
 import os
 import signal
 import socket
+import ssl
 import subprocess
 import sys
 import time
@@ -71,17 +76,20 @@ def healthy(port: int) -> bool:
         return False
 
 
-def run_server(binary: str, args: list, env: dict, port: int, log: str) -> tuple:
+def run_server(binary: str, args: list, env: dict, port: int, log: str, ca: str = "") -> tuple:
     """Run for real. A process that exits on its own reports its code; one
     that serves is probed on `port`, SIGTERMed, and reports its drain's.
 
     The log is stdout then stderr, and stderr alone comes back too: a
-    refusal is said there (host.mojo, step 0)."""
+    refusal is said there (host.mojo, step 0). `ca` is the certificate a
+    row served over TLS is verified against; there the wait is for the
+    listener, and `after_healthy` is the one that asks."""
     err_log = log + ".err"
     with open(log, "w") as out, open(err_log, "w") as err:
         p = subprocess.Popen([binary, *args], env=clean_env(env), stdout=out, stderr=err)
         try:
-            wait_healthy("http://127.0.0.1:%d/health" % port, p, timeout=30)
+            wait_healthy(("127.0.0.1", port) if ca else "http://127.0.0.1:%d/health" % port,
+                         p, timeout=30)
             served = True
         except NotServing:
             # Exiting on its own is an answer; neither exiting nor serving is not.
@@ -91,7 +99,7 @@ def run_server(binary: str, args: list, env: dict, port: int, log: str) -> tuple
             served = False
         extra = None
         if served:
-            extra = after_healthy(port)
+            extra = after_healthy(port, ca)
             p.send_signal(signal.SIGTERM)
         try:
             code = p.wait(timeout=20)
@@ -102,11 +110,20 @@ def run_server(binary: str, args: list, env: dict, port: int, log: str) -> tuple
     return code, served, open(log).read() + said, said, extra
 
 
-def after_healthy(port: int) -> str:
-    """One more request, so an access log has a line to show."""
-    c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
-    c.request("GET", "/instance")
-    r = c.getresponse()
+def after_healthy(port: int, ca: str = "") -> str:
+    """One more request, so an access log has a line to show; over TLS,
+    verified, where the row gave the pair."""
+    if ca:
+        c = http.client.HTTPSConnection("127.0.0.1", port, timeout=5,
+                                        context=ssl.create_default_context(cafile=ca))
+    else:
+        c = http.client.HTTPConnection("127.0.0.1", port, timeout=5)
+    try:
+        c.request("GET", "/instance")
+        r = c.getresponse()
+    except (OSError, http.client.HTTPException) as e:
+        fail("serving on port %d, and a request over %s failed: %r"
+             % (port, "TLS" if ca else "HTTP", e))
     r.read()
     worker = r.getheader("x-worker") or ""
     c.close()
@@ -238,10 +255,20 @@ def holds_its_count(binary: str, args: list, env: dict, port: int, out_dir: str)
 def main() -> int:
     binary, base = sys.argv[1], int(sys.argv[2])
     out_dir = os.path.dirname(binary)
-    ports = iter(range(base, base + 40))
+    ports = iter(range(base, base + 50))
 
     def P() -> int:
         return next(ports)
+
+    phase("the certificates")
+    tls = {}
+    for kind in ("valid", "expired"):
+        where = os.path.join(out_dir, "tls-" + kind)
+        subprocess.run([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                     "tls_cert.py"), kind, where],
+                       check=True, stdout=subprocess.DEVNULL)
+        tls[kind] = (os.path.join(where, "cert.pem"), os.path.join(where, "key.pem"))
+    cert, key = tls["valid"]
 
     # (name, args, env, want_code, expect) -- `expect` checks the report.
     rows = []
@@ -313,11 +340,48 @@ def main() -> int:
     p = P()
     rows.append(("--spawn-workers", ["--port", str(p), "--spawn-workers"], {}, 78,
                  {"check": "spawn-workers"}))
-    # m0serve's certificate, which the host does not read: refused, never
-    # served in plain HTTP.
+    # TLS (SPEC H4, H10): the pair by flag over a variable naming no file,
+    # and by variable in the other application shape, each served over HTTPS
+    # with both banners saying so; then what cannot be served, each 78.
     p = P()
-    rows.append(("M0_TLS_CERT", ["--port", str(p)], {"M0_TLS_CERT": "/srv/tls/cert.pem"}, 78,
-                 {"check": "tls"}))
+    rows.append(("the TLS pair by flag, over its variable",
+                 ["--port", str(p), "--tls-cert", cert, "--tls-key", key],
+                 {"M0_TLS_CERT": os.path.join(out_dir, "absent.pem")}, 0,
+                 {"port": p, "ca": cert, "tls": ["/CN=localhost until ", "tickets on (OpenSSL "],
+                  "banner": "host_check on https://localhost:%d," % p,
+                  "log": "listening on https://127.0.0.1:%d" % p,
+                  "sources": {"tls_cert": "flag", "tls_key": "flag"}}))
+    p = P()
+    rows.append(("the TLS pair by variable, serve(AppConfig())", ["--port", str(p)],
+                 {"M0_TLS_CERT": cert, "M0_TLS_KEY": key, "M0_TLS_RESUME": "0",
+                  "M0_HOSTCHECK_ENV_CONFIG": "1"}, 0,
+                 {"port": p, "ca": cert, "tls": ["tickets off"],
+                  "log": "listening on https://127.0.0.1:%d" % p,
+                  "sources": {"tls_cert": "env", "tls_key": "env"}}))
+    # And a context the application set in its own ServerConfig, with no pair
+    # given: kept, where `serve` replaced it with none and answered in plain
+    # HTTP on a port the application had configured for TLS.
+    p = P()
+    rows.append(("the application's own TLS context", ["--port", str(p)],
+                 {"M0_HOSTCHECK_OWN_TLS": os.path.dirname(cert)}, 0,
+                 {"port": p, "ca": cert, "tls": ["the application's own context"],
+                  "log": "listening on https://127.0.0.1:%d" % p,
+                  "sources": {"tls_cert": "default", "tls_key": "default"}}))
+    p = P()
+    rows.append(("--tls-cert alone", ["--port", str(p), "--tls-cert", cert], {}, 78,
+                 {"port": p, "check": "tls", "detail": "--tls-cert was given alone"}))
+    p = P()
+    rows.append(("M0_TLS_KEY alone", ["--port", str(p)], {"M0_TLS_KEY": key}, 78,
+                 {"port": p, "check": "tls", "detail": "--tls-key was given alone"}))
+    p = P()
+    rows.append(("an expired certificate",
+                 ["--port", str(p), "--tls-cert", tls["expired"][0], "--tls-key", tls["expired"][1]],
+                 {}, 78, {"port": p, "check": "tls", "detail": "2020-01-02"}))
+    p = P()
+    absent = os.path.join(out_dir, "absent-libssl")
+    rows.append(("an OpenSSL that cannot be found",
+                 ["--port", str(p), "--tls-cert", cert, "--tls-key", key],
+                 {"M0_LIBSSL": absent}, 78, {"port": p, "check": "tls", "detail": absent}))
     # The connections each loop holds (SPEC E43): flag over variable over
     # default, in both application shapes, as the doctor and the loop report
     # it; a count one loop cannot hold is refused with 78 whichever way it
@@ -351,6 +415,7 @@ def main() -> int:
         ("a value on a boolean", ["--qos=1"]),
         ("a positional", ["notes.db"]),
         ("a connection count with a sign", ["--max-connections", "-1"]),
+        ("a certificate path of nothing", ["--tls-cert", "", "--tls-key", key]),
     ):
         rows.append((name, args, {"M0_PORT": str(P())}, 2, None))
     # The application's OWN check runs in its main before serve, so it is
@@ -365,7 +430,8 @@ def main() -> int:
             fail("the doctor started a server:\n" + dout + derr)
         port = expect["port"] if isinstance(expect, dict) and "port" in expect else int(env.get("M0_PORT", "0") or 0)
         log = os.path.join(out_dir, "row.log")
-        scode, served, slog, serr, worker = run_server(binary, args, env, port, log)
+        ca = expect.get("ca", "") if isinstance(expect, dict) else ""
+        scode, served, slog, serr, worker = run_server(binary, args, env, port, log, ca)
         if dcode != scode:
             fail("--doctor exited %d, the server %d, for the same arguments\n--- doctor\n%s%s--- server\n%s"
                  % (dcode, scode, dout, derr, slog))
@@ -403,9 +469,11 @@ def main() -> int:
             if not failed[0].get("fix") or failed[0].get("exit") != 78:
                 fail("a failed check without a fix or its exit: %r" % failed[0])
             # The server's own line is the same finding, and names the fix,
-            # on stderr.
-            if failed[0]["detail"] not in serr or failed[0]["fix"] not in serr:
+            # on stderr: one line, as docs/MOJO_HOST.md says.
+            if "host: %s (%s)" % (failed[0]["detail"], failed[0]["fix"]) not in serr.splitlines():
                 fail("the server's refusal on stderr is not the doctor's check:\n%s\n%r" % (slog, failed[0]))
+            if expect.get("detail", "") not in failed[0]["detail"]:
+                fail("the refusal does not say %r: %r" % (expect["detail"], failed[0]["detail"]))
             if "listening" in slog.lower():
                 fail("a refused configuration was bound first:\n" + slog)
         cfg, topo = doc["config"], doc["topology"]
@@ -421,6 +489,11 @@ def main() -> int:
         for key, want_value in expect.get("topology", {}).items():
             if topo[key] != want_value:
                 fail("topology.%s is %r, want %r" % (key, topo[key], want_value))
+        if doc["tls"]["on"] != (bool(ca) or expect.get("check") == "tls"):
+            fail("tls.on is %r" % doc["tls"]["on"])
+        for said in expect.get("tls", ()):
+            if said not in doc["tls"].get("certificate", ""):
+                fail("the report's certificate does not say %r: %r" % (said, doc["tls"]))
         if "max_workers" in expect and doc["application"]["max_workers"] != expect["max_workers"]:
             fail("application.max_workers is %r" % doc["application"]["max_workers"])
         for key, src in expect.get("sources", {}).items():

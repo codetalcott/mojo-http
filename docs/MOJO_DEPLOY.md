@@ -52,7 +52,8 @@ build, and everything after a bare `--` goes to `docker build`, for example
 The storage packages link nothing and open their C library at run time, so
 the runtime stage installs it: `libsqlite3-0` by default, and an
 application on Postgres adds libpq with `-- --build-arg
-RUNTIME_LIBS="libsqlite3-0 libpq5"`. `about.json`'s `libs` records what
+RUNTIME_LIBS="libsqlite3-0 libpq5"`. One that serves TLS itself adds
+`libssl3` the same way. `about.json`'s `libs` records what
 went in. The image sets `M0_DB` to a file under `/app/data`, the one
 directory the container may write; a deploy keeps that data only on a
 volume mounted there (the Fly.io section below).
@@ -117,9 +118,10 @@ loop.
 
 ## Behind a proxy
 
-The host speaks HTTP/1.1 and no TLS; terminate TLS in front of it. (m0serve
-serves TLS itself; the Mojo host does not, and refuses `M0_TLS_CERT` and
-`M0_TLS_KEY` with 78 rather than serve plain HTTP under them.)
+The host speaks HTTP/1.1, in plain HTTP unless it is given a certificate
+([TLS](MOJO_HOST.md#tls)). Behind a proxy that terminates TLS, as Fly's
+does, give it none. Serving TLS itself, the container needs `libssl3` (The
+image, above) and the two files mounted where its user can read them.
 SIGTERM drains and exits 0 within five seconds, which is inside
 `docker stop`'s default grace. [The host](MOJO_HOST.md) has the shutdown
 rules and the configuration the binary reads.

@@ -27,7 +27,7 @@ refused 409 -- it would subscribe a pool thread's registry, which nothing
 drains (`mojo_pool.mojo`) -- so `/events` opens on the loop and
 `/events-from-func` keeps the refused shape for the gate to pin.
 
-Ten knobs, all for the gate:
+Eleven knobs, all for the gate:
 
     M0_HOSTCHECK_PERIOD_MS   the beat's period (default 100)
     M0_HOSTCHECK_STEP_MS     how long each beat sleeps before it publishes
@@ -61,6 +61,9 @@ Ten knobs, all for the gate:
                              under `M0_THREADS`, the handler's `make` raises
                              on loop 1 ALONE, 300 ms late: loop 0 is built
                              by then, and must not have served (SPEC E29)
+    M0_HOSTCHECK_OWN_TLS=DIR `main` loads DIR/cert.pem and DIR/key.pem itself and
+                             hands `serve` a `ServerConfig` holding the context,
+                             which the host must serve and not replace (SPEC H10)
 
 Each beat's id comes from the host's shared word (`Publisher.next_id`),
 never from a counter of this process's own: the gate's respawn phase kills
@@ -78,6 +81,7 @@ from std.time import perf_counter_ns, sleep
 from m0_server import OK, HTTPRequest, HTTPResponse
 from m0_server.c.pipe import close_fd, create_shutdown_pipe
 from m0_server.c.process import getpid, process_exit
+from m0_server.tls_context import load_tls
 from m0_host.flags import host_config
 from m0_host.host import AppHandler, HostContext, Producer, Publisher, serve
 
@@ -280,4 +284,10 @@ def main() raises:
         # already applied it and would otherwise hide whether `serve` does.
         config = AppConfig()
     print(String("host_check on ", config.base_url, ", ", config.workers, " worker(s)"), flush=True)
+    var own = getenv("M0_HOSTCHECK_OWN_TLS", "")
+    if own.byte_length() > 0:
+        var server_config = config.server_config()
+        server_config.tls = load_tls(own + "/cert.pem", own + "/key.pem", True).context
+        serve[Check, Beat](config, server_config^)
+        return
     serve[Check, Beat](config)

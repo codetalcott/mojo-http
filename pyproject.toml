@@ -4134,6 +4134,12 @@ python3 scripts/accept_spread.py --unstarted-gap 3000 --port $(free_port) || exi
 # kills it with no respawns allowed, and each of the 16 must read a close
 # within 1 s. Before, all 16 stayed open until the server stopped.
 python3 scripts/accept_spread.py --reaped --modes fork,spawn --port $(free_port 2) || exit 1
+# The same two over TLS (SPEC H1), whose connections are handed over before
+# their handshake: the reaped worker is handed none, and a client left
+# waiting for a ServerHello from a worker that died reads the close.
+python3 scripts/tls_cert.py valid "$SMOKE_DIR/tls" > /dev/null || fail 'could not make a certificate'
+python3 scripts/accept_spread.py --reaped --modes fork,spawn --port $(free_port 2) \
+  --tls "$SMOKE_DIR/tls/cert.pem" "$SMOKE_DIR/tls/key.pem" || exit 1
 # The negative arm on macOS, where the bare race is all but deterministic:
 # with the knob off the same probe must see the skew, or the gate is not
 # testing the mechanism. Linux's race sometimes lands within 2:1 on its own,
@@ -8946,7 +8952,7 @@ cmd = "python3 scripts/outbox_cap_sabotage.py"
 
 # PRE-RELEASE: rebuilds m0serve per smoke arm, so tens of minutes.
 [tool.poe.tasks.sabotage-tls]
-help = "PRE-RELEASE: break each TLS rule (SPEC H1-H8) and insist its gate fails"
+help = "PRE-RELEASE: break each TLS rule (SPEC H1-H8, H10) and insist its gate fails"
 cmd = "python3 scripts/tls_sabotage.py"
 
 [tool.poe.tasks.check-ffi-portable]
@@ -9824,14 +9830,115 @@ mojo build -I packages/m0-core/ -I packages/m0-http/ -I apps/ \
   apps/host_check/server.mojo -o "$out/host_check" || exit 1
 # Spawned, so the servers the probe starts share its process group and the
 # lib reaps whatever it leaves. The probe draws a port per row, upward from
-# this one, out of a run of forty.
-spawn doctor.log python3 scripts/host_doctor_probe.py "$out/host_check" $(free_port 40)
+# this one, out of a run of fifty.
+spawn doctor.log python3 scripts/host_doctor_probe.py "$out/host_check" $(free_port 50)
 wait $pid || fail "$(grep -m 1 'host_doctor_probe: FAIL' "$out/doctor.log")"
 cat "$out/doctor.log"
 echo "smoke-host-doctor OK"
 python3 scripts/emit.py --covers E30 --task smoke-host-doctor
 python3 scripts/emit.py --covers E31 --task smoke-host-doctor
 python3 scripts/emit.py --covers E43 --task smoke-host-doctor
+python3 scripts/emit.py --covers H4 --task smoke-host-doctor
+"""
+
+# A Mojo host application over TLS (SPEC H10, H5): the context is built
+# once, before the bind, and served in every shape the host has -- one loop,
+# a handler pool behind it, loops on threads, forked workers. m0serve's
+# smoke-tls proves the loop's TLS itself (bodies, files, deadlines, suites);
+# what is proven here is the host's part: that the flags reach every loop,
+# that a ticket one loop issued resumes on another, that a producer's
+# frames and a pool thread's answers leave encrypted, and that a drain ends
+# each stream with close_notify. The thread phases run on CI's GIL-enabled
+# CPython, where m0serve's `--threads` cannot.
+[tool.poe.tasks.smoke-host-tls]
+help = "A Mojo host application over TLS: one loop, a handler pool, loops on threads and forked workers; sessions resume across loops and across workers, streams get every beat, and a drain ends in close_notify (SPEC H10)"
+shell = """
+. scripts/smoke/lib.sh
+out=$SMOKE_DIR
+mojo build -I packages/m0-core/ -I packages/m0-http/ -I apps/ \
+  apps/host_check/server.mojo -o "$out/host_check" || exit 1
+# OpenSSL is opened at run time (SPEC H3): an application links none of it.
+if [ "$(uname)" = Darwin ]; then otool -L "$out/host_check"; else readelf -d "$out/host_check"; fi > "$out/links" \
+  || fail 'could not list the libraries the application links'
+grep -q 'lib' "$out/links" || fail 'the link listing names no library at all'
+grep -iE 'libssl|libcrypto' "$out/links" && fail 'the application links OpenSSL'
+python3 scripts/tls_cert.py valid "$out/tls" > /dev/null || fail 'could not make a certificate'
+cert=$out/tls/cert.pem
+# start NAME [VAR=value...]: a server of its own over TLS, its port in $port.
+start() {
+  name=$1
+  shift
+  port=$(free_port)
+  spawn "$name.log" env M0_PORT=$port "$@" "$out/host_check" --tls-cert "$cert" --tls-key "$out/tls/key.pem"
+  wait_ready "https://localhost:$port/health" $pid 60 "$cert"
+}
+# resumed NAME N: N loops each report handshakes, some of them resumed.
+resumed() {
+  n=$(grep -c 'm0 tls: resume 1 handshakes [1-9][0-9]* resumed [1-9]' "$out/$1.log")
+  [ "$n" = "$2" ] || fail "$1: $n of $2 loops counted a resumption"
+}
+
+# --- one loop, and a handler pool behind it ----------------------------------
+start one
+grep -q "listening on https://127.0.0.1:$port" "$out/one.log" || fail 'the listening line does not say https'
+grep -q "host_check on https://localhost:$port," "$out/one.log" || fail "the application's own banner does not say https"
+python3 scripts/tls_probe.py host $port "$cert" || fail 'one loop'
+res=$(python3 scripts/host_probe.py streams $port 2 2 1 --tls "$cert" 2>&1) || fail "one loop, streams: $res"
+stop $pid || fail 'one loop: the server did not stop cleanly'
+grep -q 'm0 tls: resume 1 handshakes [1-9][0-9]* resumed [0-9]* plain_requests 1$' "$out/one.log" \
+  || fail 'the shutdown line does not count the handshakes and the one plain request'
+echo "one loop: $res"
+start pooled M0_BLOCKING_THREADS=2
+grep -q 'handler thread(s) behind the loop' "$out/pooled.log" || fail 'the pool did not start'
+python3 scripts/tls_probe.py host $port "$cert" || fail 'a handler pool'
+res=$(python3 scripts/host_probe.py streams $port 2 2 1 --tls "$cert" 2>&1) || fail "a handler pool, streams: $res"
+stop $pid || fail 'a handler pool: the server did not stop cleanly'
+echo "a handler pool: $res"
+
+# --- loops on threads, one context between them ------------------------------
+start threads M0_THREADS=2
+grep -q 'host: 2 loops on 2 threads' "$out/threads.log" || fail 'M0_THREADS=2 did not start two loops'
+# Its listener is its own (_serve_threaded), and so is the line.
+grep -q "listening on https://127.0.0.1:$port" "$out/threads.log" || fail 'the listening line of loops on threads does not say https'
+res=$(python3 scripts/host_probe.py streams $port 4 2 2 --tls "$cert" 2>&1) || fail "loops on threads, streams: $res"
+python3 scripts/tls_probe.py resume $port "$cert" 20 --loops || fail 'loops on threads'
+python3 scripts/tls_probe.py resume $port "$cert" 20 --tls12 --loops || fail 'loops on threads'
+# The stop, with a request in flight on each loop.
+python3 scripts/host_probe.py inflight $port "$out/inflight" 2 1500 --tls "$cert" > "$out/inflight.log" 2>&1 &
+probe=$!
+i=0
+while [ ! -f "$out/inflight" ]; do
+  i=$((i + 1))
+  [ $i -le 100 ] || fail 'the in-flight probe never got a request onto every loop'
+  kill -0 $probe 2>/dev/null || fail 'the in-flight probe ended early'
+  sleep 0.1
+done
+stop $pid || fail 'loops on threads: the server did not stop cleanly'
+wait $probe || fail "loops on threads: the drain dropped a request in flight"
+resumed threads 2
+echo "loops on threads: $res; $(cat "$out/inflight.log")"
+
+# --- forked workers: one key, a random generator each ------------------------
+start workers M0_WORKERS=2
+python3 scripts/tls_probe.py resume $port "$cert" 20 || fail 'forked workers'
+python3 scripts/tls_probe.py randoms $port "$cert" 20 || fail 'forked workers'
+# The stop, under streams held on both workers: each must end in
+# close_notify, which the probe tells from a bare FIN.
+python3 scripts/host_probe.py hold $port "$out/holding" 4 2 --tls "$cert" > "$out/hold.log" 2>&1 &
+probe=$!
+i=0
+while [ ! -f "$out/holding" ]; do
+  i=$((i + 1))
+  [ $i -le 100 ] || fail 'the held streams never beat'
+  kill -0 $probe 2>/dev/null || fail 'the probe holding streams ended early'
+  sleep 0.1
+done
+stop $pid || fail 'forked workers: the server did not stop cleanly'
+wait $probe || fail "forked workers: $(cat "$out/hold.log")"
+resumed workers 2
+echo "forked workers: $(cat "$out/hold.log")"
+echo "smoke-host-tls OK"
+python3 scripts/emit.py --covers H10 --task smoke-host-tls
 """
 
 # IPv6 (SPEC M29, review R15): `--host ::` takes both families, `::1` IPv6

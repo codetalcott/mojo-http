@@ -226,7 +226,7 @@ and the tables are in
 
 ## What this page does not measure
 
-- Every row is plain HTTP. m0serve's TLS is measured in
+- Every row is plain HTTP. The server's TLS is measured in
   [its note](notes/tls-in-the-loop.md), against flare and nginx. It has no
   HTTP/2, so a comparison against servers that have it would be measuring
   the proxy.

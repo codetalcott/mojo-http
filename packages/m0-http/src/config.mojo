@@ -13,7 +13,8 @@ Env vars:
                     Not resolved: a hostname would need DNS the server
                     deliberately does not do.
     M0_PORT       — HTTP listen port (default: 8080)
-    M0_BASE_URL   — Public base URL (default: http://localhost:{port})
+    M0_BASE_URL   — Public base URL (default: http://localhost:{port}; the
+                    Mojo host makes that https when it serves the TLS pair)
     M0_WORKERS    — Worker count for multi-worker mode (default: 1)
     M0_THREADS    — Serving threads in ONE process, free-threaded CPython
                     only (default: 1). Mutually exclusive with M0_WORKERS>1;
@@ -48,6 +49,11 @@ Env vars:
                     a count the host cannot serve (0, or above 65536) is its
                     `max-connections` check's to refuse with 78, and
                     `server_config` passes on only a count a loop can hold
+    M0_TLS_CERT, M0_TLS_KEY — the PEM certificate chain and private key to
+                    serve TLS with (default: neither, plain HTTP). Paths,
+                    read as written: m0serve and the Mojo host load the pair
+                    before the bind, and refuse half of one or a pair that
+                    does not load (SPEC H4, H10)
 
 Integers are read three ways, each for its own input: `parse_env_int`
 (Optional, digits only, overflow refused) for anything the environment or a
@@ -85,6 +91,12 @@ struct AppConfig(Copyable, Movable):
     var max_connections: Int
     """`M0_MAX_CONNECTIONS`: connections one loop holds, as written; the
     host refuses one it cannot serve (`connections_servable`)."""
+    var tls_cert: String
+    """`M0_TLS_CERT`: the PEM certificate chain's path, the server's first;
+    empty for plain HTTP. A path only: the entry point loads it once,
+    before the bind and the fork (`m0_server.tls_context.load_tls`)."""
+    var tls_key: String
+    """`M0_TLS_KEY`: the certificate's private key's path, PEM."""
 
     def __init__(out self, default_port: Int = 8080):
         """Load configuration from M0_-prefixed env vars with defaults."""
@@ -118,11 +130,30 @@ struct AppConfig(Copyable, Movable):
             "M0_MAX_CONNECTIONS", ServerConfig().max_connections
         )
 
-        var base_url_env = getenv("M0_BASE_URL", "")
-        if base_url_env.byte_length() > 0:
-            self.base_url = base_url_env
-        else:
-            self.base_url = "http://localhost:" + String(self.port)
+        self.tls_cert = String(getenv("M0_TLS_CERT", "").strip())
+        self.tls_key = String(getenv("M0_TLS_KEY", "").strip())
+
+        self.base_url = String("")
+        self.resolve_base_url()
+
+    def tls_given(self) -> Bool:
+        """Both halves of the pair are named: what m0serve and the Mojo
+        host serve TLS by. A program that hands `server_config()` to a
+        `Server` of its own serves plain HTTP whatever this says."""
+        return self.tls_cert.byte_length() > 0 and self.tls_key.byte_length() > 0
+
+    def resolve_base_url(mut self, secure: Bool = False):
+        """`M0_BASE_URL`, or this configuration's port on `localhost`.
+        Called again by a command line that moves the port, and by the
+        Mojo host with `secure` for a pair it serves: the scheme is said
+        by what serves it, never read off the environment here."""
+        var given = getenv("M0_BASE_URL", "")
+        if given.byte_length() > 0:
+            self.base_url = given
+            return
+        self.base_url = String(
+            "https" if secure else "http", "://localhost:", self.port
+        )
 
     def address(self) -> String:
         """Return listen address string (e.g. '0.0.0.0:8080', '[::]:8080')."""

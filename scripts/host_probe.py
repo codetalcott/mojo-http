@@ -35,6 +35,11 @@
 Each prints one summary line and exits 0, or exits 1 naming the phase and
 the first assertion that failed. Stdlib only.
 
+`--tls CERT`, anywhere after the command, speaks TLS on every connection,
+verified against CERT (`poe smoke-host-tls`). A held stream counts as ended
+only when the server says so: over TLS that is a close_notify, and a bare
+FIN fails the drain as a cut stream does.
+
 The placement phase's 24 samples are `sim_loop_probe.py`'s arithmetic: a
 sample lands too late to see a 200 ms spin with probability about 0.68,
 so 24 at random phases miss it about once in 10,000 runs. The line is
@@ -69,6 +74,7 @@ from __future__ import annotations
 import http.client
 import json
 import socket
+import ssl
 import sys
 import threading
 import time
@@ -79,12 +85,31 @@ PERIOD_S = 0.1
 
 stamp("host_probe: FAIL", fail="host_probe: FAIL: {phase}: {msg}", stream=sys.stderr)
 
+TLS: ssl.SSLContext | None = None
+
+
+class _TlsConnection(http.client.HTTPSConnection):
+    """`HTTPSConnection` on a socket whose end is the server's close_notify:
+    a bare FIN raises, where the default reads it as an end."""
+
+    def connect(self) -> None:
+        http.client.HTTPConnection.connect(self)
+        self.sock = TLS.wrap_socket(
+            self.sock, server_hostname="localhost", suppress_ragged_eofs=False
+        )
+
+
+def connection(port: int, timeout: float = 60) -> http.client.HTTPConnection:
+    """A connection to the server, over TLS under `--tls`."""
+    cls = _TlsConnection if TLS else http.client.HTTPConnection
+    return cls("127.0.0.1", port, timeout=timeout)
+
 
 class Stream:
     """One held `/events` stream; a reader thread collects the beat ids."""
 
     def __init__(self, port: int):
-        self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        self.conn = connection(port)
         self.conn.request("GET", "/events", headers={"Accept": "text/event-stream"})
         self.sock = self.conn.sock
         self.resp = self.conn.getresponse()
@@ -288,7 +313,7 @@ SLOW_MS = 200
 
 
 def _slow_loop(port: int, until: float, counts: list) -> None:
-    conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+    conn = connection(port)
     n = 0
     while time.perf_counter() < until:
         conn.request("GET", "/slow?ms=%d" % SLOW_MS)
@@ -317,7 +342,7 @@ def placement(port: int, k: int, seconds: float) -> None:
     phase("sampling /health under the load")
     samples: list = []
     for _ in range(PLACEMENT_SAMPLES):
-        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        conn = connection(port, 30)
         t0 = time.perf_counter()
         try:
             conn.connect()
@@ -345,7 +370,7 @@ class Conn:
     """One keep-alive connection, and the loop `/instance` says it is on."""
 
     def __init__(self, port: int):
-        self.conn = http.client.HTTPConnection("127.0.0.1", port, timeout=60)
+        self.conn = connection(port)
         self.answers: list[dict] = []
         self.worker = self.instance()["worker"]
 
@@ -428,7 +453,12 @@ def inflight(port: int, flag: str, loops: int, ms: int) -> None:
 
 
 def main() -> None:
-    a = sys.argv
+    global TLS
+    a = list(sys.argv)
+    if "--tls" in a:
+        i = a.index("--tls")
+        TLS = ssl.create_default_context(cafile=a[i + 1])
+        del a[i:i + 2]
     if len(a) == 5 and a[1] == "placement":
         placement(int(a[2]), int(a[3]), float(a[4]))
     elif len(a) == 6 and a[1] == "streams":

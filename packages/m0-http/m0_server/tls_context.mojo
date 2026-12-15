@@ -23,6 +23,30 @@ from std.os import getenv
 from m0_server.c.openssl import OpenSslFns, openssl_library, openssl_path
 
 
+comptime TLS_PAIR_FIX = "give both (M0_TLS_CERT and M0_TLS_KEY), or neither"
+"""The fix for `tls_half`'s refusal, m0serve's and the Mojo host's."""
+
+comptime TLS_LOAD_FIX = (
+    "give --tls-cert a PEM certificate chain, the server's first, and"
+    " --tls-key its private key; set M0_LIBSSL to a libssl from OpenSSL 3"
+    " where none is found"
+)
+"""The fix for a pair `load_tls` refused, m0serve's and the Mojo host's."""
+
+
+def tls_half(cert: String, key: String) -> String:
+    """Why half a pair cannot be served, naming the flag given alone; empty
+    for a whole pair or none. Both entry points' refusal lists say it, so
+    the two name the mistake in the same words."""
+    if (cert.byte_length() == 0) == (key.byte_length() == 0):
+        return String("")
+    return (
+        String("--tls-cert and --tls-key go together; ")
+        + ("--tls-key" if key.byte_length() > 0 else "--tls-cert")
+        + " was given alone"
+    )
+
+
 def tls_resume_from_env() -> Bool:
     """`M0_TLS_RESUME`: `0` turns session tickets off, an A/B knob (the gate's
     negative arm); anything else, or nothing, leaves them on."""

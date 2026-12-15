@@ -160,6 +160,9 @@ struct ListenConfig:
     macOS), so a restart's herd is answered (SPEC C12). The kernel clamps
     it to its own setting. A smaller one bounds how long a connection can
     wait unseen under overload (m0serve's `--backlog`, SPEC C28)."""
+    var secure: Bool
+    """The listening banner says `https://`: the caller serves TLS on this
+    port (`ServerConfig.tls`). The listener itself is the same either way."""
 
     def __init__(
         out self,
@@ -167,11 +170,13 @@ struct ListenConfig:
         reuse_port: Bool = False,
         quiet: Bool = False,
         backlog: Int = SOMAXCONN,
+        secure: Bool = False,
     ):
         self.max_bind_retries = max_bind_retries
         self.reuse_port = reuse_port
         self.quiet = quiet
         self.backlog = backlog
+        self.secure = secure
 
     def listen[
         network: NetworkType = NetworkType.tcp
@@ -307,7 +312,7 @@ struct ListenConfig:
         # (docs/DECISIONS.md D70).
         var msg = String(
             "\nm0_server: listening on ",
-            "http://",
+            "https://" if self.secure else "http://",
             join_host_port(bound.ip, String(bound.port)),
         )
         if not self.quiet:

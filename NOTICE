@@ -2188,6 +2188,10 @@ lightbug_http, as the package m0_server
         `sendfile` for a read and a TLS write. A plain HTTP request on a TLS
         port is answered 400 in plain HTTP. Unused socket imports were
         removed from offload.mojo and loop/.
+      - connection.mojo, tls_context.mojo (2026-12-15): `ListenConfig`
+        takes `secure`, and its banner then says `https://`; the rule for
+        half a certificate pair and the fixes for one that cannot be
+        served are constants both entry points' refusals use (SPEC H10).
 
     For the modification history carried into this repository:
         git log --no-merges -- packages/m0-http/lightbug_http \
