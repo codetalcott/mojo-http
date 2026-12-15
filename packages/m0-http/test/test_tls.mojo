@@ -10,12 +10,14 @@ be green having tested nothing. Certificates are made per test by
 root as the suite is.
 """
 
-from std.ffi import c_int, external_call
+from std.ffi import OwnedDLHandle, c_int, external_call
 from std.os import getenv
+from std.sys import CompilationTarget
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
 from m0_server.c.openssl import (
-    OPENSSL_MIN_VERSION, c_string, open_openssl, openssl_library, openssl_path,
+    OPENSSL_MIN_VERSION, c_string, check_floor, open_openssl, openssl_library,
+    openssl_path,
 )
 from m0_server.c.process import getpid
 from m0_server.c.socket import close, recv, send
@@ -92,6 +94,25 @@ def test_a_library_that_is_not_libssl_is_named() raises:
         assert_true("SSL_" in msg or "TLS_" in msg, msg)
         return
     raise Error("libcrypto was taken for libssl")
+
+
+def test_an_openssl_below_the_floor_is_refused_by_name() raises:
+    """The floor's comparison, handed 1.1.1w's number (no runner carries a
+    1.1 libssl to open): refused naming the version and the path; 3.0.0
+    itself is taken.
+
+    covers: H3
+    """
+    try:
+        check_floor(0x1010117F, "OpenSSL 1.1.1w  11 Sep 2023", "/old/libssl.so.1.1")
+    except e:
+        var msg = String(e)
+        assert_true("OpenSSL 1.1.1w" in msg, msg)
+        assert_true("/old/libssl.so.1.1" in msg, msg)
+        assert_true("older than the 3.0" in msg, msg)
+        check_floor(OPENSSL_MIN_VERSION, "OpenSSL 3.0.0", "/new/libssl.so.3")
+        return
+    raise Error("OpenSSL 1.1.1 passed the floor")
 
 
 def test_a_valid_certificate_builds_a_context() raises:
@@ -204,6 +225,149 @@ def test_a_plain_request_on_a_tls_port_is_answered_in_plain_http() raises:
     assert_equal(tls.ssl[1], 0)
     close(RawFileDescriptor(c_int(pair[0])))
     close(RawFileDescriptor(c_int(pair[1])))
+    _drop(dir)
+
+
+comptime _ClientMethodFn = def () thin abi("C") -> Int
+comptime _PtrToPtrFn = def (Int) thin abi("C") -> Int
+comptime _PtrFn = def (Int) thin abi("C") -> None
+comptime _PtrToIntFn = def (Int) thin abi("C") -> c_int
+comptime _SetFdFn = def (Int, c_int) thin abi("C") -> c_int
+comptime _IoFn = def (Int, Int, c_int) thin abi("C") -> c_int
+
+
+def _rtld_now_local() -> Int:
+    comptime if CompilationTarget.is_macos():
+        return 2 | 4
+    else:
+        return 2
+
+
+struct _TlsClient:
+    """A client `SSL` on the far end of a socket pair, stepped by hand: its
+    own handle on the library the server opened, so a test can finish a
+    handshake without a second process. It verifies nothing."""
+
+    var handle: OwnedDLHandle
+    var ctx: Int
+    var ssl: Int
+    var _handshake: _PtrToIntFn
+    var _shutdown: _PtrToIntFn
+    var _write: _IoFn
+    var _free: _PtrFn
+    var _ctx_free: _PtrFn
+
+    def __init__(out self, fd: Int) raises:
+        self.handle = OwnedDLHandle(openssl_path(), _rtld_now_local())
+        var h = self.handle.borrow()
+        var method = h.get_function[_ClientMethodFn]("TLS_client_method")()
+        self.ctx = h.get_function[_PtrToPtrFn]("SSL_CTX_new")(method)
+        self.ssl = h.get_function[_PtrToPtrFn]("SSL_new")(self.ctx)
+        _ = h.get_function[_SetFdFn]("SSL_set_fd")(self.ssl, c_int(fd))
+        h.get_function[_PtrFn]("SSL_set_connect_state")(self.ssl)
+        self._handshake = h.get_function[_PtrToIntFn]("SSL_do_handshake")
+        self._shutdown = h.get_function[_PtrToIntFn]("SSL_shutdown")
+        self._write = h.get_function[_IoFn]("SSL_write")
+        self._free = h.get_function[_PtrFn]("SSL_free")
+        self._ctx_free = h.get_function[_PtrFn]("SSL_CTX_free")
+
+    def step(self) -> Bool:
+        """One step of the handshake: True once it is done."""
+        return self._handshake(self.ssl) == 1
+
+    def send(self, s: String) -> Int:
+        var r = Int(self._write(self.ssl, Int(s.unsafe_ptr()), c_int(s.byte_length())))
+        _ = s
+        return r
+
+    def close_notify(self):
+        _ = self._shutdown(self.ssl)
+
+    def close(self):
+        self._free(self.ssl)
+        self._ctx_free(self.ctx)
+
+
+def test_an_error_another_caller_left_does_not_hide_the_peers_end() raises:
+    """The client's close_notify reads as its end even with an error on the
+    thread's queue that this layer did not put there (a Python `_ssl`
+    linked to the same libssl leaves them). `SSL_get_error` reads the queue
+    before the call's result, so the stray error turned `ZERO_RETURN` into
+    `SSL_ERROR_SSL` (OpenSSL 3.0.18 and 3.6.4 alike, measured): the end
+    was lost, and the connection waited or was reset where it owed its own
+    close_notify. A would-block hides the same mistake, since the failure
+    is raised with the socket's EAGAIN, so the end is what this asserts.
+    Planted after the handshake, which clears the queue while it runs."""
+    var dir = _certs("valid")
+    var load = load_tls(dir + "/cert.pem", dir + "/key.pem", True)
+    var tls = LoopTls(2, load.context)
+    var pair = _stream_pair()
+    assert_true(tls.attach(0, pair[0]))
+    var client = _TlsClient(pair[1])
+    var buf = List[UInt8](length=64, fill=0)
+    var done = False
+    for _ in range(50):
+        done = client.step()
+        try:
+            _ = conn_recv(tls, 0, pair[0], Span(buf))
+        except e:
+            assert_true(e.would_block(), "the server's side of the handshake failed")
+        if done:
+            break
+    assert_true(done, "the handshake did not finish")
+    assert_equal(client.send("ping"), 4)
+    assert_equal(Int(conn_recv(tls, 0, pair[0], Span(buf))), 4)
+    assert_true(tls.handshook[0], "the server did not finish its handshake")
+    client.close_notify()
+    var lib = openssl_library()
+    # Someone else's failure: an `SSL` never put in either state, read.
+    var other = lib.new(tls.ctx)
+    var one = List[UInt8](length=1, fill=0)
+    assert_true(lib.read(other, Int(one.unsafe_ptr()), 1) <= 0)
+    _ = one
+    assert_true(lib.errors_pending(), "the stray read left no error to test with")
+    var got = -1
+    try:
+        got = Int(conn_recv(tls, 0, pair[0], Span(buf)))
+    except:
+        pass
+    lib.free(other)
+    lib.clear_errors()
+    assert_equal(got, 0, "the client's close_notify behind a stray error did not read as its end")
+    assert_true(tls.peer_ended(0))
+    tls.detach(0)
+    client.close()
+    close(RawFileDescriptor(c_int(pair[0])))
+    close(RawFileDescriptor(c_int(pair[1])))
+    _drop(dir)
+
+
+def test_a_slot_owed_then_reused_is_not_read_for_its_successor() raises:
+    """A slot owed a read, closed, and given to a new connection in the
+    same pass is not handed to the dispatch: `attach` reset `more`, and
+    the owed list drops it."""
+    var dir = _certs("valid")
+    var load = load_tls(dir + "/cert.pem", dir + "/key.pem", True)
+    var tls = LoopTls(4, load.context)
+    var first = _stream_pair()
+    assert_true(tls.attach(3, first[0]))
+    tls._owe(3)
+    tls.detach(3)
+    var second = _stream_pair()
+    assert_true(tls.attach(3, second[0]))
+    assert_true(tls.owes_reads(), "the list still names the slot")
+    assert_equal(len(tls.take_owed()), 0)
+    assert_false(tls.owes_reads())
+    # And a slot still owed is handed over.
+    tls._owe(3)
+    var owed = tls.take_owed()
+    assert_equal(len(owed), 1)
+    assert_equal(owed[0], 3)
+    tls.detach(3)
+    close(RawFileDescriptor(c_int(first[0])))
+    close(RawFileDescriptor(c_int(first[1])))
+    close(RawFileDescriptor(c_int(second[0])))
+    close(RawFileDescriptor(c_int(second[1])))
     _drop(dir)
 
 

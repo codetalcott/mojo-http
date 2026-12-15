@@ -799,6 +799,12 @@ struct ExecutorPort(Movable, Writable):
         st.in_pass = True
         service_direct_completions(handler, backend, loop, slots)
         st.in_pass = False
+        # A response finished here re-arms its connection's reads, and
+        # under TLS the request pipelined behind it may already be inside
+        # the `SSL`, owed a read that raises no readiness: without a pass
+        # now it waited for the 1 Hz tick (`smoke-tls-gateway`'s echo).
+        if loop.tls.owes_reads():
+            _ = self._pass_with[B]()
 
     @staticmethod
     def dispatch(py_self: PythonObject, ev: PythonObject) raises -> PythonObject:

@@ -1051,6 +1051,10 @@ def _reject_and_linger[T: HTTPService, B: EventLoopBackend](
     _send_error_to_fd(st.tls, slot, fd_val, response^, _take_owed_interim(st, slot))
     var linger = st.config.idle_timeout > 0
     if linger:
+        # Under TLS the close_notify goes ahead of the half-close: the
+        # socket takes nothing after `SHUT_WR`, so `detach`'s would never
+        # leave and the client would read a bare FIN (SPEC H1).
+        st.tls.close_notify(slot)
         try:
             shutdown(RawFileDescriptor(c_int(fd_val)), ShutdownOption.SHUT_WR)
         except:

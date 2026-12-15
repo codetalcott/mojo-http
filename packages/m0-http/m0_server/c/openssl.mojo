@@ -358,6 +358,10 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
     def clear_errors(self):
         self._err_clear()
 
+    def errors_pending(self) -> Bool:
+        """The thread's error queue holds anything, left as it is."""
+        return self._err_peek() != 0
+
     # --- the context --------------------------------------------------------
 
     def server_context(self, cert: String, key: String, resume: Bool) raises -> Int:
@@ -568,12 +572,7 @@ def open_openssl(candidates: List[String]) raises -> OpenSslLibrary:
             tried.append(candidate)
             continue
         var fns = OpenSslFns(handle, candidate)
-        var have = fns.version_number()
-        if have < OPENSSL_MIN_VERSION:
-            raise Error(
-                "the OpenSSL at " + candidate + " is " + fns.version_text()
-                + ", older than the 3.0 the server requires"
-            )
+        check_floor(fns.version_number(), fns.version_text(), candidate)
         return OpenSslLibrary(handle^, candidate, fns)
 
     var names = String("")
@@ -583,6 +582,17 @@ def open_openssl(candidates: List[String]) raises -> OpenSslLibrary:
         "OpenSSL 3 could not be opened. Set M0_LIBSSL to its libssl, or install"
         " one where it can be found. Tried:\n  " + names
     )
+
+
+def check_floor(have: Int, text: String, path: String) raises:
+    """Refuse an OpenSSL older than `OPENSSL_MIN_VERSION`, naming it and
+    where it was found. Apart from `open_openssl` so a test can hand it an
+    older library's number: no runner carries a 1.1 libssl to open."""
+    if have < OPENSSL_MIN_VERSION:
+        raise Error(
+            "the OpenSSL at " + path + " is " + text
+            + ", older than the 3.0 the server requires"
+        )
 
 
 @no_inline

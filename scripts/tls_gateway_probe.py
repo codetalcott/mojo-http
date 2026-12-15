@@ -12,6 +12,8 @@ what a Python application sees when the server terminates TLS.
     tls_gateway_probe.py mounts   PORT CERT   apps/wsgi_bare at /a and at /b, on
                                               pool lanes or (--blocking-threads 0)
                                               on the loop
+    tls_gateway_probe.py echo     PORT CERT   apps/asgi_bare, on the executor or
+                                              under M0_INVERTED=1
 
 Every connection verifies the chain against CERT for `localhost`.
 `realtime` is phase 3b of `smoke-django-realtime` over TLS: two frames
@@ -30,10 +32,9 @@ import sys
 import time
 import urllib.parse
 
+from probelib import fail, phase, stamp
 
-def fail(msg):
-    print("tls_gateway_probe: FAIL: " + msg)
-    sys.exit(1)
+stamp("tls_gateway_probe", fail="tls_gateway_probe: FAIL: {msg}")
 
 
 PORT = 0
@@ -122,6 +123,7 @@ def hold(channel, last_id, during):
 
 
 def check_realtime():
+    phase("realtime")
     before = publish("replay", "before")
     if before <= 0:
         fail("publish allocated no id (%d): is M0_CORE_LIB reachable?" % before)
@@ -207,6 +209,7 @@ def _read_text_frame(s):
 
 
 def check_csrf():
+    phase("csrf")
     status, hdrs, token = request("GET", "/csrf")
     cookie = next((v.split(";")[0] for k, v in hdrs if k == "set-cookie" and v.startswith("csrftoken=")), None)
     if status != 200 or not cookie:
@@ -224,6 +227,7 @@ def check_csrf():
 
 
 def check_asgi():
+    phase("asgi")
     s = connect()
     s.sendall(("GET /meta HTTP/1.1\r\nHost: localhost:%d\r\nConnection: close\r\n\r\n" % PORT).encode())
     got = b""
@@ -243,6 +247,7 @@ def check_asgi():
 
 
 def check_wss():
+    phase("wss")
     s = connect()
     key = base64.b64encode(os.urandom(16)).decode()
     s.sendall(("GET /ws/scheme HTTP/1.1\r\nHost: localhost:%d\r\nUpgrade: websocket\r\n"
@@ -259,6 +264,7 @@ def check_wss():
 
 
 def check_fetch():
+    phase("fetch")
     for i in range(6):
         status, _, body = request("GET", "/tls-fetch")
         if status != 200 or not body.startswith(b"fetched 200 TLSv1.3 pid="):
@@ -266,7 +272,82 @@ def check_fetch():
     print("  a view fetched this server over Python's own ssl, six times")
 
 
+def _response(s, buf):
+    """One response off `s`, past what `buf` holds: (status, body, what
+    was read past its end). Content-Length or chunked."""
+    while b"\r\n\r\n" not in buf:
+        c = s.recv(65536)
+        if not c:
+            fail("the connection ended inside a head: %r" % buf[:120])
+        buf += c
+    head, buf = buf.split(b"\r\n\r\n", 1)
+    lines = head.decode("latin-1").split("\r\n")
+    status = int(lines[0].split()[1])
+    fields = {k.strip().lower(): v.strip()
+              for k, _, v in (line.partition(":") for line in lines[1:])}
+    if "content-length" in fields:
+        n = int(fields["content-length"])
+        while len(buf) < n:
+            c = s.recv(65536)
+            if not c:
+                fail("a body ended at %d of %d bytes" % (len(buf), n))
+            buf += c
+        return status, buf[:n], buf[n:]
+    body = b""
+    while True:
+        while b"\r\n" not in buf:
+            buf += s.recv(65536)
+        size_line, buf = buf.split(b"\r\n", 1)
+        size = int(size_line.split(b";")[0], 16)
+        while len(buf) < size + 2:
+            c = s.recv(65536)
+            if not c:
+                fail("a chunk ended at %d of %d bytes" % (len(buf), size))
+            buf += c
+        body, buf = body + buf[:size], buf[size + 2:]
+        if size == 0:
+            return status, body, buf
+
+
+def _post(payload):
+    return (b"POST /echo HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n"
+            % len(payload) + payload)
+
+
+def check_echo():
+    """Requests that arrive in one burst: OpenSSL's read-ahead takes more
+    of each than one read of the loop's 4 KiB buffer, and no socket event
+    announces the rest, so the loop must come back for it at once. Ten
+    64 KiB bodies; twenty bodies one record and a few bytes long, whose
+    tail can sit in the `SSL` after the socket is empty; and five rounds
+    of four 2 KiB requests pipelined, the three behind the first read with
+    it and owed after its response -- each answered whole, inside 3 s in
+    all, where a read that waited for the inverted driver's 1 Hz tick cost
+    a second (the pipelined rounds two each)."""
+    phase("echo")
+    s = connect()
+    start = time.monotonic()
+    left = b""
+    rounds = [[64 << 10]] * 10 + [[16384 - len(_post(b"")) + 100]] * 20 + [[2 << 10] * 4] * 5
+    for i, sizes in enumerate(rounds):
+        payloads = [os.urandom(n) for n in sizes]
+        s.sendall(b"".join(_post(p) for p in payloads))
+        for payload in payloads:
+            status, body, left = _response(s, left)
+            if status != 200 or body != payload:
+                fail("round %d's echo answered %d with %d of %d bytes"
+                     % (i, status, len(body), len(payload)))
+    took = time.monotonic() - start
+    s.close()
+    if took > 3:
+        fail("%d rounds of echoed bodies took %.1f s: a read waited for a tick"
+             % (len(rounds), took))
+    print("  %d rounds of bodies sent in one burst each echoed whole in %.2f s"
+          % (len(rounds), took))
+
+
 def check_mounts():
+    phase("mounts")
     for prefix in ("/a", "/b"):
         status, _, body = request("GET", prefix + "/environ")
         if status != 200:
@@ -287,7 +368,8 @@ def main(argv):
     PORT = int(argv[2])
     CTX = ssl.create_default_context(cafile=argv[3])
     {"realtime": check_realtime, "csrf": check_csrf, "asgi": check_asgi,
-     "wss": check_wss, "fetch": check_fetch, "mounts": check_mounts}[argv[1]]()
+     "wss": check_wss, "fetch": check_fetch, "mounts": check_mounts,
+     "echo": check_echo}[argv[1]]()
     print("tls_gateway_probe: %s passed" % argv[1])
 
 

@@ -58,6 +58,7 @@ from m0_server.connection import ConnectionState
 from m0_server.loop.timers import _on_timer, _sweep_deadlines
 from m0_server.loop.accept import _admit_batches
 from m0_server.loop.request import _on_read
+from m0_server.loop.tls import OWED_READ_PASSES
 from m0_server.loop.response import _on_write
 from m0_server.loop.streams import (
     _deliver_bus_frames, _drain_outboxes, _linger_handler_closes,
@@ -561,12 +562,22 @@ def run_pass_once[T: HTTPService, B: EventLoopBackend](
     `max_connections` accepts' worth of passes, the bound one drain had
     before batches: under a flood the backlog never empties, and this
     callback must return for the application's tasks to run.
+
+    A TLS read owed (`loop/tls.mojo`) produces no readiness either, and is
+    taken the same way, up to `OWED_READ_PASSES` passes: a request whose
+    end OpenSSL read ahead waited a second for the tick before.
     """
     var n_events = backend.wait(0)
     var stop = _run_pass(handler, backend, st, n_events)
     var extra = st.max_conns // st.accept_batch if st.accept_batch > 0 else 0
-    while not stop and st.owes_accepts() and extra > 0:
-        extra -= 1
+    var owed_reads = OWED_READ_PASSES
+    while not stop:
+        if st.owes_accepts() and extra > 0:
+            extra -= 1
+        elif st.tls.owes_reads() and owed_reads > 0:
+            owed_reads -= 1
+        else:
+            break
         n_events = backend.wait(0)
         stop = _run_pass(handler, backend, st, n_events)
     return stop

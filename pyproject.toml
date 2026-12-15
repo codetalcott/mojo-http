@@ -672,6 +672,8 @@ gateway csrf "$srv" djangoproj.wsgi:application --app-dir apps/django_wsgi --blo
 gateway asgi "$srv" djasgi --app-dir apps/django_asgi
 gateway asgi-inverted env M0_INVERTED=1 "$srv" djasgi --app-dir apps/django_asgi
 gateway wss "$srv" bareapp.asgi:application --app-dir apps/asgi_bare
+gateway echo "$srv" bareapp.asgi:application --app-dir apps/asgi_bare
+gateway echo-inverted env M0_INVERTED=1 "$srv" bareapp.asgi:application --app-dir apps/asgi_bare
 gateway fetch "$srv" bareapp.wsgi:application --app-dir apps/wsgi_bare --workers 2
 gateway mounts "$srv" --app-dir apps/wsgi_bare --mount /a=bareapp.wsgi:application \
   --mount /b=bareapp.wsgi:application

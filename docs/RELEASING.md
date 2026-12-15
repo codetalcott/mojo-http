@@ -74,7 +74,7 @@ The pre-release gates, in the run's order:
 | [m0 wheel sabotage](#m0-wheel-sabotage) | `uv run poe sabotage-m0-wheel` | — | each rule of the `m0` wheel's recipe and CLI | N23–N26 |
 | [Scaffold sabotage](#scaffold-sabotage) | `uv run poe sabotage-scaffold` | docker idle and 9 GiB free for the `image:` rules | each rule of `m0 new` and its templates | N27, N29 |
 | [Outbox-cap sabotage](#outbox-cap-sabotage) | `uv run poe sabotage-outbox-cap` | — | each outbox-cap rule against the I17 probe | I17 |
-| [TLS sabotage](#tls-sabotage) | `uv run poe sabotage-tls` | OpenSSL 3 and its `openssl` command | each TLS rule against the gate its row cites | H1, H4–H8 |
+| [TLS sabotage](#tls-sabotage) | `uv run poe sabotage-tls` | OpenSSL 3 and its `openssl` command | each TLS rule against the gate its row cites | H1, H3–H8, E31 |
 | [Parser differential sabotage](#parser-differential-sabotage) | `uv run poe sabotage-differential` | — | each request rule of the fork's parser and loop | B26 |
 | [Pool lost-wake stress](#pool-lost-wake-stress) | `uv run poe stress-pool` | docker idle and the `m0lin` container | the pool's lost-wake reproducers, in three wake modes | E18 |
 | [Autobahn](#autobahn) | `uv run poe autobahn` | docker idle, and a gap after the gate before it | Autobahn\|Testsuite against the pinned baseline | I13 |
@@ -429,14 +429,18 @@ and insists the I17 probe fails; pre-release because its harness rebuilds
 ### TLS sabotage
 
 `uv run poe sabotage-tls` breaks one TLS rule at a time and insists the
-gate the row cites fails: `test_tls.mojo` for the loader's refusals and
-the plain request's `400`, `smoke-tls` for close_notify, the owed read,
+gate the row cites fails: `test_tls.mojo` for the loader's refusals, the
+3.0 floor, the plain request's `400`, the error queue cleared before a
+read and the owed list's reused slot; `smoke-tls` for close_notify (on the
+server's close and ahead of a `413`'s lingering close), the owed read,
 the static file's TLS write, a bare FIN, the TLS 1.2 floor, suites and
-order, the context built before the fork and the resumption knob,
-`smoke-doctor` for the refusal list, and `smoke-tls-gateway` for the
-scheme at each of the six places an application is built. Pre-release
-because each smoke arm rebuilds `bin/m0serve`, and `m0_wsgi.mojoc` first
-when the arm edits m0-wsgi.
+order, the context built before the fork and the resumption knob;
+`smoke-doctor` for the refusal list; `smoke-tls-gateway` for the scheme
+at each of the six places an application is built and for the reads the
+inverted driver owes; and `test_host_flags.mojo` and `smoke-host-doctor`
+for the Mojo host's refusal of m0serve's certificate. Pre-release because
+each smoke arm rebuilds `bin/m0serve`, and `m0_wsgi.mojoc` first when the
+arm edits m0-wsgi.
 
 ### Parser differential sabotage
 

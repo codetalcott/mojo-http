@@ -251,7 +251,13 @@ history for both.
   built after the fork draws a ticket key per worker, and resumption
   across workers (H5) is lost with nothing failing but `smoke-tls`.
   OpenSSL is `dlopen`ed (`c/openssl.mojo`) like libpq, never linked;
-  `smoke-tls` reads `bin/m0serve`'s link line.
+  `smoke-tls` reads `bin/m0serve`'s link line. Bytes OpenSSL read ahead
+  raise no event, so a slot is OWED a read: whatever drives passes itself
+  comes back while `st.tls.owes_reads()` (the inverted driver's
+  `run_pass_once`, and its flush after the responses it finishes, whose
+  absence cost a pipelined request a second). Every `SSL_*` I/O call
+  starts with the error queue cleared: a Python `_ssl` linked to the
+  system libssl shares it.
 - **`poe check-fork-package` compiles the fork whole, and is in
   `test-all`.** `build-http` precompiles `src` only and Mojo checks method
   bodies lazily, so a body no app instantiates is never type-checked (ten

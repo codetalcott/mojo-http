@@ -20,6 +20,14 @@ pass with owed reads does not block (`owes_reads`). An owed read is
 dispatched only while the slot has read interest standing; one waiting to
 write is owed again when `_arm_reads` registers its reads.
 
+The error queue is per thread and shared with whatever else on the thread
+calls OpenSSL: a Python `ssl` linked against the same libssl (a
+distribution's Python, on Linux, finds the one this process opened by
+its soname) leaves its errors there. `SSL_get_error` reads the queue
+first, so a stale entry turns the peer's close_notify into a failure and
+the end is lost: every read, write and shutdown here starts with the
+queue cleared, as nginx's do.
+
 This module imports nothing of the loop's state, so `state.mojo` can hold
 a `LoopTls` without a cycle.
 """
@@ -40,6 +48,17 @@ from m0_server.tls_context import TlsContext
 from std.ffi import ErrNo, c_int, get_errno
 from std.sys import stderr
 from std.sys import exit as sys_exit
+
+
+comptime OWED_READ_PASSES = 64
+"""How many passes one `run_pass_once` call runs for owed reads, past its
+first. The inverted driver runs a pass when the backend's descriptor is
+readable, and an owed read raises nothing there, so the call itself comes
+back for it. Each pass reads every owed slot to its buffer's end; a slot
+holds at most what one read-ahead took from its socket (a record of up to
+16 KiB and the start of the next), so a handful of passes empties it. The
+bound is for the call, which must return for the application's tasks to
+run; what is left is the next readiness's or the 1 Hz tick's."""
 
 
 comptime PLAIN_HTTP_ON_TLS_PORT = (
@@ -144,6 +163,7 @@ struct LoopTls(Movable):
         if ssl == 0:
             return
         ref lib = self.lib.value()
+        lib.clear_errors()
         _ = lib.shutdown(ssl)
         lib.free(ssl)
         lib.clear_errors()
@@ -154,6 +174,19 @@ struct LoopTls(Movable):
         self.ended[slot] = False
         # `queued` stays: the owed list still names the slot, and the
         # dispatch clears it, skipping a slot with no `SSL`.
+
+    def close_notify(mut self, slot: Int):
+        """This side's close_notify, ahead of a half-close the loop makes
+        itself (`_reject_and_linger`): after `SHUT_WR` the socket takes no
+        alert, and `detach`'s would be lost. The linger reads on through
+        the `SSL`, which a sent close_notify leaves open for reading."""
+        var ssl = self.ssl[slot]
+        if ssl == 0:
+            return
+        ref lib = self.lib.value()
+        lib.clear_errors()
+        _ = lib.shutdown(ssl)
+        lib.clear_errors()
 
     @always_inline
     def owes_reads(self) -> Bool:
@@ -173,11 +206,21 @@ struct LoopTls(Movable):
 
     def take_owed(mut self) -> List[Int]:
         """The owed slots, the list emptied; each slot's `queued` cleared, so
-        a read that leaves more owes it again for the next pass."""
+        a read that leaves more owes it again for the next pass.
+
+        Only the slots still owed: a slot closed after it was owed and
+        given to a new connection in the same pass is in the list with
+        `more` reset by `attach`, and a read dispatched to it would be the
+        new connection's, unasked -- the dispatch's `_stop_reads` for a
+        request out on an executor would drop the read interest that
+        reports its client's end (SPEC L42)."""
+        var listed = List[Int]()
+        swap(listed, self.owed)
         var out = List[Int]()
-        swap(out, self.owed)
-        for s in out:
+        for s in listed:
             self.queued[s] = False
+            if self.more[s] and self.ssl[s] != 0:
+                out.append(s)
         return out^
 
     def _note_handshake(mut self, slot: Int):
@@ -195,6 +238,7 @@ struct LoopTls(Movable):
         ignored, as a socket's are)."""
         var ssl = self.ssl[slot]
         ref lib = self.lib.value()
+        lib.clear_errors()
         var got = 0
         while got < n:
             var r = lib.read(ssl, ptr + got, n - got)
@@ -243,6 +287,7 @@ struct LoopTls(Movable):
         from wherever the caller now keeps them."""
         var ssl = self.ssl[slot]
         ref lib = self.lib.value()
+        lib.clear_errors()
         var sent = 0
         while sent < n:
             var r = lib.write(ssl, ptr + sent, n - sent)

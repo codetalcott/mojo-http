@@ -23,10 +23,12 @@ is the knob's arm (`M0_TLS_RESUME=0`): no connection may resume.
 a reconnect resumes exactly when the worker that issued its ticket serves
 it, and a quarter of the rounds must still cross.
 
-`stall` opens two connections at once, one that sends part of a
-ClientHello and stops, one that sends nothing: each must be closed by the
-server's header deadline (inside 20 s), with no byte written to it -- no
-plain `408` inside a TLS stream -- and the server must answer afterwards.
+`stall` opens three connections at once, one that sends part of a
+ClientHello and stops, one that sends nothing, and one that completes its
+handshake and sends half a request head: the first two must be closed by
+the server's header deadline (inside 20 s) with no byte written to them --
+no plain `408` inside a TLS stream -- and the third must read a `408` and
+then close_notify, never a bare FIN; the server must answer afterwards.
 
 `randoms` is the fork's check (the context is built before it): under
 `--workers 2`, each round holds two connections open, each its own
@@ -45,10 +47,9 @@ import ssl
 import sys
 import time
 
+from probelib import fail, phase, stamp
 
-def fail(msg):
-    print("tls_probe: FAIL: " + msg)
-    sys.exit(1)
+stamp("tls_probe", fail="tls_probe: FAIL: {msg}")
 
 
 def context(cert, tls12=False):
@@ -112,6 +113,7 @@ def get(s, path, extra=b""):
 
 
 def check_serve(port, cert):
+    phase("serve: handshake")
     ctx = context(cert)
 
     s = connect(port, ctx)
@@ -129,12 +131,14 @@ def check_serve(port, cert):
     print("  verified for localhost over %s (%s); the scheme is https and REMOTE_PORT the client's"
           % (s.version(), s.cipher()[0]))
 
+    phase("serve: keep-alive")
     for i in range(50):
         status, _, body, _ = get(s, "/method")
         if body != b"GET":
             fail("keep-alive request %d answered %s %r" % (i, status, body[:40]))
     print("  50 requests on one connection")
 
+    phase("serve: pipelining")
     s.sendall(b"".join(b"GET /method HTTP/1.1\r\nHost: localhost\r\n\r\n" for _ in range(3)))
     left = b""
     for i in range(3):
@@ -143,6 +147,7 @@ def check_serve(port, cert):
             fail("pipelined request %d answered %s %r" % (i, status, body[:40]))
     print("  three pipelined requests answered in order")
 
+    phase("serve: request body")
     payload = os.urandom(4 << 20)
     s.sendall(b"POST /input/read HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n"
               % len(payload) + payload)
@@ -152,18 +157,21 @@ def check_serve(port, cert):
         fail("a 4 MiB body read back as %s %r" % (status, body[:80]))
     print("  a 4 MiB request body arrived whole")
 
+    phase("serve: static file")
     status, headers, body, _ = get(s, "/files/big.bin")
     digest = hashlib.sha256(body).hexdigest()
     if digest != os.environ["TLS_BIG_SHA256"]:
         fail("the static file arrived as %d bytes, digest %s" % (len(body), digest))
     print("  a %d-byte static file arrived whole" % len(body))
 
+    phase("serve: streamed body")
     status, _, body, _ = get(s, "/stream?n=4&size=1048576&delay=0")
     if body != b"".join((b"%d" % i) * 1048576 for i in range(4)):
         fail("a 4 MiB streamed body arrived as %d bytes" % len(body))
     print("  a 4 MiB streamed body arrived whole")
     s.close()
 
+    phase("serve: held stream")
     s = connect(port, ctx)
     s.sendall(b"GET /stream-hold HTTP/1.1\r\nHost: localhost\r\n\r\n")
     got = b""
@@ -177,6 +185,7 @@ def check_serve(port, cert):
     s.close()
     print("  a held stream opened and its heartbeat arrived")
 
+    phase("serve: alpn")
     # ALPN: the server selects nothing, so a client offering h2 first
     # speaks HTTP/1.1.
     actx = context(cert)
@@ -190,6 +199,7 @@ def check_serve(port, cert):
     s.close()
     print("  a client offering h2 is selected nothing and served HTTP/1.1")
 
+    phase("serve: tls 1.2")
     s = connect(port, context(cert, tls12=True))
     if s.version() != "TLSv1.2":
         fail("the client held to TLS 1.2 negotiated %s" % s.version())
@@ -199,6 +209,7 @@ def check_serve(port, cert):
     print("  TLS 1.2 serves (%s)" % s.cipher()[0])
     s.close()
 
+    phase("serve: close_notify")
     # The server's own close is a close_notify, never a bare FIN: with
     # `suppress_ragged_eofs=False` a FIN alone raises SSLEOFError.
     s = connect(port, ctx)
@@ -212,6 +223,7 @@ def check_serve(port, cert):
     s.close()
     print("  a close the server makes sends close_notify")
 
+    phase("serve: half-close")
     # A request followed at once by the client's end (a FIN; the server
     # reads it as the peer's end) is answered, then closed with close_notify.
     s = connect(port, ctx)
@@ -233,6 +245,26 @@ def check_serve(port, cert):
     s.close()
     print("  a half-closed request is answered, then close_notify")
 
+    # A body over `--max-body` is refused 413 and the connection lingers,
+    # half-closed behind it, for the rest of the body (A27): the
+    # close_notify goes ahead of the half-close, or none goes at all.
+    phase("serve: 413")
+    s = connect(port, ctx)
+    s.sendall(b"POST /input/read HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n"
+              % (64 << 20))
+    status, _, _, _ = read_response(s)
+    if not status.startswith("HTTP/1.1 413"):
+        fail("a body over --max-body was answered %s" % status)
+    try:
+        tail = s.recv(4096)
+    except ssl.SSLEOFError as e:
+        fail("the server closed with a bare FIN after a 413 (%r)" % e)
+    if tail != b"":
+        fail("bytes after a 413: %r" % tail[:80])
+    s.close()
+    print("  a body over --max-body reads its 413, then close_notify")
+
+    phase("serve: plain http")
     raw = socket.create_connection(("127.0.0.1", port), timeout=15)
     raw.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
     got = _read_all(raw)
@@ -243,6 +275,7 @@ def check_serve(port, cert):
         fail("plain HTTP on the TLS port was answered %r" % got[:200])
     print("  plain HTTP on the TLS port reads a 400 that says to use https")
 
+    phase("serve: not tls")
     raw = socket.create_connection(("127.0.0.1", port), timeout=15)
     raw.sendall(bytes(range(1, 64)))
     got = _read_all(raw)
@@ -250,6 +283,7 @@ def check_serve(port, cert):
         fail("bytes that are neither TLS nor HTTP were answered in HTTP: %r" % got[:80])
     print("  bytes that are neither TLS nor HTTP close the connection")
 
+    phase("serve: after refusals")
     s = connect(port, ctx)
     status, _, body, _ = get(s, "/")
     if body != b"bare wsgi app":
@@ -293,6 +327,7 @@ def _pid_and_ticket(port, ctx, session):
 
 
 def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False):
+    phase("resume")
     ctx = context(cert, tls12)
     session = issuer = None
     reused = crossed = attempts = 0
@@ -352,6 +387,7 @@ def _client_hello_tls11():
 
 
 def check_suites(port, cert):
+    phase("suites")
     raw = socket.create_connection(("127.0.0.1", port), timeout=15)
     raw.sendall(_client_hello_tls11())
     got = _read_all(raw)
@@ -402,7 +438,11 @@ def check_suites(port, cert):
     print("tls_probe: suites passed")
 
 
+HEAD = "half a head"
+
+
 def check_stall(port, cert):
+    phase("stall")
     import threading
     partial = b"\x16\x03\x01\x02\x00" + b"\x01\x00\x01\xfc\x03\x03" + os.urandom(14)
     results = {}
@@ -411,6 +451,10 @@ def check_stall(port, cert):
         s = socket.create_connection(("127.0.0.1", port), timeout=20)
         if send:
             s.sendall(send)
+        if label == HEAD:
+            s = context(cert).wrap_socket(s, server_hostname="localhost",
+                                          suppress_ragged_eofs=False)
+            s.sendall(b"GET / HTTP/1.1\r\nHost: localhost\r\n")
         start = time.monotonic()
         got, why = b"", "closed"
         try:
@@ -423,15 +467,26 @@ def check_stall(port, cert):
             why = "still open"
         except ConnectionResetError:
             why = "reset"
+        except ssl.SSLEOFError:
+            why = "a bare FIN"
         s.close()
         results[label] = (why, time.monotonic() - start, got)
 
     threads = [threading.Thread(target=one, args=("a partial ClientHello", partial)),
-               threading.Thread(target=one, args=("nothing at all", b""))]
+               threading.Thread(target=one, args=("nothing at all", b"")),
+               threading.Thread(target=one, args=(HEAD, b""))]
     for t in threads:
         t.start()
     for t in threads:
         t.join()
+    why, took, got = results.pop(HEAD)
+    if why == "still open":
+        fail("a head begun and stopped was still open after 20 s")
+    if not got.startswith(b"HTTP/1.1 408"):
+        fail("a head begun and stopped was answered %r (%s)" % (got[:60], why))
+    if why != "closed":
+        fail("a head begun and stopped read its 408, then %s" % why)
+    print("  a head begun and stopped read its 408 after %.1f s, then close_notify" % took)
     for label, (why, took, got) in sorted(results.items()):
         if why == "still open":
             fail("a peer that sent %s was still open after 20 s" % label)
@@ -473,6 +528,7 @@ def _server_random(s):
 
 
 def check_randoms(port, cert, rounds):
+    phase("randoms")
     seen = {}
     for r in range(rounds):
         held = []

@@ -433,8 +433,8 @@ struct ServeOptions(Copyable, Movable):
         # option, not a server one, so it has no ServerConfig field to
         # reach — the same position `M0_GRANT_KEY` is in.
         opts.pg_listen = String(getenv("M0_PG_LISTEN", "").strip())
-        # The certificate and key, m0serve's for the same reason; the Mojo
-        # host reads the same two names through its own flags.
+        # The certificate and key, m0serve's for the same reason. The Mojo
+        # host serves no TLS and refuses both names (its `tls` check).
         opts.tls_cert = String(getenv("M0_TLS_CERT", "").strip())
         opts.tls_key = String(getenv("M0_TLS_KEY", "").strip())
         # The two body limits, read with their flags' own parsers: a

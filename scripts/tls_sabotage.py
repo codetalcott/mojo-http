@@ -6,8 +6,8 @@ loses resumption across workers or tells an application `http` still
 serves every request a browser makes, and the user sees nothing until a
 client is strict, a reconnect is slow, or a CSRF check refuses a form. So
 every rule here is broken on purpose and must be caught by the gate the
-SPEC row names: `smoke-tls`, `smoke-tls-gateway`, `smoke-doctor`, or
-`test_tls.mojo`.
+SPEC row names: `smoke-tls`, `smoke-tls-gateway`, `smoke-doctor`,
+`smoke-host-doctor`, `test_tls.mojo` or `test_host_flags.mojo`.
 
 A smoke arm rebuilds what its edit reaches first -- `build-wsgi` when it
 edits `packages/m0-wsgi/src`, then `build-serve`; the fork resolves from
@@ -31,6 +31,9 @@ from sabotage_lib import (DIAGNOSTIC, POE, Command, Gate, MojoRun, Outcome, last
 
 TLS = Path("packages/m0-http/m0_server/loop/tls.mojo")
 RESPONSE = Path("packages/m0-http/m0_server/loop/response.mojo")
+REQUEST = Path("packages/m0-http/m0_server/loop/request.mojo")
+EVENT_LOOP = Path("packages/m0-http/m0_server/event_loop.mojo")
+HOST = Path("packages/m0-http/m0_host/host.mojo")
 OPENSSL = Path("packages/m0-http/m0_server/c/openssl.mojo")
 CONTEXT = Path("packages/m0-http/m0_server/tls_context.mojo")
 M0SERVE = Path("packages/m0-wsgi/m0serve.mojo")
@@ -46,6 +49,8 @@ UNIT = "test_tls"
 SMOKE = "smoke-tls"
 GATEWAY = "smoke-tls-gateway"
 DOCTOR = "smoke-doctor"
+HOST_UNIT = "test_host_flags"
+HOST_DOCTOR = "smoke-host-doctor"
 
 RULES = [
     # H6: plain HTTP on the TLS port is answered in plain HTTP.
@@ -150,6 +155,48 @@ RULES = [
          "'scheme': 'wss' if _scope_base['scheme'] == 'https' else 'ws',",
          "'scheme': 'ws',",
          gate=GATEWAY, expect="the ASGI WebSocket scope's scheme"),
+    # H1: the error queue is the thread's, shared with any other caller of
+    # the same libssl; a read starts with it cleared.
+    rule("the error queue cleared before a read", TLS,
+         "        lib.clear_errors()\n        var got = 0\n",
+         "        var got = 0\n",
+         gate=UNIT, expect="test_an_error_another_caller_left_does_not_hide_the_peers_end"),
+    # H1: a slot owed, closed and reused in one pass is not read for its
+    # successor.
+    rule("a reused slot dropped from the owed list", TLS,
+         "            if self.more[s] and self.ssl[s] != 0:\n                out.append(s)\n",
+         "            out.append(s)\n",
+         gate=UNIT, expect="test_a_slot_owed_then_reused_is_not_read_for_its_successor"),
+    # H3: an OpenSSL older than 3.0 is refused by name.
+    rule("the 3.0 floor", OPENSSL,
+         "    if have < OPENSSL_MIN_VERSION:\n        raise Error(",
+         "    if have < 0:\n        raise Error(",
+         gate=UNIT, expect="test_an_openssl_below_the_floor_is_refused_by_name"),
+    # H1: the lingering close after a 413 sends close_notify first.
+    rule("close_notify ahead of the linger's half-close", REQUEST,
+         "        st.tls.close_notify(slot)\n",
+         "",
+         gate=SMOKE, expect="a bare FIN after a 413"),
+    # H1: a read owed after an inverted executor's response is taken now.
+    rule("a pass after the inverted completions", EXECUTOR,
+         "        if loop.tls.owes_reads():\n            _ = self._pass_with[B]()\n",
+         "",
+         gate=GATEWAY, expect="a read waited for a tick"),
+    # H1: the inverted driver's pass comes back for owed reads itself.
+    rule("owed reads taken inside one inverted pass", EVENT_LOOP,
+         "        elif st.tls.owes_reads() and owed_reads > 0:\n            owed_reads -= 1\n",
+         "",
+         gate=GATEWAY, expect="a read waited for a tick"),
+    # H1, E31: the Mojo host refuses m0serve's certificate rather than
+    # serve a configuration written for HTTPS in plain HTTP.
+    rule("the host refuses m0serve's certificate (unit)", HOST,
+         "    if tls_cert.byte_length() > 0 or tls_key.byte_length() > 0:\n",
+         "    if tls_cert.byte_length() < 0 or tls_key.byte_length() < 0:\n",
+         gate=HOST_UNIT, expect="test_m0serves_certificate_is_refused_not_served_in_plain_http"),
+    rule("the host refuses m0serve's certificate (doctor)", HOST,
+         "    if tls_cert.byte_length() > 0 or tls_key.byte_length() > 0:\n",
+         "    if tls_cert.byte_length() < 0 or tls_key.byte_length() < 0:\n",
+         gate=HOST_DOCTOR, expect="M0_TLS_CERT"),
 ]
 
 
@@ -190,6 +237,9 @@ GATES = {
     SMOKE: Smoke(SMOKE),
     GATEWAY: Smoke(GATEWAY),
     DOCTOR: Smoke(DOCTOR, "--doctor agrees with the server on every refusal"),
+    HOST_UNIT: MojoRun("packages/m0-http/test/test_host_flags.mojo"),
+    # The host builds its own gate app from source: nothing to rebuild.
+    HOST_DOCTOR: Command([POE, HOST_DOCTOR], passes="smoke-host-doctor OK", timeout=900),
 }
 
 

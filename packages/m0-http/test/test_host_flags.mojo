@@ -482,7 +482,7 @@ def test_the_checks_are_whole_and_in_the_order_serve_refuses() raises:
     covers: E31
     """
     var clean = host_checks(AppConfig())
-    assert_equal(len(clean), 12)
+    assert_equal(len(clean), 13)
     for i in range(len(clean)):
         assert_true(clean[i].ok, clean[i].name + " failed on a default config")
         assert_equal(clean[i].fix, "")
@@ -495,12 +495,30 @@ def test_the_checks_are_whole_and_in_the_order_serve_refuses() raises:
     assert_equal(clean[len(clean) - 1].name, "workers-vs-parallel-runtime")
     # Two failures: too many workers for the app, and both modes at once.
     var two = host_checks(_parse("--workers", "2", "--threads", "2").config, 1)
-    assert_equal(len(two), 12)
+    assert_equal(len(two), 13)
     assert_false(two[3].ok)
     assert_false(two[5].ok)
     var first = host_refusal(_parse("--workers", "2", "--threads", "2").config, 1)
     assert_true(two[3].detail in first.value())
     assert_true("M0_WORKERS=2" in first.value())
+
+
+def test_m0serves_certificate_is_refused_not_served_in_plain_http() raises:
+    """`M0_TLS_CERT` or `M0_TLS_KEY` set: refused with 78, naming both,
+    where the host would have answered plain HTTP to a configuration
+    written for HTTPS. Either alone is enough.
+
+    covers: E31
+    """
+    for name in ["M0_TLS_CERT", "M0_TLS_KEY"]:
+        _ = setenv(name, "/srv/tls/pem", True)
+        var refused = host_refusal(AppConfig())
+        _ = unsetenv(name)
+        assert_true(Bool(refused), name + " was served")
+        assert_true("M0_TLS_CERT and M0_TLS_KEY are m0serve's" in refused.value(), refused.value())
+    var checks = host_checks(AppConfig())
+    assert_equal(checks[len(checks) - 2].name, "tls")
+    assert_true(checks[len(checks) - 2].ok)
 
 
 def test_the_doctor_leaves_with_the_servers_code() raises:

@@ -1133,6 +1133,20 @@ def host_checks(
         ))
     else:
         out.append(HostCheck("spawned-marker", "not an exec'd m0serve worker"))
+    # m0serve's certificate and key, which the host does not read: served,
+    # a configuration written for HTTPS would answer in plain HTTP.
+    var tls_cert = String(getenv("M0_TLS_CERT", "").strip())
+    var tls_key = String(getenv("M0_TLS_KEY", "").strip())
+    if tls_cert.byte_length() > 0 or tls_key.byte_length() > 0:
+        out.append(HostCheck(
+            "tls",
+            "M0_TLS_CERT and M0_TLS_KEY are m0serve's: the Mojo host serves"
+            " plain HTTP only",
+            "unset M0_TLS_CERT and M0_TLS_KEY, and terminate TLS at a proxy"
+            " in front of the host",
+        ))
+    else:
+        out.append(HostCheck("tls", "plain HTTP"))
     var linked: Bool
     if parallel_runtime:
         linked = parallel_runtime.value()

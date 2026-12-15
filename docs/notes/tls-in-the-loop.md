@@ -72,7 +72,20 @@ Three things a socket does not do, each found by a smoke failing:
   neither kqueue nor epoll reports it. Such a slot is owed a read, which
   the pass dispatches after its events while the slot's reads are armed,
   and a pass with owed reads does not block. With the dispatch removed,
-  the large-request and half-close probes failed on macOS.
+  the large-request and half-close probes failed on macOS. The inverted
+  driver (`M0_INVERTED=1`) does not wait at all: it runs a pass when the
+  backend's descriptor is readable, which an owed read never makes it, so
+  `run_pass_once` comes back for owed reads itself (`OWED_READ_PASSES`),
+  and the flush that finishes the application's responses runs a pass
+  after them, since a response re-arms reads on a connection whose next
+  request may already be inside the `SSL`. Each needs the other: four
+  2 KiB requests pipelined to an ASGI application waited for the 1 Hz
+  tick, a second or two every round, until both were in, and with either
+  one removed the gateway smoke's echo arm takes 9.8 s where it takes
+  hundredths of one. A body one record and a few bytes long also waited,
+  in one round of six. A slot owed a read,
+  closed and given to a new connection in the same pass is dropped from
+  the owed list rather than read for its successor.
 - **The peer's end.** Read-ahead consumes the FIN, so no `EV_EOF` or
   `EPOLLRDHUP` reports it; `peer_eof` comes from the TLS layer instead.
   `SSL_OP_IGNORE_UNEXPECTED_EOF` reads a FIN without close_notify as an
@@ -81,12 +94,17 @@ Three things a socket does not do, each found by a smoke failing:
 - **The close.** `detach` calls `SSL_shutdown` before the descriptor
   closes, whatever the handshake's state: OpenSSL refuses it during a
   handshake itself, and a flag guarding it skipped the close_notify after a
-  request that arrived with its client's end.
+  request that arrived with its client's end. The lingering close after a
+  `413` (A27) half-closes the socket and reads on, so its close_notify
+  goes first: after `SHUT_WR` the socket takes nothing, and the client
+  read a bare FIN.
 
 A peer that stops inside its ClientHello, or sends nothing, is closed at
 the header deadline with no byte written: the deadline's `408` goes through
 `conn_send`, and an `SSL` with no finished handshake writes nothing. The
-same check against a plain server reads the `408`, so it can fail.
+same check against a plain server reads the `408`, so it can fail. A peer
+that completes its handshake and stops inside its head reads the `408`,
+then close_notify.
 `idle_timeout_probe.py` runs every phase over TLS in `smoke-tls` too: the
 idle and send deadlines, a slow reader served whole, and a WebSocket's
 close linger, each through the `SSL`.
@@ -151,15 +169,32 @@ process published by compare-and-swap and never closed, `RTLD_LOCAL`
 resolve through the libssl handle, whose dependents `dlsym` searches, so
 one library is named: `M0_LIBSSL`, or the search path (Homebrew's
 `openssl@3` on macOS, never a bare name there; the system's `libssl.so.3`
-on Linux). OpenSSL 3.0 is the floor. Nothing links it, and `smoke-tls`
-reads `bin/m0serve`'s link line to hold that.
+on Linux). OpenSSL 3.0 is the floor, and an older library is refused
+naming its version (`check_floor`, tested with 1.1.1's number: no runner
+carries a 1.1 libssl to open). Nothing links it, and `smoke-tls` reads
+`bin/m0serve`'s link line to hold that.
 
-A Python application's own `ssl` beside it puts a second OpenSSL in the
-process. Neither uv's Python nor Debian's exports an
-OpenSSL symbol from libpython (`nm -D`), and `RTLD_LOCAL` keeps the
-server's out of the global scope, so each resolves its own.
-`smoke-tls-gateway` has a view fetch the server itself over HTTPS with
-Python's `ssl`, under two workers.
+A Python application's own `ssl` beside it may or may not be a second
+OpenSSL. uv's Python carries its own, built into `_ssl`, and neither it
+nor Debian's exports an OpenSSL symbol from libpython (`nm -D`), so with
+`RTLD_LOCAL` keeping the server's out of the global scope each resolves
+its own. An interpreter whose `_ssl` links the system's `libssl.so.3`
+shares the server's instead: the dynamic linker reuses a library already
+loaded under its soname, `RTLD_LOCAL` or not. That is the official
+`python` image's (in `python:3.13-bookworm`, opening the server's libssl
+and then importing `ssl` leaves one libssl and one libcrypto mapped,
+measured 2026-12-14), and the two then share OpenSSL's per-thread error
+queue. `SSL_get_error` reads the queue before the call's result, so an
+error the application's `ssl` left on the loop's thread turned a client's
+close_notify (`SSL_ERROR_ZERO_RETURN`) into `SSL_ERROR_SSL`, on OpenSSL
+3.0.18 and 3.6.4 alike (a C probe, 2026-12-14): the end was lost, and a
+client waiting for the server's own close_notify waited, or was reset.
+A would-block met the same misreading and survived it only by accident,
+the failure being raised with the socket's EAGAIN. Every read, write and
+shutdown in `loop/tls.mojo` starts with the queue cleared, as nginx's
+do; a unit test finishes a handshake, plants a stray error behind the
+client's close_notify, and reads the end. `smoke-tls-gateway` has a view fetch the server itself over
+HTTPS with Python's `ssl`, under two workers.
 
 ## What a client is offered
 
@@ -200,8 +235,10 @@ fork: an unreadable key printed the banner, forked, and exited 78, while
   returning clients; an ECDSA certificate signs faster.
 - **One certificate**, and a new one takes a restart (D76). No SNI, no
   mutual TLS, no OCSP stapling, no ALPN (SPEC H2).
-- **The Mojo host does not serve TLS yet.** Its entry point, refusal list
-  and threads need the same context; that is the next change.
+- **The Mojo host does not serve TLS.** It refuses `M0_TLS_CERT` and
+  `M0_TLS_KEY` with 78 (its `tls` check) rather than answer a
+  configuration written for HTTPS in plain HTTP. Its entry point, refusal
+  list and threads need the same context; that is the next change.
 - **No kernel TLS** (D78).
 - **`SSL_read` returning `SSL_ERROR_WANT_WRITE`** waits for the next read
   event rather than for the socket to drain. OpenSSL's TLS 1.3 server
