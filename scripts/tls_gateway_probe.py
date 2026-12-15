@@ -326,6 +326,10 @@ def check_echo():
     a second (the pipelined rounds two each)."""
     phase("echo")
     s = connect()
+    # This client writes each burst as several TLS records, and Nagle held
+    # the last for the server's delayed ACK: 45 ms a round on Linux, half
+    # the bound below spent on the client (0.2 ms with this set).
+    s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
     start = time.monotonic()
     left = b""
     rounds = [[64 << 10]] * 10 + [[16384 - len(_post(b"")) + 100]] * 20 + [[2 << 10] * 4] * 5
