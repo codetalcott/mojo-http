@@ -330,12 +330,15 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
 - TLS 1.2's suites are ECDHE with AES-GCM or ChaCha20-Poly1305, the
   server's order first; TLS 1.1 and older are refused (SPEC H7). No ALPN:
   a client offering `h2` is served HTTP/1.1.
-- Sessions resume on every worker: the ticket key is drawn once, before
-  the fork, so a client that reconnects to a sibling resumes rather than
-  paying a full handshake (SPEC H5). The key is not rotated while the
-  server runs. `M0_TLS_RESUME=0` issues no tickets. Under
-  `--spawn-workers` each worker draws its own key, and a ticket resumes
-  only where it was issued.
+- Sessions resume on every worker: they share one ticket key, so a client
+  that reconnects to a sibling resumes rather than paying a full handshake
+  (SPEC H5). The key turns over every twelve hours and opens tickets for
+  twelve more; the next handshake after that overwrites it, so an idle
+  server keeps its last keys until somebody connects. Clients keep a
+  ticket for two hours, so a turn costs none of them a resumption
+  (SPEC H11). `M0_TLS_RESUME=0`
+  issues no tickets. Under `--spawn-workers` each worker draws its own
+  keys, and a ticket resumes only where it was issued.
 - A plain `http://` request to the port is answered `400` with a body
   saying to use `https://`, then closed (SPEC H6).
 - The application sees `https`: `wsgi.url_scheme`, the ASGI scope's

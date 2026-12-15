@@ -17,8 +17,7 @@ Usage:
 """
 
 from std.atomic import Atomic
-from std.ffi import c_int, external_call, get_errno
-from std.sys.info import CompilationTarget
+from std.ffi import c_int
 from std.time import perf_counter_ns, sleep
 from std.os import getenv, setenv
 from std.sys import stderr
@@ -30,7 +29,7 @@ from m0_server.c.process import (
     fork, process_exit, getpid, waitpid_blocking, waitpid_nonblocking,
     kill_process, was_signaled, term_signal, exit_code,
     install_signal_handler, SIGTERM, SIGINT, SIGKILL,
-    exec_process, shared_file_fd, map_shared_fd,
+    exec_process, shared_file_fd, map_shared_anonymous, map_shared_fd,
 )
 
 from .config import parse_env_int
@@ -40,13 +39,6 @@ from .global_slot import (
     supervisor_stop_signal,
 )
 from .reload import MtimeScanner
-
-
-# mmap constants — the only two flags this module needs. MAP_ANONYMOUS is the
-# one that differs by platform (Linux 0x20, macOS 0x1000).
-comptime _PROT_READ_WRITE = 0x1 | 0x2
-comptime _MAP_SHARED = 0x01
-comptime _MAP_ANON = 0x1000 if CompilationTarget.is_macos() else 0x20
 
 
 struct SharedAtomics(Copyable, Movable):
@@ -81,15 +73,7 @@ struct SharedAtomics(Copyable, Movable):
         var bytes_needed = count * 8
         var length = ((bytes_needed + 4095) // 4096) * 4096
         self.fd = -1
-        var raw = external_call[
-            "mmap", Int, Int, Int, c_int, c_int, c_int, Int
-        ](
-            0, length, c_int(_PROT_READ_WRITE),
-            c_int(_MAP_SHARED | _MAP_ANON), c_int(-1), 0,
-        )
-        if raw == -1 or raw == 0:
-            raise Error("mmap(MAP_SHARED|MAP_ANON) failed, errno: ", get_errno())
-        self._base = raw
+        self._base = map_shared_anonymous(length)
         self._count = count
         for i in range(count):
             self._slot(i)[] = Atomic[Int64](0)

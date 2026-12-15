@@ -249,8 +249,11 @@ history for both.
   TLS context is built ONCE, before the bind and the fork, in m0serve's
   `_check_facts` and the host's `serve` (`load_host_tls`), and reaches
   every loop through `ServerConfig.tls`: one built after the fork, or per
-  thread, draws a ticket key each, and resumption across loops (H5, H10)
+  thread, draws ticket keys each, and resumption across loops (H5, H10)
   is lost with nothing failing but `smoke-tls` and `smoke-host-tls`.
+  The keys turn over in a page shared across the fork (`tls_tickets.mojo`,
+  H11): keep no copy of one past a handshake, or a process that serves
+  nobody, the supervisor first, holds it for good.
   OpenSSL is `dlopen`ed (`c/openssl.mojo`) like libpq, never linked;
   `smoke-tls` reads `bin/m0serve`'s link line. Bytes OpenSSL read ahead
   raise no event, so a slot is OWED a read: whatever drives passes itself
@@ -1029,7 +1032,8 @@ m0serve and in the host; SPEC H1, H10), and `M0_LIBPQ`, `M0_LIBSQLITE3`, `M0_LIB
 A/B knobs, not flags, each a gate's negative arm or a measurement's:
 `M0_ASGI_HEAD_AT_START` (`0` holds an ASGI response's head for its first
 body, the answer through 1.17.0; SPEC L40), `M0_TLS_RESUME` (`0` issues no
-session tickets; SPEC H5),
+session tickets; SPEC H5), `M0_TLS_TICKET_EPOCH_S` (how long one ticket key
+seals, 43200; the rotation gates set 2; SPEC H11),
 `M0_ACCEPT_SHARE` (`0` off), `M0_ACCEPT_BATCH` (default 16; `0` takes the
 whole backlog), `M0_RECLAIM` (`0` resets a connection that meets a full
 loop rather than taking an idle slot back), `M0_POOL_TURN` (`0` drops the pool's GIL hand-off barrier),

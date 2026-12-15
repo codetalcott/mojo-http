@@ -74,7 +74,7 @@ The pre-release gates, in the run's order:
 | [m0 wheel sabotage](#m0-wheel-sabotage) | `uv run poe sabotage-m0-wheel` | — | each rule of the `m0` wheel's recipe and CLI | N23–N26 |
 | [Scaffold sabotage](#scaffold-sabotage) | `uv run poe sabotage-scaffold` | docker idle and 9 GiB free for the `image:` rules | each rule of `m0 new` and its templates | N27, N29 |
 | [Outbox-cap sabotage](#outbox-cap-sabotage) | `uv run poe sabotage-outbox-cap` | — | each outbox-cap rule against the I17 probe | I17 |
-| [TLS sabotage](#tls-sabotage) | `uv run poe sabotage-tls` | OpenSSL 3 and its `openssl` command | each TLS rule against the gate its row cites | H1, H3–H8, E31 |
+| [TLS sabotage](#tls-sabotage) | `uv run poe sabotage-tls` | OpenSSL 3 and its `openssl` command | each TLS rule against the gate its row cites | H1, H3–H8, H11, E31 |
 | [Parser differential sabotage](#parser-differential-sabotage) | `uv run poe sabotage-differential` | — | each request rule of the fork's parser and loop | B26 |
 | [Pool lost-wake stress](#pool-lost-wake-stress) | `uv run poe stress-pool` | docker idle and the `m0lin` container | the pool's lost-wake reproducers, in three wake modes | E18 |
 | [Autobahn](#autobahn) | `uv run poe autobahn` | docker idle, and a gap after the gate before it | Autobahn\|Testsuite against the pinned baseline | I13 |
@@ -441,7 +441,9 @@ inverted driver owes; and, for the Mojo host, `test_host_flags.mojo` and
 `smoke-host-doctor` for what it refuses and for serving the context it
 loaded or the application's own, `test_config.mojo` for a base URL that
 stays `http` where nothing serves the pair, and `smoke-host-tls`
-for one context across its loops and its workers. Pre-release because
+for one context across its loops and its workers. The ticket key's turn
+is held by `test_tls_tickets.mojo` for the shared record and its lock, and
+by both smokes for tickets that outlive one epoch and not two. Pre-release because
 each smoke arm rebuilds `bin/m0serve`, and `m0_wsgi.mojoc` first when the
 arm edits m0-wsgi.
 

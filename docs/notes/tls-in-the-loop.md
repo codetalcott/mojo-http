@@ -2,9 +2,8 @@
 
 > A design note from the engineering record.
 
-How m0serve and the Mojo host terminate TLS themselves (SPEC H1-H10;
-DECISIONS D75-D78): OpenSSL
-opened at run time, an `SSL` on each connection's socket, driven by the
+How m0serve and the Mojo host terminate TLS themselves (SPEC H1-H11;
+DECISIONS D75-D79): OpenSSL opened at run time, an `SSL` on each connection's socket, driven by the
 event loop on its own thread, and one context built before the bind and
 the fork so every worker resumes every other's sessions. Before it the
 answer was a proxy in front, gunicorn's; this note says what changed it,
@@ -132,15 +131,14 @@ loop, 2026-12-14; rough, not a verdict), and it did not send files with
 The entry point builds the `SSL_CTX` once, before its refusal list, the
 bind and the fork (`m0_server/tls_context.mojo`), and `ServerConfig.tls`
 carries its address to every loop: forked workers and loop threads hold
-the same context. So they hold the same session-ticket key, which OpenSSL
-draws when the context is made, and a ticket one worker issued resumes on
-any other (SPEC H5). Measured before the lift, with Python's `ssl` over
-the same OpenSSL calls: two forked children on two ports, 40 resumption
+the same context, and a ticket one worker issued resumes on any other
+(SPEC H5). Measured before the lift, with Python's `ssl` over the same
+OpenSSL calls, under the key OpenSSL draws with the context: two forked children on two ports, 40 resumption
 attempts across them, a context built in the parent resumed 40 of 40 and
 one built in each child 0 of 40, under TLS 1.3 and 1.2, on macOS (uv's
 Python 3.14.7, OpenSSL 3.5.7) and in Debian 12 (Python 3.13.11, OpenSSL
-3.0.18), 2026-12-14. So no ticket callback is needed. `smoke-tls` holds it
-on the server itself: under `--workers 2` every reconnect resumes, on
+3.0.18), 2026-12-14. Sharing the key needs no ticket callback; turning it
+over does (below). `smoke-tls` holds it on the server itself: under `--workers 2` every reconnect resumes, on
 whichever worker accept sharing gives it.
 
 The random generator must not come with the context. OpenSSL 3 reseeds
@@ -152,13 +150,73 @@ must all differ. The check was shown to fail against a server that
 repeats one random.
 
 Tickets are stateless and on by default; there is no server session cache.
-`M0_TLS_RESUME=0` issues none, the knob the gate's negative arm turns. The
-key is not rotated while the server runs, and a restart draws a new one
-(D77). `--spawn-workers` re-executes the binary for each worker, so each
+`M0_TLS_RESUME=0` issues none, the knob the gate's negative arm turns. A
+restart draws new keys. `--spawn-workers` re-executes the binary for each worker, so each
 builds its own context and key, and a ticket resumes only where it was
 issued: `smoke-tls` requires a reconnect to resume exactly when its
 ticket's issuer serves it, a check that fails against `--workers 2`, where
 a ticket crosses.
+
+## The ticket key turns over
+
+A ticket is the session, sealed. Whoever holds the key that sealed it opens
+it, and under TLS 1.2 that is enough to read the traffic the session
+carried, recorded or still to come, whatever key exchange began it. So BCP
+195 (RFC 9325 §3.4) has ticket keys changed regularly and the old ones
+destroyed. OpenSSL's own key is drawn with the context and lives as long as
+it does, which is as long as the server.
+
+Since 2026-12-15 the server answers OpenSSL's ticket callback with keys of
+its own (SPEC H11, D79; `m0_server/tls_tickets.mojo`). A key seals for an
+epoch of twelve hours, opens for the next, and is then overwritten. Clients
+are told to keep a ticket 7200 s (OpenSSL's default, read off the tickets of
+3.6.4 and 3.0.18), so every ticket is opened for as long as it is good. One
+shown in the epoch after its own is answered with a fresh one, which the
+gate sees on TLS 1.2, where a resumed client is sent a ticket for no other
+reason.
+
+**One record, in a page shared across the fork.** The plan was a key each
+process works out for itself, from the epoch and a secret copied to it at
+the fork, and the first cut did that, hashing the secret forward at every
+turn so that a process could not go back. The supervisor was the hole. It
+serves no handshake, so it never turned, and it has to keep the secret it
+forks replacements with: every key of the server's life could be derived
+from its memory. An idle worker is the same hole for as long as it idles.
+With the two keys in a shared page there is nothing to derive and nothing
+to copy. Whoever serves the first ticket of an epoch draws the new key from
+OpenSSL's generator, over the old one, for all; a test forks a worker, has
+it turn the record twice, and searches the parent's for the key it forked
+with. And a key read from the page says nothing of the next one.
+
+**The lock is the time it was taken.** Workers are killed, and one killed
+between taking a plain lock and giving it back would stop every handshake
+of its siblings. A loop that finds the record held gives up after 2 ms: it
+seals no ticket, or does not open the one it was shown, and the handshake
+goes on in full. A lock held for a second has lost its holder, and whoever
+finds it takes it and draws both keys again, since the holder may have died
+in the middle of a turn. It may also only have been stopped, and go on
+writing where it left off beside the taker. The key then in the page can be
+part one draw and part the other: random bytes still, and a ticket sealed
+while it changed does not open, which is one more full handshake. Giving
+back a lock that was taken away changes nothing. A callback that always declines was checked to
+cost nothing but the resumption: requests over TLS 1.3 and 1.2 were each
+answered, with no ticket, by OpenSSL 3.6.4 on macOS and 3.0.18 in Debian 12
+(2026-12-15).
+
+The gates set the epoch to 2 s (`M0_TLS_TICKET_EPOCH_S`, a knob and not a
+flag, which can only shorten it): tickets younger than an epoch resume on either worker and either
+loop, and those older than two resume nowhere.
+
+What it leaves:
+
+- **A server nobody connects to keeps its last keys** until somebody does:
+  the turn is made inside a handshake, not by a timer.
+- **The epoch is the host's monotonic clock's**, which on some systems
+  stands still while the machine sleeps.
+- **Two epochs of tickets are open to a thief at any time**, about a day's.
+  Turning over bounds what one theft is worth; it does not undo it.
+- **The page is ordinary memory**: it is not locked against swap or kept
+  out of a core file, and a key written to either is not overwritten there.
 
 ## The library
 

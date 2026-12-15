@@ -22,16 +22,17 @@ default is listed under **Behaviour changes**
   before the bind and the fork: an expired or not-yet-valid certificate, a
   key that is not its own, or a file that cannot be read exits 78 naming
   it, and `--doctor` reports the same, with the subject and expiry when the
-  pair loads. Sessions resume on every worker, since the ticket key is
-  drawn before the fork (under `--spawn-workers`, where each worker
-  builds its own, only on the worker that issued the ticket;
-  `M0_TLS_RESUME=0` issues no tickets); TLS 1.2
+  pair loads. Sessions resume on every worker (under `--spawn-workers`
+  only on the one that issued the ticket; `M0_TLS_RESUME=0` issues no
+  tickets), under a key every worker shares, which turns over every twelve
+  hours and is overwritten by the first handshake after twenty-four;
+  TLS 1.2
   takes only ECDHE suites with AES-GCM or ChaCha20-Poly1305, in the
   server's order; a plain `http://` request to the port is answered `400`
   saying to use `https://`. Applications see `https` (`wss` for a
   WebSocket), so Django's CSRF check needs no `SECURE_PROXY_SSL_HEADER`.
   No HTTP/2, SNI or certificate reload ([RUNNING](docs/RUNNING.md#tls),
-  SPEC H1–H9, [the note](docs/notes/tls-in-the-loop.md)).
+  SPEC H1–H9 and H11, [the note](docs/notes/tls-in-the-loop.md)).
 - **A Mojo application's host serves TLS**, with the same two flags and
   variables and no change to the application. One context is loaded before
   the bind and serves every loop, so a session resumes on any worker of

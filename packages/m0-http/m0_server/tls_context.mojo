@@ -8,11 +8,11 @@ so a configuration that cannot be served is refused before the bind, and
 goes into `ServerConfig.tls`; every loop the process starts, on a thread or
 in a forked worker, takes its address from there and copies the OpenSSL
 table (`c/openssl.mojo`) the load opened. Nothing after the fork opens a
-file or the library, and every loop shares one context, which is what puts
-one session-ticket key under every worker.
+file or the library, and every loop shares one context, and through it one
+record of session-ticket keys (`tls_tickets.mojo`).
 
 `--spawn-workers` re-executes the binary, so each spawned worker builds its
-own context and its own ticket key: a ticket resumes only on the worker
+own context and its own ticket keys: a ticket resumes only on the worker
 that issued it there.
 
 Not in `loop/`: `ServerConfig` carries a `TlsContext`, and nothing in
@@ -21,6 +21,7 @@ Not in `loop/`: `ServerConfig` carries a `TlsContext`, and nothing in
 
 from std.os import getenv
 from m0_server.c.openssl import OpenSslFns, openssl_library, openssl_path
+from m0_server.tls_tickets import install_ticket_keys, ticket_epoch_from_env
 
 
 comptime TLS_PAIR_FIX = "give both (M0_TLS_CERT and M0_TLS_KEY), or neither"
@@ -55,7 +56,9 @@ def tls_resume_from_env() -> Bool:
 
 struct TlsContext(ImplicitlyCopyable, Movable):
     """What a loop needs to serve TLS: the `SSL_CTX` address (0 for plain)
-    and whether it issues tickets (reported, not consulted)."""
+    and whether it issues tickets (reported, not consulted). `load_tls`
+    makes one whose ticket key turns over; an `SSL_CTX` from anywhere else
+    keeps OpenSSL's, which does not."""
 
     var ctx: Int
     var resume: Bool
@@ -113,6 +116,8 @@ def load_tls(cert: String, key: String, resume: Bool) -> TlsLoad:
     out.library = lib.version_text() + " at " + openssl_path()
     try:
         var ctx = lib.server_context(cert, key, resume)
+        if resume:
+            install_ticket_keys(lib, ctx, ticket_epoch_from_env())
         out.context = TlsContext(ctx, resume)
         out.subject = lib.subject(ctx)
         out.not_after = lib.not_after(ctx)
