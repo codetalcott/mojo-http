@@ -415,7 +415,8 @@
    "page": "llms.txt",
    "opens": "Platforms: macOS arm64 (13+), Linux x86_64 and aarch64 with glibc 2.35+",
    "rows": {
-    "L18": "6d17cc34a372"
+    "L18": "6d17cc34a372",
+    "H1": "1ba768ed482e"
    }
   },
   {
@@ -1498,7 +1499,8 @@
    "page": "skills/m0serve/SKILL.md",
    "opens": "A WSGI and ASGI server, `pip",
    "rows": {
-    "L18": "6d17cc34a372"
+    "L18": "6d17cc34a372",
+    "H1": "1ba768ed482e"
    }
   },
   {
@@ -1574,6 +1576,39 @@
    "opens": "`publish(channel, data)` sends `data` as ONE event.",
    "rows": {
     "I11": "da7e216c817a"
+   }
+  },
+  {
+   "page": "llms.txt",
+   "opens": "`--tls-cert FILE --tls-key FILE` (`M0_TLS_CERT`, `M0_TLS_KEY`) serves",
+   "rows": {
+    "H1": "1ba768ed482e",
+    "H3": "cf455fc64f22",
+    "H4": "71be9b3a4527",
+    "H5": "5cbdd2c6d25c",
+    "H6": "0fafa7dbbfe4",
+    "H8": "066de3e4598a"
+   }
+  },
+  {
+   "page": "packaging/m0serve/README.md",
+   "opens": "HTTP/1.1 only, over TLS 1.2 and 1.3 with `--tls-cert` and `--tls-key`:",
+   "rows": {
+    "H1": "1ba768ed482e"
+   }
+  },
+  {
+   "page": "apps/site/home.md",
+   "opens": "No HTTP/2: terminate it at a proxy, as with gunicorn. m0serve serves",
+   "rows": {
+    "H1": "1ba768ed482e"
+   }
+  },
+  {
+   "page": "README.md",
+   "opens": "**No HTTP/2.** Terminate it at a proxy",
+   "rows": {
+    "H1": "1ba768ed482e"
    }
   }
  ]

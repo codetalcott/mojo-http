@@ -16,7 +16,7 @@ from m0_server.accept_share import AcceptShare
 from m0_server.broadcast import BusReader
 from m0_server.c.zstd import ZstdCompressor
 from m0_server.event_loop_backend import EventLoopBackend
-from m0_server.c.socket import send, close
+from m0_server.c.socket import close
 from m0_server.connection import ConnectionState
 from m0_server.http.date import http_date_from_unix, unix_now
 from m0_server.http.request import split_server_address
@@ -28,6 +28,7 @@ from m0_server.server_config import ServerConfig, reclaim_from_env
 from m0_server.slot_queue import NO_SLOT, SlotQueues
 from m0_server.service import HTTPService
 from m0_server.websocket import WSState, close_frame, WS_CLOSE_GOING_AWAY
+from m0_server.loop.tls import LoopTls, conn_send
 from std.ffi import c_int
 from std.time import perf_counter_ns
 from std.os import getenv
@@ -311,6 +312,9 @@ struct LoopState(Movable):
     var names_streams: Bool
     """The handler's last `take_ready_streams` answered True: it names its
     streams with output, so a drain with no stream held asks it nothing."""
+    var tls: LoopTls
+    """TLS on the connections, when `config.tls` carries a context
+    (`loop/tls.mojo`, SPEC H1)."""
 
     def __init__(
         out self,
@@ -443,6 +447,7 @@ struct LoopState(Movable):
         self.drain_now = List[Int]()
         self.slot_drain_seen = List[Bool](length=max_conns, fill=False)
         self.names_streams = False
+        self.tls = LoopTls(max_conns, config.tls)
 
     def owes_accepts(self) -> Bool:
         """A batch was left in the backlog or the hand-off channel."""
@@ -529,6 +534,7 @@ def _arm_reads[B: EventLoopBackend](
     except:
         return False
     st.slot_read_armed[slot] = True
+    st.tls.owe_if_more(slot)
     return True
 
 
@@ -548,6 +554,7 @@ def _rearm_reads[B: EventLoopBackend](
     """
     backend.try_add_read(fd_val)
     st.slot_read_armed[slot] = True
+    st.tls.owe_if_more(slot)
 
 
 @always_inline
@@ -1015,7 +1022,7 @@ def _farewell_streams[T: HTTPService, B: EventLoopBackend](
                     # garbage inside it.
                     if st.slot_zstd[s]:
                         farewell = st.slot_zstd[s].value().push(Span(farewell), end=True)
-                    _ = send(RawFileDescriptor(c_int(st.slot_fds[s])), Span(farewell), 0)
+                    _ = conn_send(st.tls, s, st.slot_fds[s], Span(farewell))
                 except:
                     pass
             _close_slot(handler, backend, st, s, st.slot_fds[s])
@@ -1104,6 +1111,8 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
     # This is the one place every close goes through, which is why the
     # release lives here rather than beside each caller.
     st.provision_pool.provisions[slot].close_body_fd()
+    # Its close_notify goes out ahead of the FIN, and the `SSL` with it.
+    st.tls.detach(slot)
 
     try:
         close(RawFileDescriptor(c_int(fd_val)))

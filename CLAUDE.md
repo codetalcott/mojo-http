@@ -241,6 +241,17 @@ history for both.
   `socket`, `socketpair`, `pipe` and `fdpass` can mark what they create
   close-on-exec through it (SPEC G16). A second `external_call["fcntl"]` with
   another signature does not compile.
+- **Every byte to or from a client goes through `loop/tls.mojo`**
+  (`conn_recv`, `conn_send`; SPEC H9, docs/notes/tls-in-the-loop.md): a
+  bare `send`, `recv`, `send_file`, `sendmsg` or `writev` in
+  `event_loop.mojo` or `loop/` is refused by `poe fork-lint`, whose
+  allowlist holds the static file's `send_file` behind its TLS branch. The
+  TLS context is built ONCE, in m0serve's `_check_facts` before the bind
+  and the fork, and reaches every loop through `ServerConfig.tls`: one
+  built after the fork draws a ticket key per worker, and resumption
+  across workers (H5) is lost with nothing failing but `smoke-tls`.
+  OpenSSL is `dlopen`ed (`c/openssl.mojo`) like libpq, never linked;
+  `smoke-tls` reads `bin/m0serve`'s link line.
 - **`poe check-fork-package` compiles the fork whole, and is in
   `test-all`.** `build-http` precompiles `src` only and Mojo checks method
   bodies lazily, so a body no app instantiates is never type-checked (ten
@@ -1004,12 +1015,14 @@ holds the bound and the full-loop lines both print, SPEC C20, E43),
 for, 1 to 65535, the system's `SOMAXCONN` unset; SPEC C28),
 `M0_INVERTED` (`1`
 runs the loop inside the executor's asyncio loop, where the topology
-allows), and `M0_LIBPQ`, `M0_LIBSQLITE3` and `M0_LIBZSTD` (the library to
-`dlopen`).
+allows), `M0_TLS_CERT` and `M0_TLS_KEY` (m0serve's `--tls-cert` and
+`--tls-key`; SPEC H1), and `M0_LIBPQ`, `M0_LIBSQLITE3`, `M0_LIBZSTD` and
+`M0_LIBSSL` (the library to `dlopen`).
 
 A/B knobs, not flags, each a gate's negative arm or a measurement's:
 `M0_ASGI_HEAD_AT_START` (`0` holds an ASGI response's head for its first
-body, the answer through 1.17.0; SPEC L40),
+body, the answer through 1.17.0; SPEC L40), `M0_TLS_RESUME` (`0` issues no
+session tickets; SPEC H5),
 `M0_ACCEPT_SHARE` (`0` off), `M0_ACCEPT_BATCH` (default 16; `0` takes the
 whole backlog), `M0_RECLAIM` (`0` resets a connection that meets a full
 loop rather than taking an idle slot back), `M0_POOL_TURN` (`0` drops the pool's GIL hand-off barrier),

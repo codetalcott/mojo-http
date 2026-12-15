@@ -226,8 +226,9 @@ and the tables are in
 
 ## What this page does not measure
 
-- m0serve has neither TLS nor HTTP/2; terminate at a proxy, as gunicorn
-  does. A comparison against servers that have them would be measuring
+- Every row is plain HTTP. m0serve's TLS is measured in
+  [its note](notes/tls-in-the-loop.md), against flare and nginx. It has no
+  HTTP/2, so a comparison against servers that have it would be measuring
   the proxy.
 - Every row above serves a bare handler, because a Django view's own work
   dominates and would hide the server difference entirely. That cuts both

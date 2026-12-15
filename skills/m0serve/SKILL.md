@@ -8,7 +8,8 @@ description: Serve a Python WSGI or ASGI application (Django, Flask, FastAPI) wi
 A WSGI and ASGI server, `pip install m0serve`: one wheel with no
 dependencies, needing no Mojo toolchain. macOS arm64 (13+) and Linux x86_64
 and aarch64 with glibc 2.35+, CPython 3.10–3.14 (free-threaded builds WSGI
-only). Not supported: Windows, musl. Terminate TLS at a proxy.
+only). Not supported: Windows, musl. TLS 1.2 and 1.3 with `--tls-cert`
+and `--tls-key`; HTTP/2 terminates at a proxy.
 
 ## Read the docs as Markdown
 

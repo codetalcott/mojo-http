@@ -568,6 +568,7 @@ struct WSGIHandler(ThreadHandler):
                 multithread=multithread,
                 protocol=opts.protocol,
                 lifespan=lifespan,
+                secure=opts.tls.on(),
             )
             return Self.for_options(app^, opts, owns_streams=owns_streams)
 
@@ -589,6 +590,7 @@ struct WSGIHandler(ThreadHandler):
             protocol=opts.protocol,
             lifespan=lifespan,
             script_name=opts.mount_prefixes[head],
+            secure=opts.tls.on(),
         )
         var handler = Self(
             first^, Self.mounts_for(opts), opts.realtime, opts.health_path,
@@ -618,6 +620,7 @@ struct WSGIHandler(ThreadHandler):
                     protocol=opts.protocol,
                     lifespan=lifespan,
                     script_name=opts.mount_prefixes[i],
+                    secure=opts.tls.on(),
                 ),
             )
         return handler^

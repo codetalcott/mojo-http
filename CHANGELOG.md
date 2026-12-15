@@ -15,6 +15,22 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **m0serve serves TLS itself.** `--tls-cert FILE --tls-key FILE`
+  (`M0_TLS_CERT`, `M0_TLS_KEY`) serves every connection over TLS 1.2 or
+  1.3, terminated in the event loop through an OpenSSL 3 opened at run
+  time (`M0_LIBSSL` names it; nothing links it). One certificate, read
+  before the bind and the fork: an expired or not-yet-valid certificate, a
+  key that is not its own, or a file that cannot be read exits 78 naming
+  it, and `--doctor` reports the same, with the subject and expiry when the
+  pair loads. Sessions resume on every worker, since the ticket key is
+  drawn before the fork (`M0_TLS_RESUME=0` issues no tickets); TLS 1.2
+  takes only ECDHE suites with AES-GCM or ChaCha20-Poly1305, in the
+  server's order; a plain `http://` request to the port is answered `400`
+  saying to use `https://`. Applications see `https` (`wss` for a
+  WebSocket), so Django's CSRF check needs no `SECURE_PROXY_SSL_HEADER`.
+  No HTTP/2, SNI or certificate reload; the Mojo host does not serve TLS
+  ([RUNNING](docs/RUNNING.md#tls), SPEC H1–H9,
+  [the note](docs/notes/tls-in-the-loop.md)).
 - m0serve's listen backlog is a setting: `--backlog N` or `M0_BACKLOG`, 1
   to 65535, asks the kernel for an accept queue of N, which it still holds
   to its own `somaxconn`. Unset, the listener asks for the system's limit,

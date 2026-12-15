@@ -1427,7 +1427,7 @@ _scope_base = None
 _root_path = ''
 
 
-def set_scope_base(server_name, server_port, root_path=''):
+def set_scope_base(server_name, server_port, root_path='', secure=False):
     # The WebSocket scope's invariant half. The HTTP scope no longer starts
     # here: the bridge holds its own template and builds each request's
     # scope through the C API (`_build_scope`), handing `spawn` the
@@ -1442,7 +1442,7 @@ def set_scope_base(server_name, server_port, root_path=''):
     _scope_base = {
         'type': 'http',
         'asgi': {'version': '3.0', 'spec_version': '2.3'},
-        'scheme': 'http',
+        'scheme': 'https' if secure else 'http',
         'root_path': root_path,
         'server': (server_name, port),
         'client': None,
@@ -2127,7 +2127,7 @@ def spawn_ws(slot, path, query, protocol, headers, host='', port=0):
     scope = {
         'type': 'websocket',
         'asgi': {'version': '3.0', 'spec_version': '2.3'},
-        'scheme': 'ws',
+        'scheme': 'wss' if _scope_base['scheme'] == 'https' else 'ws',
         'root_path': _root_path,
         'server': _scope_base['server'],
         'client': (host, port) if host else None,

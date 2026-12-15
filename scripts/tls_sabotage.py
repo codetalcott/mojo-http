@@ -1,0 +1,214 @@
+#!/usr/bin/env python3
+"""Break each rule behind SPEC H1-H8 and insist the gate citing it fails.
+
+TLS fails quietly in both directions: a server that skips close_notify,
+loses resumption across workers or tells an application `http` still
+serves every request a browser makes, and the user sees nothing until a
+client is strict, a reconnect is slow, or a CSRF check refuses a form. So
+every rule here is broken on purpose and must be caught by the gate the
+SPEC row names: `smoke-tls`, `smoke-tls-gateway`, `smoke-doctor`, or
+`test_tls.mojo`.
+
+A smoke arm rebuilds what its edit reaches first -- `build-wsgi` when it
+edits `packages/m0-wsgi/src`, then `build-serve`; the fork resolves from
+source, so a fork edit needs `build-serve` alone -- so this takes tens of
+minutes and is a pre-release check, beside the other rebuilding harnesses.
+A sabotage that does not build is a miss, never a catch, and the tree and
+the binary are put back on the way out (`sabotage_lib.py`).
+
+    python3 scripts/tls_sabotage.py
+    python3 scripts/tls_sabotage.py --only "close_notify"
+    python3 scripts/tls_sabotage.py --skip smoke-tls-gateway
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+from sabotage_lib import (DIAGNOSTIC, POE, Command, Gate, MojoRun, Outcome, last_line,
+                          rule, run, run_command)
+
+TLS = Path("packages/m0-http/m0_server/loop/tls.mojo")
+RESPONSE = Path("packages/m0-http/m0_server/loop/response.mojo")
+OPENSSL = Path("packages/m0-http/m0_server/c/openssl.mojo")
+CONTEXT = Path("packages/m0-http/m0_server/tls_context.mojo")
+M0SERVE = Path("packages/m0-wsgi/m0serve.mojo")
+CHECKS = Path("packages/m0-wsgi/src/checks.mojo")
+BRIDGE = Path("packages/m0-wsgi/src/bridge.mojo")
+HANDLER = Path("packages/m0-wsgi/src/handler.mojo")
+EXECUTOR = Path("packages/m0-wsgi/src/asgi_executor.mojo")
+SHIM = Path("packages/m0-wsgi/src/shim_source.mojo")
+
+WSGI_SRC = ("packages", "m0-wsgi", "src")
+
+UNIT = "test_tls"
+SMOKE = "smoke-tls"
+GATEWAY = "smoke-tls-gateway"
+DOCTOR = "smoke-doctor"
+
+RULES = [
+    # H6: plain HTTP on the TLS port is answered in plain HTTP.
+    rule("the plain request's 400", TLS,
+         "                self._answer_plain(slot)\n            lib.clear_errors()",
+         "                pass\n            lib.clear_errors()",
+         gate=UNIT, expect="test_a_plain_request_on_a_tls_port_is_answered_in_plain_http"),
+    # H1: a close the server makes sends close_notify.
+    rule("close_notify on the server's close", TLS,
+         "        _ = lib.shutdown(ssl)\n        lib.free(ssl)",
+         "        lib.free(ssl)",
+         gate=SMOKE, expect="closed with a bare FIN"),
+    # H1: plaintext OpenSSL holds past a read is owed a read.
+    rule("the owed read", TLS,
+         "        if lib.has_pending(ssl):\n            self._owe(slot)\n"
+         "        else:\n            self.more[slot] = False\n        return UInt(got)",
+         "        self.more[slot] = False\n        return UInt(got)",
+         gate=SMOKE),
+    # H1: a static file leaves `sendfile` for the TLS write.
+    rule("a static file through the SSL", RESPONSE,
+         "    if tls.ssl[slot] != 0:\n        return _pump_body_fd_tls(tls, slot, provision)\n",
+         "",
+         gate=SMOKE),
+    # H1: a FIN without close_notify reads as the peer's end (A12).
+    rule("a bare FIN read as the end", OPENSSL,
+         "            _SSL_OP_NO_RENEGOTIATION | _SSL_OP_IGNORE_UNEXPECTED_EOF\n",
+         "            _SSL_OP_NO_RENEGOTIATION\n",
+         gate=SMOKE, expect="a half-closed request"),
+    # H7: the floor, the suites, the server's order.
+    rule("the TLS 1.2 floor", OPENSSL,
+         "        _ = self._ctx_ctrl(ctx, c_int(_SSL_CTRL_SET_MIN_PROTO_VERSION), _TLS1_2_VERSION, 0)\n",
+         "",
+         gate=SMOKE, expect="was not refused with protocol_version"),
+    rule("the TLS 1.2 suites", OPENSSL,
+         "        var suites_ok = self._ctx_set_cipher_list(ctx, Int(suites.unsafe_ptr()))",
+         "        var suites_ok = 1",
+         gate=SMOKE, expect="which the server's list leaves out"),
+    rule("the server's order", OPENSSL,
+         "            | _SSL_OP_SERVER_PREFERENCE\n        )",
+         "        )",
+         gate=SMOKE, expect="the client's order won"),
+    # H4: what the loader refuses, in its own words.
+    rule("an expired certificate refused", OPENSSL,
+         "        if self._cmp_now(self._not_after(x509)) == -1:",
+         "        if False:",
+         gate=UNIT, expect="test_an_expired_certificate_is_refused_with_its_date"),
+    rule("a certificate not yet valid refused", OPENSSL,
+         "        if self._cmp_now(self._not_before(x509)) == 1:",
+         "        if False:",
+         gate=UNIT, expect="test_a_certificate_not_yet_valid_is_refused_with_its_date"),
+    rule("a key that is not the certificate's named", OPENSSL,
+         "self.first_error_is(ERR_LIB_X509, X509_R_KEY_VALUES_MISMATCH)",
+         "False",
+         gate=UNIT, expect="test_a_key_that_is_not_the_certificates_is_refused"),
+    # H4: the refusal list and the doctor.
+    rule("the certificate's refusal", CHECKS,
+         "        elif facts.tls_error.byte_length() > 0:",
+         "        elif False:",
+         gate=DOCTOR),
+    rule("one half of the pair refused", CHECKS,
+         "        if opts.tls_cert.byte_length() == 0 or opts.tls_key.byte_length() == 0:",
+         "        if False:",
+         gate=DOCTOR),
+    # H5: one context, before the fork; the knob.
+    rule("the context built after the fork", M0SERVE,
+         "    bind_accept_share(share, worker, shared_id_addr())\n",
+         "    bind_accept_share(share, worker, shared_id_addr())\n"
+         "    if opts.tls.on():\n"
+         "        opts.tls = load_tls(opts.tls_cert, opts.tls_key, tls_resume_from_env()).context\n",
+         gate=SMOKE, expect="did not resume on worker"),
+    rule("M0_TLS_RESUME=0 issues no tickets", CONTEXT,
+         '    return getenv("M0_TLS_RESUME", "") != "0"',
+         "    return True",
+         gate=SMOKE, expect="resumed with tickets off"),
+    # H8: the scheme each application sees.
+    rule("the scheme the bridge reports", BRIDGE,
+         'var scheme = String("https") if secure else String("http")',
+         'var scheme = String("http")',
+         gate=GATEWAY),
+    rule("the unmounted application's scheme", HANDLER,
+         "                lifespan=lifespan,\n                secure=opts.tls.on(),\n",
+         "                lifespan=lifespan,\n",
+         gate=SMOKE, expect="wsgi.url_scheme is"),
+    rule("the first mount's scheme", HANDLER,
+         "            script_name=opts.mount_prefixes[head],\n            secure=opts.tls.on(),\n",
+         "            script_name=opts.mount_prefixes[head],\n",
+         gate=GATEWAY, expect="the application mounted at"),
+    rule("every other mount's scheme", HANDLER,
+         "                    script_name=opts.mount_prefixes[i],\n"
+         "                    secure=opts.tls.on(),\n",
+         "                    script_name=opts.mount_prefixes[i],\n",
+         gate=GATEWAY, expect="the application mounted at"),
+    rule("the ASGI executor's scheme", EXECUTOR,
+         "            secure=opts[].tls.on(),\n",
+         "",
+         gate=GATEWAY, expect="the ASGI scope's scheme is"),
+    rule("the inverted executor's scheme", EXECUTOR,
+         "                secure=opts.tls.on(),\n",
+         "",
+         gate=GATEWAY, expect="the ASGI scope's scheme is"),
+    rule("a WebSocket's wss", SHIM,
+         "'scheme': 'wss' if _scope_base['scheme'] == 'https' else 'ws',",
+         "'scheme': 'ws',",
+         gate=GATEWAY, expect="the ASGI WebSocket scope's scheme"),
+]
+
+
+def build(paths) -> Outcome | None:
+    """Rebuild what the edited files reach; None once it built.
+
+    `build-serve` compiles `m0serve.mojo` against `m0_wsgi.mojoc`, so an
+    edit to `packages/m0-wsgi/src` needs `build-wsgi` first or the binary
+    holds the unsabotaged package and the rule looks guarded when nothing
+    was tested. The fork resolves from source in `build-serve`."""
+    tasks = ["build-serve"]
+    if any(Path(p).parts[:3] == WSGI_SRC for p in paths):
+        tasks.insert(0, "build-wsgi")
+    for task in tasks:
+        p = run_command([POE, task], timeout=1800)
+        if p.timed_out:
+            return Outcome.unbuilt(f"`poe {task}` timed out", p.output)
+        if p.returncode != 0:
+            said = DIAGNOSTIC.search(p.output)
+            return Outcome.unbuilt(
+                f"`poe {task}`: " + (said.group(0).strip() if said else last_line(p.output)),
+                p.output)
+    return None
+
+
+class Smoke(Gate):
+    """Build, then the smoke, judged by its own pass line."""
+
+    def __init__(self, task: str, passes: str = ""):
+        self.smoke = Command([POE, task], passes=passes or f"{task} OK", timeout=900)
+
+    def run(self, texts) -> Outcome:
+        return build(texts) or self.smoke.run(texts)
+
+
+GATES = {
+    UNIT: MojoRun("packages/m0-http/test/test_tls.mojo"),
+    SMOKE: Smoke(SMOKE),
+    GATEWAY: Smoke(GATEWAY),
+    DOCTOR: Smoke(DOCTOR, "--doctor agrees with the server on every refusal"),
+}
+
+
+def finish(interrupted: bool) -> bool:
+    """Leave `m0_wsgi.mojoc` and `bin/m0serve` built from the restored tree."""
+    if interrupted:
+        print("m0_wsgi.mojoc and bin/m0serve may still hold a sabotage: run "
+              "`uv run poe build-wsgi`, then `build-serve`", flush=True)
+        return False
+    failed = build([Path(*WSGI_SRC)])
+    if failed is not None:
+        print(f"rebuilding from the restored tree FAILED: {failed.detail}", flush=True)
+        return False
+    return True
+
+
+def main(argv: list[str]) -> int:
+    return run("sabotage-tls", RULES, GATES, argv, finish=finish)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

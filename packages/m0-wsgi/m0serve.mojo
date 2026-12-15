@@ -98,6 +98,7 @@ from m0_http.prefork import (
     shared_id_addr,
     spawned_worker_index,
 )
+from m0_server.tls_context import load_tls, tls_resume_from_env
 from m0_wsgi import (
     WSGIHandler, ServeOptions, parse_args, usage, static_header_set,
     ThreadedServer, DetachingBackend,
@@ -108,7 +109,7 @@ from m0_wsgi import (
     probe_free_threading, FreeThreadingReport,
     use_loop_inversion, supervised, serves_offloaded, pool_thread_count,
     ServeCheck, CheckFacts, flag_checks, interpreter_checks, app_checks,
-    first_refusal, refuse_first, add_checks, pg_listen_needs_libpq,
+    first_refusal, refuse_first, add_checks, pg_listen_needs_libpq, tls_wanted,
     startup_descriptors_bound, OffloadThreads, wire_offload, join_offload,
     pool_refusal,
     M0SERVE_VERSION, prepend_to_path, DEFAULT_PORT, EXIT_USAGE, EXIT_STARTUP,
@@ -331,6 +332,12 @@ def _check_facts(opts: ServeOptions) -> CheckFacts:
     check list does not.
     """
     var facts = CheckFacts.gather()
+    # The certificate, its key and OpenSSL, loaded once here, before the
+    # bind and the fork, so every worker serves this one context and one
+    # ticket key (`m0_server.tls_context`). Only for a whole pair: one half
+    # alone is the `tls-pair` refusal, which needs no library.
+    if opts.tls_cert.byte_length() > 0 and opts.tls_key.byte_length() > 0:
+        facts.tls(load_tls(opts.tls_cert, opts.tls_key, tls_resume_from_env()))
     if pg_listen_needs_libpq(opts, facts):
         try:
             var probe = PgLib.open()
@@ -718,6 +725,10 @@ def _run_doctor(mut opts: ServeOptions) -> Int:
     var facts = _check_facts(opts)
     add_checks(report, flag_checks(opts, facts))
     report.add_bool(String("topology"), String("parallel_runtime"), facts.parallel_runtime)
+    report.add_bool(String("tls"), String("on"), tls_wanted(opts))
+    if facts.tls_context.on():
+        opts.tls = facts.tls_context
+        report.add_fact(String("tls"), String("certificate"), facts.tls_found)
 
     # Python enters here, in `main`'s order: after every check that needs no
     # interpreter at all.
@@ -1079,7 +1090,10 @@ def main() raises:
     # every worker and never in the supervisor -- the server forked, every
     # child refused, the parent respawned them -- so a usage error read as a
     # crash loop, which is how the pg-listen and mount refusals first shipped.
-    refuse_first(flag_checks(opts, _check_facts(opts)))
+    var facts = _check_facts(opts)
+    refuse_first(flag_checks(opts, facts))
+    # The context every loop serves with: `server_config` hands it on.
+    opts.tls = facts.tls_context
 
     # The descriptors the connections need, before the bind and the fork so
     # every worker inherits them (SPEC C21): under launchd's default of 256
@@ -1220,7 +1234,7 @@ def main() raises:
     # pool, whose handler above ran the lifespan on this thread; in
     # `_serve_offloaded` for the executor, which runs it on its own.
     var banner = String(
-        "🔥 m0serve: " + opts.served() + " on http://" + opts.address()
+        "🔥 m0serve: " + opts.served() + " on " + opts.scheme() + "://" + opts.address()
         + " (protocol=" + ("asgi" if is_asgi else "wsgi")
         + " workers=" + String(opts.workers) + ")"
         + (
@@ -1588,7 +1602,7 @@ def _serve_threaded(
     var opts_ptr = Pointer(to=opts)
     var opts_addr = Pointer(to=opts_ptr).unsafe_bitcast[Int]()[]
     print(
-        "🔥 m0serve: " + opts.served() + " on http://" + opts.address()
+        "🔥 m0serve: " + opts.served() + " on " + opts.scheme() + "://" + opts.address()
         + " (protocol=" + ("asgi" if is_asgi else "wsgi")
         + " threads=" + String(opts.threads) + ")"
         + (

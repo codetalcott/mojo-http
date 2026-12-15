@@ -362,6 +362,7 @@ jobs:
           python3 scripts/emit.py --covers L31 --task step
           python3 scripts/emit.py --covers I27 --task step
           python3 scripts/emit.py --covers G25 --task step
+          python3 scripts/emit.py --covers H9 --task step
           python3 scripts/emit.py --covers M30 --task step
           set -o pipefail
           uv run poe test-gates 2>&1 | tee -a compile.log
@@ -937,6 +938,12 @@ jobs:
       # a prompt close (Linux used to sit out the header timeout).
       - name: Smoke test a half-closed client
         run: uv run poe smoke-half-close
+      # TLS in the loop (SPEC H1, H5-H7): every path a connection takes, over
+      # TLS 1.3 and 1.2 with the chain verified, the suites, and a ticket one
+      # worker issued resuming on the other. Both legs: the backends differ in
+      # trigger mode, and OpenSSL's buffered bytes raise no event on either.
+      - name: Smoke test TLS
+        run: uv run poe smoke-tls
       # And a client's reset, where the disagreement was over one flag:
       # kqueue reports an RST as EV_EOF, while epoll's EPOLLERR came through
       # as EV_ERROR, which the loop skips as a failed registration. The
@@ -1426,6 +1433,11 @@ jobs:
       # subscribers held by both workers -- ASGI's realtime surface without ASGI.
       - name: Smoke test the Django realtime example
         run: uv run poe smoke-django-realtime
+      # What a Python application sees under TLS (SPEC H8): the scheme, Django's
+      # CSRF check on the https origin, a hold through the pool replayed from
+      # the journal, wss, and a view's own `ssl` beside the server's OpenSSL.
+      - name: Smoke test TLS from the applications' side
+        run: uv run poe smoke-tls-gateway
       # The other half of the hybrid row. Django cannot emit a 101 -- its
       # response is buffered and re-encoded -- so it approves the upgrade with
       # a header and the Mojo layer performs the handshake; inbound frames come

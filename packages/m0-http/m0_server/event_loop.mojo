@@ -53,7 +53,8 @@ from std.sys import stderr
 # The loop's modules. `LoopState`, `service_direct_completions` and the
 # shutdown's steps are imported for callers too: the ASGI executor takes
 # them from this module, as it did before the split.
-from m0_server.loop.state import LoopState, TIMER_APP_TICK
+from m0_server.loop.state import LoopState, TIMER_APP_TICK, UNUSED
+from m0_server.connection import ConnectionState
 from m0_server.loop.timers import _on_timer, _sweep_deadlines
 from m0_server.loop.accept import _admit_batches
 from m0_server.loop.request import _on_read
@@ -241,6 +242,7 @@ def run_event_loop[T: HTTPService, B: EventLoopBackend](
             st.offload.note_pass(perf_counter_ns() - pass_start)
             if stop:
                 _run_shutdown(handler, backend, st)
+                st.tls.report()
                 if st.offload.ring_active() and getenv("M0_POOL_DEBUG", "") != "":
                     print(st.offload.wait_report(), file=stderr)
                 break
@@ -295,7 +297,8 @@ def _wait_for_events[B: EventLoopBackend](
     listener and the hand-off channel are edge-triggered, so what is still
     queued there will not wake it.
     """
-    var timeout = 0 if st.owes_accepts() else timeout_ms
+    # TLS: bytes an `SSL` holds raise no event (`loop/tls.mojo`).
+    var timeout = 0 if st.owes_accepts() or st.tls.owes_reads() else timeout_ms
     # A request waiting for the executor with room for it was refused by
     # the submit channel (`_hold_unsent`): no event announces the channel
     # draining, so the loop looks again when the refusal's wait ends, and
@@ -471,6 +474,19 @@ def _run_pass[T: HTTPService, B: EventLoopBackend](
         # --- Write events on connection sockets ---
         if backend.event_filter(i) == EVFILT_WRITE:
             _on_write(handler, backend, st, Int(backend.event_ident(i)))
+
+    # TLS: the reads owed to slots whose `SSL` holds bytes no event will
+    # announce, each while its read interest stands (`loop/tls.mojo`).
+    if st.tls.owes_reads():
+        var owed = st.tls.take_owed()
+        for s in owed:
+            if st.tls.ssl[s] == 0 or st.slot_fds[s] == UNUSED:
+                continue
+            if not st.slot_read_armed[s]:
+                continue
+            if st.provision_pool.provisions[s].state.kind == ConnectionState.RESPONDING:
+                continue
+            _on_read(handler, backend, st, st.slot_fds[s], False)
 
     # New connections, after every event of the connections already held
     # (ACCEPT_BATCH): at most one batch per door per pass, whether this

@@ -638,6 +638,170 @@ python3 scripts/emit.py --covers L17 --task smoke-ws-inbound
 """
 
 
+# What a Python application sees when m0serve terminates TLS (SPEC H8):
+# wsgi.url_scheme and the ASGI scope's scheme say https (wss for a
+# WebSocket), so Django's CSRF check takes a POST from the https origin with
+# no forwarded-proto header; a hold through the pool is caught up from the
+# journal and told m0-gap past it, as phase 3b of smoke-django-realtime
+# proves in plain HTTP; and a view whose own Python `ssl` fetches this
+# server over HTTPS works beside the server's OpenSSL in one process (the
+# spike's trap 6), under --workers 2.
+[tool.poe.tasks.smoke-tls-gateway]
+help = "The applications' side of TLS: the scheme, CSRF, holds with replay, wss, Python's own ssl"
+shell = """
+. scripts/smoke/lib.sh
+srv=bin/m0serve
+python3 scripts/tls_cert.py valid "$SMOKE_DIR/tls" > /dev/null || fail 'could not make a certificate'
+cert=$SMOKE_DIR/tls/cert.pem
+TLS="--tls-cert $cert --tls-key $SMOKE_DIR/tls/key.pem --health-path /health"
+ext=so; [ "$(uname)" = "Darwin" ] && ext=dylib
+core_lib="$PWD/packages/m0-core/libm0core.$ext"
+[ -f "$core_lib" ] || uv run --no-sync poe build-ffi || exit 1
+
+gateway() {
+  name=$1; shift
+  port=$(free_port)
+  spawn tls-$name.log "$@" --port $port $TLS
+  wait_ready "https://localhost:$port/health" $pid 60 "$cert"
+  python3 scripts/tls_gateway_probe.py "${name%%-*}" $port "$cert" || fail
+  stop $pid || fail "the $name server did not stop cleanly"
+}
+gateway realtime env M0_CORE_LIB="$core_lib" "$srv" djangoproj.wsgi:application \
+  --app-dir apps/django_realtime --realtime --blocking-threads 4 --replay-frames 4
+gateway csrf "$srv" djangoproj.wsgi:application --app-dir apps/django_wsgi --blocking-threads 4
+gateway asgi "$srv" djasgi --app-dir apps/django_asgi
+gateway asgi-inverted env M0_INVERTED=1 "$srv" djasgi --app-dir apps/django_asgi
+gateway wss "$srv" bareapp.asgi:application --app-dir apps/asgi_bare
+gateway fetch "$srv" bareapp.wsgi:application --app-dir apps/wsgi_bare --workers 2
+gateway mounts "$srv" --app-dir apps/wsgi_bare --mount /a=bareapp.wsgi:application \
+  --mount /b=bareapp.wsgi:application
+gateway mounts-inline "$srv" --app-dir apps/wsgi_bare --mount /a=bareapp.wsgi:application \
+  --mount /b=bareapp.wsgi:application --blocking-threads 0
+
+echo "smoke-tls-gateway OK"
+python3 scripts/emit.py --covers H8 --task smoke-tls-gateway
+"""
+
+
+# TLS in the loop (SPEC H1, H5, H6, H7; docs/notes/tls-in-the-loop.md):
+# m0serve with a certificate, every path a connection takes run over TLS
+# with the chain verified -- keep-alive, pipelining, a 4 MiB request body,
+# an 8 MiB static file (which leaves sendfile for the TLS write), a 4 MiB
+# streamed body, a held stream and its heartbeat, TLS 1.2, close_notify on
+# the server's close and after a half-closed request, plain HTTP answered
+# with a 400 that says so, and bytes that are neither -- then what the
+# server negotiates (TLS 1.1 refused by a hand-written ClientHello, the
+# TLS 1.2 suites taken and refused), then resumption: under --workers 2 a
+# ticket one worker issued resumes on the other, every reconnect resumed
+# and each worker's shutdown line counting resumptions; M0_TLS_RESUME=0,
+# the knob, resumes none; under --spawn-workers each worker draws its own
+# key, so a ticket resumes on its issuer and never on the sibling. Beside
+# them: a peer that stops inside its handshake is closed at the header
+# deadline with nothing written; two workers' ServerHello randoms never
+# repeat (the context is built before the fork, the random generator must
+# not be); and idle_timeout_probe.py's every phase over TLS. The
+# certificate is made per run (scripts/tls_cert.py).
+[tool.poe.tasks.smoke-tls]
+help = "m0serve over TLS: every path, the suites, resumption across workers"
+shell = """
+. scripts/smoke/lib.sh
+srv=bin/m0serve
+# OpenSSL is opened at run time (SPEC H3): nothing on the link line names it.
+if [ "$(uname)" = Darwin ]; then otool -L "$srv"; else readelf -d "$srv"; fi > "$SMOKE_DIR/links" \
+  || fail 'could not list the libraries bin/m0serve links'
+grep -q 'lib' "$SMOKE_DIR/links" || fail 'the link listing names no library at all'
+grep -iE 'libssl|libcrypto' "$SMOKE_DIR/links" && fail 'bin/m0serve links OpenSSL'
+python3 scripts/tls_cert.py valid "$SMOKE_DIR/tls" > /dev/null || fail 'could not make a certificate'
+cert=$SMOKE_DIR/tls/cert.pem
+key=$SMOKE_DIR/tls/key.pem
+# Which OpenSSL this run is about, from the doctor, into the job's log.
+"$srv" --doctor bareapp.wsgi:application --app-dir apps/wsgi_bare --tls-cert "$cert" --tls-key "$key" \
+  > "$SMOKE_DIR/doctor.json" || fail 'the doctor refused the certificate'
+python3 -c "import json,sys; print('smoke-tls: ' + json.load(open(sys.argv[1]))['tls']['certificate'])" \
+  "$SMOKE_DIR/doctor.json" || fail 'the doctor reported no certificate'
+mkdir "$SMOKE_DIR/files"
+head -c 8388608 /dev/urandom > "$SMOKE_DIR/files/big.bin"
+TLS_BIG_SHA256=$(python3 -c "import hashlib,sys; print(hashlib.sha256(open(sys.argv[1],'rb').read()).hexdigest())" "$SMOKE_DIR/files/big.bin")
+export TLS_BIG_SHA256
+
+port=$(free_port)
+spawn tls.log env M0_SSE_HEARTBEAT_MS=300 "$srv" bareapp.wsgi:application --app-dir apps/wsgi_bare \
+  --port $port --realtime --max-body 8m --static "/files=$SMOKE_DIR/files" --health-path /health \
+  --tls-cert "$cert" --tls-key "$key"
+wait_ready "https://localhost:$port/health" $pid 60 "$cert"
+grep -q "on https://" "$SMOKE_DIR/tls.log" || fail 'the startup line does not say https'
+python3 scripts/tls_probe.py stall $port "$cert" > "$SMOKE_DIR/stall.out" 2>&1 &
+stall=$!
+python3 scripts/tls_probe.py serve $port "$cert" || fail
+wait $stall || { cat "$SMOKE_DIR/stall.out"; fail; }
+cat "$SMOKE_DIR/stall.out"
+stop $pid || fail 'the TLS server did not stop cleanly'
+grep -q 'm0 tls: resume 1 handshakes [1-9][0-9]* resumed [0-9]* plain_requests 1$' "$SMOKE_DIR/tls.log" \
+  || fail 'the shutdown line does not count the handshakes and the one plain request'
+
+# What the server negotiates is its own: under a system configuration that
+# allows TLS 1.0 at security level 0 (read, as OPENSSL_CONF is, by the
+# libssl the server opens), the floor, the TLS 1.2 list and the order are
+# the server's settings refusing, not OpenSSL's defaults.
+printf '%s\n' 'openssl_conf = default_conf' '[default_conf]' 'ssl_conf = ssl_sect' '[ssl_sect]' \
+  'system_default = system_default_sect' '[system_default_sect]' 'MinProtocol = TLSv1' \
+  'CipherString = DEFAULT@SECLEVEL=0' > "$SMOKE_DIR/permissive.cnf"
+port=$(free_port)
+spawn tls-permissive.log env OPENSSL_CONF="$SMOKE_DIR/permissive.cnf" "$srv" bareapp.wsgi:application \
+  --app-dir apps/wsgi_bare --port $port --health-path /health --tls-cert "$cert" --tls-key "$key"
+wait_ready "https://localhost:$port/health" $pid 60 "$cert"
+python3 scripts/tls_probe.py suites $port "$cert" || fail
+stop $pid || fail 'the server under a permissive OpenSSL configuration did not stop cleanly'
+
+for knob in 1 0; do
+  port=$(free_port)
+  spawn tls-workers-$knob.log env M0_TLS_RESUME=$knob "$srv" bareapp.wsgi:application \
+    --app-dir apps/wsgi_bare --port $port --workers 2 --health-path /health \
+    --tls-cert "$cert" --tls-key "$key"
+  wait_ready "https://localhost:$port/health" $pid 60 "$cert"
+  expect=
+  [ $knob = 0 ] && expect=--expect-none
+  python3 scripts/tls_probe.py resume $port "$cert" 20 $expect || fail
+  python3 scripts/tls_probe.py resume $port "$cert" 20 --tls12 $expect || fail
+  [ $knob = 1 ] && { python3 scripts/tls_probe.py randoms $port "$cert" 20 || fail; }
+  stop $pid || fail "the two workers (M0_TLS_RESUME=$knob) did not stop cleanly"
+  if [ $knob = 1 ]; then
+    n=$(grep -c 'm0 tls: resume 1 handshakes [1-9][0-9]* resumed [1-9]' "$SMOKE_DIR/tls-workers-1.log")
+    [ "$n" = 2 ] || fail "$n of 2 workers counted a resumption"
+  else
+    n=$(grep -c 'm0 tls: resume 0 handshakes [1-9][0-9]* resumed 0 ' "$SMOKE_DIR/tls-workers-0.log")
+    [ "$n" = 2 ] || fail "$n of 2 workers report tickets off and nothing resumed"
+  fi
+done
+
+port=$(free_port)
+spawn tls-spawned.log "$srv" bareapp.wsgi:application --app-dir apps/wsgi_bare --port $port \
+  --workers 2 --spawn-workers --health-path /health --tls-cert "$cert" --tls-key "$key"
+wait_ready "https://localhost:$port/health" $pid 60 "$cert"
+python3 scripts/tls_probe.py resume $port "$cert" 20 --per-worker || fail
+stop $pid || fail 'the two spawned workers did not stop cleanly'
+
+# The deadlines over TLS: idle_timeout_probe.py's every phase, each
+# connection its own TLS client.
+mkdir "$SMOKE_DIR/idle-files"
+python3 -c "import sys; open(sys.argv[1] + '/big.bin', 'wb').write(b'm0' * 8388608)" "$SMOKE_DIR/idle-files"
+port=$(free_port)
+spawn tls-idle.log "$srv" bareapp.asgi:application --app-dir apps/asgi_bare --port $port \
+  --idle-timeout 3 --max-body 32m --static "/files=$SMOKE_DIR/idle-files" --health-path /health \
+  --tls-cert "$cert" --tls-key "$key"
+wait_ready "https://localhost:$port/health" $pid 60 "$cert"
+python3 scripts/idle_timeout_probe.py $port 3 --tls "$cert" || fail
+stop $pid || fail 'the idle-timeout server did not stop cleanly'
+
+echo "smoke-tls OK"
+python3 scripts/emit.py --covers H1 --task smoke-tls
+python3 scripts/emit.py --covers H5 --task smoke-tls
+python3 scripts/emit.py --covers H6 --task smoke-tls
+python3 scripts/emit.py --covers H7 --task smoke-tls
+python3 scripts/emit.py --covers H2 --task smoke-tls
+"""
+
+
 # `Expect: 100-continue` (RFC 9110 §10.1.1). A11 was `implemented` with the
 # sheet's own note that nothing exercised it; gating it found two defects --
 # an exact compare on a name the RFC makes case-insensitive, and 100 Continue
@@ -4268,6 +4432,41 @@ refuses 78 'an environment replay depth over the cap' $SPEC
 unset M0_REPLAY_FRAMES
 refuses 0  'a replay depth at the cap'          $SPEC --replay-frames 4096
 
+# TLS (SPEC H4): a certificate the server cannot serve is refused before
+# the bind, both ways -- one half of the pair is a usage error (2), and an
+# expired, not yet valid, or missing certificate, a key that is not the
+# certificate's, and an OpenSSL that cannot be found are each 78 naming
+# what is wrong. A pair that loads serves, by flag or by M0_TLS_CERT and
+# M0_TLS_KEY, and the doctor reports what it loaded.
+for kind in valid expired future mismatch; do
+  python3 scripts/tls_cert.py $kind "$SMOKE_DIR/tls-$kind" > /dev/null || fail "could not make a $kind certificate"
+done
+T=$SMOKE_DIR/tls
+refuses 0  'a certificate and its key'          $SPEC --tls-cert $T-valid/cert.pem --tls-key $T-valid/key.pem
+python3 -c "
+import json, sys
+t = json.load(open('$json'))['tls']
+assert t['on'] is True, t
+assert 'CN=localhost until 20' in t['certificate'] and 'tickets on' in t['certificate'], t
+" || fail 'the doctor does not report the certificate it loaded'
+refuses 2  'a certificate without its key'      $SPEC --tls-cert $T-valid/cert.pem
+refuses 2  'a key without its certificate'      $SPEC --tls-key $T-valid/key.pem
+refuses 78 'an expired certificate'             $SPEC --tls-cert $T-expired/cert.pem --tls-key $T-expired/key.pem
+grep -q 'expired at 2020-01-02T00:00:00Z' "$SMOKE_DIR/doctor.log" || fail 'the expiry refusal does not name the date'
+refuses 78 'a certificate not yet valid'        $SPEC --tls-cert $T-future/cert.pem --tls-key $T-future/key.pem
+refuses 78 'a key that is not the certificate'  $SPEC --tls-cert $T-mismatch/cert.pem --tls-key $T-mismatch/key.pem
+grep -q 'does not match the certificate' "$SMOKE_DIR/doctor.log" || fail 'the mismatch refusal does not say so'
+refuses 78 'a missing certificate file'         $SPEC --tls-cert $T-valid/absent.pem --tls-key $T-valid/key.pem
+M0_LIBSSL=/nonexistent/m0-smoke/libssl.so.3; export M0_LIBSSL
+refuses 78 'an OpenSSL that cannot be found'    $SPEC --tls-cert $T-valid/cert.pem --tls-key $T-valid/key.pem
+grep -q '/nonexistent/m0-smoke/libssl.so.3' "$SMOKE_DIR/doctor.log" || fail 'the library refusal does not name the path tried'
+unset M0_LIBSSL
+M0_TLS_CERT=$T-valid/cert.pem; M0_TLS_KEY=$T-valid/key.pem; export M0_TLS_CERT M0_TLS_KEY
+refuses 0  'a certificate from the environment' $SPEC
+M0_TLS_KEY=; export M0_TLS_KEY
+refuses 2  'an environment certificate alone'   $SPEC
+unset M0_TLS_CERT M0_TLS_KEY
+
 # Refusals, one per exit code the server uses. 2 = usage, 1 = startup,
 # 78 = EX_CONFIG (the interpreter cannot run the requested mode).
 equiv 'threads and workers together' $SPEC --workers 2 --threads 2
@@ -4367,6 +4566,7 @@ python3 scripts/emit.py --covers M20 --task smoke-doctor
 python3 scripts/emit.py --covers M28 --task smoke-doctor
 python3 scripts/emit.py --covers I43 --task smoke-doctor
 python3 scripts/emit.py --covers L43 --task smoke-doctor
+python3 scripts/emit.py --covers H4 --task smoke-doctor
 """
 
 [tool.poe.tasks.smoke-serve]
@@ -8741,6 +8941,11 @@ cmd = "python3 scripts/notes_login_sabotage.py"
 [tool.poe.tasks.sabotage-outbox-cap]
 help = "PRE-RELEASE: revert each outbox-cap rule and insist the probe fails"
 cmd = "python3 scripts/outbox_cap_sabotage.py"
+
+# PRE-RELEASE: rebuilds m0serve per smoke arm, so tens of minutes.
+[tool.poe.tasks.sabotage-tls]
+help = "PRE-RELEASE: break each TLS rule (SPEC H1-H8) and insist its gate fails"
+cmd = "python3 scripts/tls_sabotage.py"
 
 [tool.poe.tasks.check-ffi-portable]
 help = "Assert the C-ABI artifact does not depend on the machine that built it"

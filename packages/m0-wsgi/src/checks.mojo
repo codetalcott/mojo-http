@@ -49,6 +49,7 @@ from m0_server.server_config import ServerConfig
 from m0_http import GRANT_KEY_ENV, threads_conflict
 from m0_http.parallel_runtime import parallel_runtime_linked
 
+from m0_server.tls_context import TlsContext, TlsLoad
 from .cli import (
     ServeOptions,
     usage,
@@ -57,6 +58,7 @@ from .cli import (
     has_wsgi_mount,
     parallel_runtime_forked,
     pg_listen_forked,
+    tls_wanted,
     pool_is_default,
     pool_thread_count,
     supervised,
@@ -204,6 +206,16 @@ struct CheckFacts(Copyable, Movable):
     """Why the library could not be opened; empty when it was found."""
     var libpq_found: String
     """What was found (`libpq 16.4 at /path`), for the doctor."""
+    var tls_probed: Bool
+    var tls_error: String
+    """Why the certificate, its key or OpenSSL cannot serve; empty when the
+    context loaded."""
+    var tls_found: String
+    """What loaded (`/CN=host until 2027-03-14T12:00:00Z, tickets on
+    (OpenSSL 3.6.4 at /path)`), for the doctor."""
+    var tls_context: TlsContext
+    """The context that loaded, for `main` to hand the loops; plain when
+    nothing did."""
 
     def __init__(
         out self,
@@ -217,6 +229,10 @@ struct CheckFacts(Copyable, Movable):
         self.libpq_probed = False
         self.libpq_error = String("")
         self.libpq_found = String("")
+        self.tls_probed = False
+        self.tls_error = String("")
+        self.tls_found = String("")
+        self.tls_context = TlsContext()
 
     @staticmethod
     def gather() -> Self:
@@ -234,6 +250,14 @@ struct CheckFacts(Copyable, Movable):
         self.libpq_probed = True
         self.libpq_error = error^
         self.libpq_found = found^
+
+    def tls(mut self, load: TlsLoad):
+        """Record the TLS load: its error when `load_tls` refused, else
+        what loaded and the context."""
+        self.tls_probed = True
+        self.tls_error = load.error
+        self.tls_found = load.found
+        self.tls_context = load.context
 
 
 def pg_listen_needs_libpq(opts: ServeOptions, facts: CheckFacts) -> Bool:
@@ -440,6 +464,31 @@ def flag_checks(opts: ServeOptions, facts: CheckFacts) -> List[ServeCheck]:
                 "set M0_LIBPQ, or install a libpq where it can be found", EXIT_CONFIG))
         else:
             out.append(ServeCheck("pg-listen", facts.libpq_found))
+
+    # TLS (SPEC H4): the pair, then what loading it found. Loaded by the
+    # caller exactly when either half is given (`tls_wanted`), before the
+    # bind and the fork, so every worker serves the one context.
+    if tls_wanted(opts):
+        if opts.tls_cert.byte_length() == 0 or opts.tls_key.byte_length() == 0:
+            out.append(ServeCheck("tls-pair",
+                "--tls-cert and --tls-key go together; "
+                + ("--tls-key" if opts.tls_key.byte_length() > 0 else "--tls-cert")
+                + " was given alone",
+                "give both (M0_TLS_CERT and M0_TLS_KEY), or neither", EXIT_USAGE,
+                usage=True))
+        elif not facts.tls_probed:
+            # A caller that skipped the load `tls_wanted` asked for. Refused
+            # rather than passed: the server would serve plain HTTP on a
+            # port its operator configured for TLS.
+            out.append(ServeCheck("tls", "the certificate was not loaded",
+                "load it with load_tls where tls_wanted says to", EXIT_CONFIG))
+        elif facts.tls_error.byte_length() > 0:
+            out.append(ServeCheck("tls", facts.tls_error,
+                "give --tls-cert a PEM certificate chain, the server's first, and"
+                + " --tls-key its private key; set M0_LIBSSL to a libssl from"
+                + " OpenSSL 3 where none is found", EXIT_CONFIG))
+        else:
+            out.append(ServeCheck("tls", facts.tls_found))
 
     # Mount sets some mount could not be served in (SPEC M20), and one a
     # pool has no room for. All decidable from the flags: a compiled

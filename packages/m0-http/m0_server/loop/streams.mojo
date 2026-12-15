@@ -17,7 +17,8 @@ before its slot closes: the shutdown farewell (`_farewell_streams`,
 """
 
 from m0_server.event_loop_backend import EventLoopBackend
-from m0_server.c.socket import recv, send, spare_capacity
+from m0_server.c.socket import spare_capacity
+from m0_server.loop.tls import conn_recv, conn_send
 from m0_server.connection import ConnectionState
 from m0_server.http.chunked import chunked_terminator, encode_chunk
 from m0_server.io.bytes import Bytes
@@ -83,7 +84,7 @@ def _send_frame[T: HTTPService, B: EventLoopBackend](
     st.provision_pool.provisions[slot].state = ConnectionState.responding()
     try:
         st.slot_send_offset[slot] = Int(
-            send(RawFileDescriptor(c_int(fd_val)), Span(st.slot_response[slot]), 0)
+            conn_send(st.tls, slot, fd_val, Span(st.slot_response[slot]))
         )
     except send_err:
         if not send_err.would_block():
@@ -230,13 +231,11 @@ def _read_websocket[T: HTTPService, B: EventLoopBackend](
     replies the pass's outbox drain sends.
     """
     st.provision_pool.provisions[slot].recv_staging.clear()
-    var ws_fd = RawFileDescriptor(c_int(fd_val))
     var ws_read: UInt
     try:
-        ws_read = recv(
-            ws_fd,
+        ws_read = conn_recv(
+            st.tls, slot, fd_val,
             spare_capacity(st.provision_pool.provisions[slot].recv_staging),
-            0,
         )
     except ws_recv_err:
         if ws_recv_err.would_block():

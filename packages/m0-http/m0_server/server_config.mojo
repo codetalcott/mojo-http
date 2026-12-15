@@ -2,6 +2,7 @@
 and event_loop.mojo."""
 
 from m0_server.connection import default_buffer_size
+from m0_server.tls_context import TlsContext
 from std.os import getenv
 
 
@@ -97,6 +98,11 @@ struct ServerConfig(Copyable, Movable):
     loop's slots in use, whether an idle one was then taken back for it or
     it was refused (SPEC C23)."""
 
+    var tls: TlsContext
+    """TLS on every connection when `tls.on()`: the context the entry point
+    built before the bind and the fork (`m0_server.tls_context.load_tls`).
+    Plain HTTP by default."""
+
     def __init__(out self):
         self.max_connections = 1024
         # 1000, nginx's default since 1.19.10, from 100: every close is a
@@ -124,6 +130,7 @@ struct ServerConfig(Copyable, Movable):
         self.body_timeout_notice = String("")
         self.stream_cap_notice = String("")
         self.slots_full_notice = String("")
+        self.tls = TlsContext()
 
     def stream_reserve(self) -> Int:
         """Slots a loop keeps for requests, which no stream may take: a

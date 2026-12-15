@@ -26,12 +26,15 @@
 #                           keeps an assignment made before a function call
 #                           after the function returns, so every later
 #                           command would inherit it on macOS alone.
-#   wait_ready URL PID [S]  Poll URL until it answers 2xx. Fails at once when
+#   wait_ready URL PID [S] [CA]
+#                           Poll URL until it answers 2xx. Fails at once when
 #                           PID has exited -- a server that crashed on
 #                           startup is reported with its log, not after the
 #                           timeout -- and after S seconds (default 60, the
 #                           budget the old `curl --retry 20 --retry-delay 3`
-#                           spent) when it never answers.
+#                           spent) when it never answers. CA, for an https
+#                           URL: the certificate the chain is verified
+#                           against.
 #   stop PID                TERM PID's whole process group -- a supervisor's
 #                           forked workers included, which a `kill $pid`
 #                           never reached -- wait up to 10 s for all of it
@@ -211,11 +214,13 @@ wait_ready() {
   _smoke_url=$1
   _smoke_wpid=$2
   _smoke_wait=${3:-60}
+  _smoke_ca=${4:-}
   _smoke_who="the server (pid $_smoke_wpid)"
   [ "$_smoke_wpid" != "${_smoke_last_pid:-}" ] \
     || _smoke_who="the server logging to $_smoke_last_log (pid $_smoke_wpid)"
   _smoke_end=$(($(date +%s) + _smoke_wait))
-  until curl --silent --fail --max-time 5 --output /dev/null "$_smoke_url"; do
+  until curl --silent --fail --max-time 5 --output /dev/null \
+      ${_smoke_ca:+--cacert "$_smoke_ca"} "$_smoke_url"; do
     _smoke_running "$_smoke_wpid" \
       || fail "$_smoke_who exited before $_smoke_url answered"
     [ "$(date +%s)" -lt "$_smoke_end" ] \

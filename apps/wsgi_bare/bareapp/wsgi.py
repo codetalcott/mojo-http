@@ -208,6 +208,31 @@ def subview(environ, start_response):
     return [b"subview"]
 
 
+def tls_fetch(environ, start_response):
+    """Fetch `https://127.0.0.1:SERVER_PORT/pid` with Python's own `ssl`,
+    in a process where the server has opened OpenSSL itself: two OpenSSLs
+    in one image, each with its own symbols (smoke-tls-gateway; the
+    certificate is self-signed, so not verified here). Under `--workers 2`
+    the fetch may reach a sibling, or this worker's own loop."""
+    import http.client
+    import ssl
+
+    ctx = ssl.create_default_context()
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    conn = http.client.HTTPSConnection(
+        "127.0.0.1", int(environ["SERVER_PORT"]), timeout=10, context=ctx
+    )
+    conn.request("GET", "/pid")
+    r = conn.getresponse()
+    body = r.read()
+    version = conn.sock.version()
+    conn.close()
+    out = b"fetched %d %s pid=%s by %d" % (r.status, version.encode(), body, os.getpid())
+    start_response("200 OK", [("Content-Type", "text/plain"), ("Content-Length", str(len(out)))])
+    return [out]
+
+
 def pid(environ, start_response):
     """This process's pid, so a smoke can tell workers apart."""
     body = str(os.getpid()).encode()
@@ -582,6 +607,7 @@ def not_found(environ, start_response):
 ROUTES = {
     "/": root,
     "/pid": pid,
+    "/tls-fetch": tls_fetch,
     "/proxies": proxies,
     "/method": method,
     "/environ": environ_dump,

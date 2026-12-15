@@ -305,6 +305,7 @@ def _executor_serve(block: ThreadBlock) raises:
             multithread=False,
             protocol="asgi",
             lifespan=True,
+            secure=opts[].tls.on(),
         ),
         opts[],
         owns_streams=False,
@@ -1331,6 +1332,7 @@ def serve_inverted(
                 multithread=False,
                 protocol="asgi",
                 lifespan=True,
+                secure=opts.tls.on(),
             ),
             opts,
         )

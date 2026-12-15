@@ -1,0 +1,220 @@
+# TLS in the loop — 2026-12-14
+
+> A design note from the engineering record.
+
+How m0serve terminates TLS itself (SPEC H1-H9; DECISIONS D75-D78): OpenSSL
+opened at run time, an `SSL` on each connection's socket, driven by the
+event loop on its own thread, and one context built before the bind and
+the fork so every worker resumes every other's sessions. Before it the
+answer was a proxy in front, gunicorn's; this note says what changed it,
+how the layer is built, what was measured and where, and what it does not
+do.
+
+## Why the server, and not a proxy
+
+The first application to ask is the owner's own, served on a private
+network to one person's devices, with no proxy in front and none wanted:
+a proxy is a second process to run, configure and restart for a server
+that has nothing else for it to do. The owner's position is that m0's key
+features be at least as good as [flare](https://github.com/ehsanmok/flare)'s,
+which terminates TLS itself. A spike answered whether m0 could, before
+any of it was lifted: four questions, registered with their pass lines
+before the first run, on rented boxes and locally. Its verdicts, and the
+numbers below, are the spike's code at `39258d1b`, a patch on `main`
+`970d0237` that was never pushed; the lift changed where the context is
+built and the TLS 1.2 suite list, and has not been measured on a rented
+box itself.
+
+- **Correct.** Every smoke run over TLS passed on kqueue and epoll,
+  through a converter that ran the poe smokes' own probes over TLS.
+- **Throughput against flare, keep-alive** (`tls_plaintext`, one core
+  each, wrk on two others): 1.111x flare's requests per second, interval
+  1.046 to 1.177, the median of ten interleaved rounds' paired ratios,
+  with less server CPU per request (11.01 against 12.28 ms per 1,000) and
+  a lower p99 (0.92 against 1.06 ms).
+- **Handshakes against flare** (`tls_handshake`, a connection per
+  request): 1.030x, interval 1.018 to 1.035, with session resumption on;
+  m0 resumed 832,690 of 836,212 handshakes (99.6%). Without resumption m0
+  served 0.347x flare, which resumed: the gap is resumption, and a full
+  handshake cost m0 1.136 ms of server CPU against flare's 1.250 and
+  nginx's 1.287 (`openssl s_time -new`, ten seconds each).
+- **Memory**, 10,000 idle TLS connections: 33.41 KiB each, flare 53.00,
+  nginx 21.74.
+- **Against nginx terminating in front of m0**, m0 served 2.16x to 2.81x
+  nginx-in-front's requests per second in every round of the keep-alive
+  workload, at about a quarter of its CPU per request (18.85 against
+  72.39 ms per 1,000).
+
+The rented boxes: Linode g6-dedicated-4, Debian 12, kernel 6.1.0-56,
+us-east; the handshake and keep-alive lines above from an AMD EPYC 7642 on
+2026-12-14 19:24-20:22Z, the nginx figures from an EPYC 7713 the same day
+17:41-18:51Z. flare v0.13.1, wrk d40fce9, nginx 1.25.3, OpenSSL 3.6.4,
+Mojo 1.2.0. Every server negotiated TLS 1.3, `TLS_AES_256_GCM_SHA384` and
+X25519, pinned so a handshake row measured servers rather than key
+exchange. On Debian's own OpenSSL 3.0.22 m0 ran about 6% slower than on
+3.6.4, on both workloads.
+
+## The shape
+
+An `SSL` on each connection's descriptor, in the accept state, read-ahead
+on (`m0_server/loop/tls.mojo`). Every read and write the loop makes of a
+client goes through `conn_recv` and `conn_send`, which are the plain calls
+for a slot with no `SSL` and OpenSSL's otherwise, raising the same
+`SysError` either way: an `SSL_ERROR_WANT_*` is `would_block()`, so every
+call site keeps the meaning it has for a socket. `poe fork-lint` refuses a
+raw socket call elsewhere in the loop (SPEC H9). The handshake runs inside
+the first `SSL_read`.
+
+Three things a socket does not do, each found by a smoke failing:
+
+- **Bytes no event announces.** A read that fills the caller's buffer may
+  leave plaintext, or a whole record read ahead, inside the `SSL`, and
+  neither kqueue nor epoll reports it. Such a slot is owed a read, which
+  the pass dispatches after its events while the slot's reads are armed,
+  and a pass with owed reads does not block. With the dispatch removed,
+  the large-request and half-close probes failed on macOS.
+- **The peer's end.** Read-ahead consumes the FIN, so no `EV_EOF` or
+  `EPOLLRDHUP` reports it; `peer_eof` comes from the TLS layer instead.
+  `SSL_OP_IGNORE_UNEXPECTED_EOF` reads a FIN without close_notify as an
+  end, as a socket's is, so a half-closed request is answered as in plain
+  HTTP (SPEC A12). Found on epoll.
+- **The close.** `detach` calls `SSL_shutdown` before the descriptor
+  closes, whatever the handshake's state: OpenSSL refuses it during a
+  handshake itself, and a flag guarding it skipped the close_notify after a
+  request that arrived with its client's end.
+
+A peer that stops inside its ClientHello, or sends nothing, is closed at
+the header deadline with no byte written: the deadline's `408` goes through
+`conn_send`, and an `SSL` with no finished handshake writes nothing. The
+same check against a plain server reads the `408`, so it can fail.
+`idle_timeout_probe.py` runs every phase over TLS in `smoke-tls` too: the
+idle and send deadlines, a slow reader served whole, and a WebSocket's
+close linger, each through the `SSL`.
+
+A static file is read with `pread` and written through the `SSL`:
+`sendfile` would put it on the wire in the clear. A request in plain HTTP
+to the TLS port is answered in plain HTTP, a `400` that says to use
+`https://`, written past the `SSL` before the close: OpenSSL names that
+mistake (`SSL_R_HTTP_REQUEST`), and alone it closes with nothing a person
+can read (SPEC H6).
+
+Two other shapes were weighed. Memory BIOs add two copies per record and
+remove no system call; they would be the shape only for running
+handshakes on pool threads, where the socket and the TLS state would live
+on different threads. Kernel TLS (`SSL_OP_ENABLE_KTLS`, read-ahead off)
+passed every smoke on epoll with Debian's OpenSSL 3.0.18, sends offloaded
+on every connection, but served 166-176k requests per second in the colima
+VM where the `SSL` on the socket served 192-205k (`wrk -t1 -c64 -d10s`, one
+loop, 2026-12-14; rough, not a verdict), and it did not send files with
+`SSL_sendfile`, its reason to exist. It is not built (D78).
+
+## One context, before the fork
+
+The entry point builds the `SSL_CTX` once, before its refusal list, the
+bind and the fork (`m0_server/tls_context.mojo`), and `ServerConfig.tls`
+carries its address to every loop: forked workers and loop threads hold
+the same context. So they hold the same session-ticket key, which OpenSSL
+draws when the context is made, and a ticket one worker issued resumes on
+any other (SPEC H5). Measured before the lift, with Python's `ssl` over
+the same OpenSSL calls: two forked children on two ports, 40 resumption
+attempts across them, a context built in the parent resumed 40 of 40 and
+one built in each child 0 of 40, under TLS 1.3 and 1.2, on macOS (uv's
+Python 3.14.7, OpenSSL 3.5.7) and in Debian 12 (Python 3.13.11, OpenSSL
+3.0.18), 2026-12-14. So no ticket callback is needed. `smoke-tls` holds it
+on the server itself: under `--workers 2` every reconnect resumes, on
+whichever worker accept sharing gives it.
+
+The random generator must not come with the context. OpenSSL 3 reseeds
+its own after a fork, and `smoke-tls` checks rather than trusts it: two
+connections held open at once, each a hand-written TLS 1.2 ClientHello,
+reach the two workers, and a worker that kept its parent's generator would
+repeat its sibling's ServerHello random. Forty randoms over twenty rounds
+must all differ. The check was shown to fail against a server that
+repeats one random.
+
+Tickets are stateless and on by default; there is no server session cache.
+`M0_TLS_RESUME=0` issues none, the knob the gate's negative arm turns. The
+key is not rotated while the server runs, and a restart draws a new one
+(D77). `--spawn-workers` re-executes the binary for each worker, so each
+builds its own context and key, and a ticket resumes only where it was
+issued: `smoke-tls` requires a reconnect to resume exactly when its
+ticket's issuer serves it, a check that fails against `--workers 2`, where
+a ticket crosses.
+
+## The library
+
+libssl is opened with `dlopen` at run time, as libzstd, libsqlite3 and
+libpq are, under the same rules: one struct holds the handle and the
+entry points, each entry point private behind a method, one handle per
+process published by compare-and-swap and never closed, `RTLD_LOCAL`
+(`m0_server/c/openssl.mojo`). libcrypto's entry points (`ERR_*`, `X509_*`)
+resolve through the libssl handle, whose dependents `dlsym` searches, so
+one library is named: `M0_LIBSSL`, or the search path (Homebrew's
+`openssl@3` on macOS, never a bare name there; the system's `libssl.so.3`
+on Linux). OpenSSL 3.0 is the floor. Nothing links it, and `smoke-tls`
+reads `bin/m0serve`'s link line to hold that.
+
+A Python application's own `ssl` beside it puts a second OpenSSL in the
+process. Neither uv's Python nor Debian's exports an
+OpenSSL symbol from libpython (`nm -D`), and `RTLD_LOCAL` keeps the
+server's out of the global scope, so each resolves its own.
+`smoke-tls-gateway` has a view fetch the server itself over HTTPS with
+Python's `ssl`, under two workers.
+
+## What a client is offered
+
+TLS 1.2 and 1.3 (SPEC H7). TLS 1.2's suites are six, ECDHE key exchange
+with AES-GCM or ChaCha20-Poly1305, in the server's order; TLS 1.3's are
+OpenSSL's. OpenSSL's default TLS 1.2 list offers CBC suites, and leaves
+the client's order, which `testssl.sh` 3.2.5 reported as its only LOW
+findings against the spike (grade A+ with a certificate from a local CA;
+SSLv2, SSLv3, TLS 1.0 and 1.1 not offered; Heartbleed, ROBOT and client
+renegotiation clean). The list and the order clear both. The context
+sets `SSL_OP_NO_RENEGOTIATION`, which no gate checks. The system's OpenSSL
+configuration applies first (`OPENSSL_CONF`, or the distribution's
+`openssl.cnf`) and the server's floor, list and order then override it:
+`smoke-tls` runs the suites check under a configuration that allows TLS 1.0
+at security level 0, because under OpenSSL 3's defaults the floor removed
+went unnoticed, the default security level refusing TLS 1.1 by itself. `testssl.sh` has not
+been run against the lifted server; `smoke-tls` holds the floor and the
+list on every pull request.
+
+## Refusals
+
+A configuration that cannot be served is refused before the bind and the
+fork, by `m0_wsgi.checks`' one list, so `--doctor` reports the same with
+the same exit (SPEC H4). One half of the pair is a usage error. An
+expired certificate, one not yet valid, an unreadable file, a key that is
+not the certificate's (OpenSSL finds that as it loads the key), and an
+OpenSSL that cannot be opened are each 78, naming the file, the date or
+the paths tried. The spike loaded its context in each worker after the
+fork: an unreadable key printed the banner, forked, and exited 78, while
+`--doctor` exited 0 for the same arguments.
+
+## What it does not do
+
+- **Handshakes run on the loop's thread.** A full handshake is a
+  private-key operation, 1.136 ms of server CPU on the rented box above
+  with RSA-2048, so a burst of new clients that do not resume delays every
+  connection on the loop by that much each. Resumption is the remedy for
+  returning clients; an ECDSA certificate signs faster.
+- **One certificate**, and a new one takes a restart (D76). No SNI, no
+  mutual TLS, no OCSP stapling, no ALPN (SPEC H2).
+- **The Mojo host does not serve TLS yet.** Its entry point, refusal list
+  and threads need the same context; that is the next change.
+- **No kernel TLS** (D78).
+- **`SSL_read` returning `SSL_ERROR_WANT_WRITE`** waits for the next read
+  event rather than for the socket to drain. OpenSSL's TLS 1.3 server
+  writes a NewSessionTicket inside the read that takes the client's
+  Finished, so with tickets on a read can need to write. It needs the
+  socket's send buffer full at that moment, and it holds at most the
+  server's flight, a few KiB, which the client has already read: a TLS 1.3
+  client sends Finished only after the server's. TLS 1.2's tickets go out
+  inside the handshake, before the server's Finished. Not provoked in the
+  spike or since; a connection that met it would wait for its client's
+  next bytes, or the idle timeout, and the loop would not spin.
+- **A 10,000-connection TLS ramp outlasts the header deadline.** m0
+  answers a connection that sends no request within 10 s with a 408; on
+  the rented box a 10,000-connection TLS ramp took about 12 s, so the
+  memory figure above was measured on a build with a 60 s deadline. The
+  deadline has no setting.

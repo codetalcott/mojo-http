@@ -95,7 +95,7 @@ def _on_timer[T: HTTPService, B: EventLoopBackend](
     _notice_once(st.config.body_timeout_notice)
     if st.provision_pool.provisions[slot].keepalive_count == 0:
         _send_error_to_fd(
-            fd_val, RequestTimeout(), _take_owed_interim(st, slot)
+            st.tls, slot, fd_val, RequestTimeout(), _take_owed_interim(st, slot)
         )
 
     _close_slot(handler, backend, st, slot, fd_val)
@@ -125,7 +125,7 @@ def _expire_head[T: HTTPService, B: EventLoopBackend](
     lingers there; this is the quiet client's close, and the full loop's.
     `reclaim_probe.py`'s last phase pins both halves."""
     if st.provision_pool.provisions[slot].keepalive_count == 0:
-        _send_error_to_fd(st.slot_fds[slot], RequestTimeout())
+        _send_error_to_fd(st.tls, slot, st.slot_fds[slot], RequestTimeout())
     _close_slot(handler, backend, st, slot, st.slot_fds[slot])
 
 
