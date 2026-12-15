@@ -815,49 +815,18 @@ class New(unittest.TestCase):
                 for name in new.TEMPLATES:
                     self.assertNotIn(new.ABOUT[name], out, (chosen, name))
 
-    def test_a_renamed_template_writes_the_new_one_and_says_so(self):
-        """`live` became `producer` (DECISIONS D74). The old name still
-        writes the template until the release it names, says the new name
-        and that release on stderr, and appears in neither the help nor the
-        usage."""
-        self.assertEqual(new.RENAMED, {"live": ("producer", "0.17.0")})
-        for old, (current, until) in new.RENAMED.items():
-            self.assertNotIn(old, new.TEMPLATES)
-            self.assertIn(current, new.TEMPLATES)
-            with tempfile.TemporaryDirectory() as tmp:
-                was = Path(tmp) / "corner-was"
-                code, out, err = self._new([str(was), "--template", old])
-                self.assertEqual(code, 0)
-                self.assertIn(f"(template: {current})\n", out)
-                self.assertIn(f"the `{old}` template is now `{current}`; "
-                              f"m0 {until} drops `--template {old}`", err)
-                now = Path(tmp) / "corner-now"
-                self.assertEqual(self._new([str(now), "--template", current])[0], 0)
-                self.assertEqual(
-                    sorted(str(p.relative_to(was)) for p in was.rglob("*")),
-                    sorted(str(p.relative_to(now)) for p in now.rglob("*")))
-        said = io.StringIO()
-        with contextlib.redirect_stdout(said), self.assertRaises(SystemExit):
-            cli.main(["new", "--help"])
-        new_help = said.getvalue()
-        self.assertIn("--template {" + ",".join(new.TEMPLATES) + "}", new_help)
-        for text in (cli._parser().format_help(), new_help):
-            for old in new.RENAMED:
-                self.assertNotIn(f"{old}:", text)
-                self.assertNotIn(f",{old}", text)
-                self.assertNotIn(f"{{{old},", text)
-
-    def test_an_old_template_name_is_gone_by_the_release_that_drops_it(self):
-        """The notice and the changelog name a release; the version bump
-        that reaches it fails here until the old name is out of
-        `new.RENAMED`, so the promise cannot lapse quietly."""
-        def release(v):
-            return tuple(int(n) for n in v.split("+")[0].split(".")[:3])
-        for old, (current, until) in new.RENAMED.items():
-            self.assertLess(
-                release(m0.__version__), release(until),
-                f"m0 {m0.__version__} is the release that drops `--template {old}`: "
-                f"take it out of new.RENAMED and say so in the changelog")
+    def test_a_template_that_does_not_exist_is_refused_naming_those_that_do(self):
+        """`live`, `producer`'s name through 0.15.0, is one of them since
+        0.17.0 (DECISIONS D74): exit 2, nothing written, the four listed."""
+        with tempfile.TemporaryDirectory() as tmp:
+            app = Path(tmp) / "corner-was"
+            said = io.StringIO()
+            with contextlib.redirect_stderr(said), self.assertRaises(SystemExit) as end:
+                cli.main(["new", str(app), "--template", "live"])
+            self.assertEqual(end.exception.code, 2)
+            self.assertFalse(app.exists())
+            for name in new.TEMPLATES:
+                self.assertIn(name, said.getvalue())
 
     def test_a_failing_early_check_is_said_and_new_still_exits_0(self):
         """`new` runs before a venv exists, so it asks only what it can --
