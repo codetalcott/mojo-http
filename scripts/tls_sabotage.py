@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Break each rule behind SPEC H1-H8 and H10, and insist the gate citing it fails.
+"""Break each rule behind SPEC H1-H8, H10 and H11, and insist the gate citing it fails.
 
 TLS fails quietly in both directions: a server that skips close_notify,
 loses resumption across workers or tells an application `http` still
@@ -8,7 +8,7 @@ client is strict, a reconnect is slow, or a CSRF check refuses a form. So
 every rule here is broken on purpose and must be caught by the gate the
 SPEC row names: `smoke-tls`, `smoke-tls-gateway`, `smoke-doctor`,
 `smoke-host-tls`, `smoke-host-doctor`, `test_tls.mojo`,
-`test_host_flags.mojo` or `test_config.mojo`.
+`test_tls_tickets.mojo`, `test_host_flags.mojo` or `test_config.mojo`.
 
 A smoke arm rebuilds what its edit reaches first -- `build-wsgi` when it
 edits `packages/m0-wsgi/src`, then `build-serve`; the fork resolves from
@@ -39,6 +39,7 @@ FLAGS = Path("packages/m0-http/m0_host/flags.mojo")
 CONFIG = Path("packages/m0-http/src/config.mojo")
 OPENSSL = Path("packages/m0-http/m0_server/c/openssl.mojo")
 CONTEXT = Path("packages/m0-http/m0_server/tls_context.mojo")
+TICKETS = Path("packages/m0-http/m0_server/tls_tickets.mojo")
 M0SERVE = Path("packages/m0-wsgi/m0serve.mojo")
 CHECKS = Path("packages/m0-wsgi/src/checks.mojo")
 BRIDGE = Path("packages/m0-wsgi/src/bridge.mojo")
@@ -56,6 +57,7 @@ HOST_UNIT = "test_host_flags"
 HOST_DOCTOR = "smoke-host-doctor"
 HOST_SMOKE = "smoke-host-tls"
 CONFIG_UNIT = "test_config"
+TICKETS_UNIT = "test_tls_tickets"
 
 # A context of its own for whoever calls it, from this process's own command
 # line: what the host did not do, and would look right doing until a client
@@ -68,6 +70,14 @@ def _own_tls(config: ServerConfig) -> ServerConfig:
 
 
 """
+
+# The record in memory of this process's own, which a fork copies.
+PRIVATE_PAGE = (
+    ("from std.memory import Pointer\n",
+     "unsafe_from_address=map_shared_anonymous(size_of[TicketKeys]()))"),
+    ("from std.memory import Pointer\nfrom std.memory.alloc import unsafe_alloc\n",
+     "unsafe_from_address=Int(unsafe_alloc[TicketKeys](count=1)))"),
+)
 
 RULES = [
     # H6: plain HTTP on the TLS port is answered in plain HTTP.
@@ -258,6 +268,66 @@ RULES = [
          "    server_config.tls = load_host_tls(config).context\n"
          "    if forked and shutdown_fd >= 0:\n",
          gate=HOST_SMOKE, expect="did not resume on worker"),
+    # H11: the ticket key turns over, for every process at once.
+    rule("tickets sealed under the keys that turn over", CONTEXT,
+         "        if resume:\n            install_ticket_keys(lib, ctx, ticket_epoch_from_env())\n",
+         "",
+         gate=SMOKE, expect="its key outlived two epochs"),
+    rule("the last epoch's key opens its tickets", TICKETS,
+         "        elif keys[].has_previous and _same(",
+         "        elif False and _same(",
+         gate=SMOKE, expect="did not resume under an epoch of"),
+    rule("the last epoch's key opens its tickets (loops)", TICKETS,
+         "        elif keys[].has_previous and _same(",
+         "        elif False and _same(",
+         gate=HOST_SMOKE, expect="did not resume under an epoch of"),
+    rule("one record for every worker", TICKETS, PRIVATE_PAGE[0], PRIVATE_PAGE[1],
+         gate=SMOKE, expect="did not resume under an epoch of"),
+    rule("one record for the supervisor too", TICKETS, PRIVATE_PAGE[0], PRIVATE_PAGE[1],
+         gate=TICKETS_UNIT, expect="test_a_forked_workers_turn_is_the_supervisors_too"),
+    rule("no key before the first epoch's", TICKETS,
+         "        k.has_previous = k.epoch >= 0 and due == k.epoch + 1\n",
+         "        k.has_previous = due == k.epoch + 1\n",
+         gate=TICKETS_UNIT, expect="test_a_name_nobody_gave_opens_nothing"),
+    rule("a key two epochs old opens nothing after one turn", TICKETS,
+         "        k.has_previous = k.epoch >= 0 and due == k.epoch + 1\n",
+         "        k.has_previous = k.epoch >= 0\n",
+         gate=TICKETS_UNIT, expect="test_an_epoch_nobody_connected_in_ends_the_key_before_it"),
+    rule("all of the key drawn, not its head", TICKETS,
+         "    var ok = lib.random(fresh, TICKET_KEY_SIZE)\n",
+         "    var ok = lib.random(fresh, MAC_KEY_SIZE)\n",
+         gate=TICKETS_UNIT, expect="the AES key did not turn over"),
+    rule("one loop at a time on the record", TICKETS,
+         "        if word[].compare_exchange(holder, Int64(now)):\n            return now\n        # `holder`",
+         "        if True:\n            return now\n        # `holder`",
+         gate=TICKETS_UNIT, expect="keys taken half turned"),
+    rule("a held lock is not waited out", TICKETS,
+         "comptime _WAIT_NS = 2_000_000\n",
+         "comptime _WAIT_NS = 3_000_000_000\n",
+         gate=TICKETS_UNIT, expect="a held lock was waited out"),
+    rule("a dead holder's lock is taken", TICKETS,
+         "        if holder != 0 and now - Int(holder) >= _ABANDONED_NS:\n",
+         "        if False:\n",
+         gate=TICKETS_UNIT,
+         expect="test_a_lock_its_holder_died_with_is_taken_and_the_keys_drawn_again"),
+    rule("an overtaken holder leaves the lock alone", TICKETS,
+         "    _ = _held_since(keys)[].compare_exchange(mine, Int64(0))\n",
+         "    _held_since(keys)[].store(0)\n",
+         gate=TICKETS_UNIT,
+         expect="test_a_holder_whose_lock_was_taken_does_not_release_the_taker"),
+    rule("the knob only shortens the epoch", TICKETS,
+         "        return s if 0 < s <= TICKET_EPOCH_S else TICKET_EPOCH_S\n",
+         "        return s if 0 < s else TICKET_EPOCH_S\n",
+         gate=TICKETS_UNIT, expect="test_the_epoch_is_twelve_hours_and_the_knob_only_shortens_it"),
+    rule("a ticket of the last epoch is replaced", TICKETS,
+         "            found = 2\n",
+         "            found = 1\n",
+         gate=HOST_SMOKE, expect="TLS 1.2 tickets were replaced"),
+    rule("a dead holder's keys are drawn again", TICKETS,
+         "                keys[].has_previous = False\n                keys[].epoch = -1\n",
+         "",
+         gate=TICKETS_UNIT,
+         expect="test_a_lock_its_holder_died_with_is_taken_and_the_keys_drawn_again"),
 ]
 
 
@@ -303,6 +373,7 @@ GATES = {
     HOST_DOCTOR: Command([POE, HOST_DOCTOR], passes="smoke-host-doctor OK", timeout=900),
     HOST_SMOKE: Command([POE, HOST_SMOKE], passes="smoke-host-tls OK", timeout=900),
     CONFIG_UNIT: MojoRun("packages/m0-http/test/test_config.mojo"),
+    TICKETS_UNIT: MojoRun("packages/m0-http/test/test_tls_tickets.mojo"),
 }
 
 

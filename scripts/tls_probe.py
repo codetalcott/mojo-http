@@ -3,6 +3,7 @@
 
     tls_probe.py serve   PORT CERT        T1: one server, every path over TLS
     tls_probe.py resume  PORT CERT ROUNDS [--tls12] [--expect-none | --per-worker]
+    tls_probe.py rotate  PORT CERT EPOCH_S [--loops]  a ticket's key is retired
     tls_probe.py suites  PORT CERT        T5: what the server will negotiate
     tls_probe.py stall   PORT CERT        a peer that stops inside its handshake
     tls_probe.py randoms PORT CERT ROUNDS every worker's ServerHello random its own
@@ -25,6 +26,16 @@ a reconnect resumes exactly when the worker that issued its ticket serves
 it, and a quarter of the rounds must still cross. `--loops` is the Mojo
 host on threads (`M0_THREADS`), whose loops share one pid: `/instance`'s
 `x-worker` says which loop served.
+
+`rotate` is SPEC H11, against a server whose `M0_TLS_TICKET_EPOCH_S` is
+EPOCH_S and whose two workers (two loops, with `--loops`) each turn the key
+over alone. It takes ten tickets across one epoch on TLS 1.3 and ten on
+1.2, and shows each twice. Younger than one epoch it must resume, though
+most of them have met a turn by then, and on the sibling of the worker that
+sealed it as on that worker; older than two it must not, and is served by a
+full handshake. Ages are this probe's clock around each handshake, so a
+slow machine makes an attempt say nothing rather than fail it, and at least
+half of each kind must say something.
 
 `host` is `poe smoke-host-tls`'s arm against `apps/host_check` (SPEC H10):
 the chain verified, 50 requests and then three pipelined on one connection,
@@ -338,6 +349,12 @@ def _who_and_ticket(port, ctx, session, loops):
     return s, who, s.session_reused, s.session
 
 
+# OpenSSL's own: how long a client may show a ticket. A ticket key has to
+# open tickets for longer than this (SPEC H11), or rotating it costs a
+# client the resumption it was promised.
+TICKET_LIFETIME_S = 7200
+
+
 def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False, loops=False):
     phase("resume")
     ctx = context(cert, tls12)
@@ -352,6 +369,9 @@ def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False, loops
                 fail("round %d: a ticket from worker %s %s on worker %s"
                      % (r, issuer, "resumed" if reused1 else "did not resume", pid1))
         second, pid2, reused2, session = _who_and_ticket(port, ctx, ticket, loops)
+        if not expect_none and ticket.ticket_lifetime_hint != TICKET_LIFETIME_S:
+            fail("a ticket promised for %d s, not the %d the key's epoch was chosen against"
+                 % (ticket.ticket_lifetime_hint, TICKET_LIFETIME_S))
         issuer = pid2
         attempts += 1
         reused += reused2
@@ -387,6 +407,76 @@ def check_resume(port, cert, rounds, tls12, expect_none, per_worker=False, loops
              % (crossed, rounds, kind))
     print("tls_probe: resume passed: %d of %d reconnects resumed, %d rounds across %s (%s)"
           % (reused, attempts, crossed, kind, proto))
+
+
+def check_rotate(port, cert, epoch, loops):
+    phase("rotate")
+    per = 10
+    protos = {False: "TLS 1.3", True: "TLS 1.2"}
+    ctxs = {tls12: context(cert, tls12) for tls12 in protos}
+    # (when, what, protocol, ticket): taken across one epoch, then shown at
+    # eight tenths of an epoch and again past two, with room on both sides for
+    # a runner that takes a while over each. Every connection is held,
+    # and the server gives each new one to whichever worker holds fewer, so a
+    # young ticket shown twice in a row is shown to both.
+    plan = []
+    for k in range(per):
+        at = epoch * k / per
+        for tls12 in protos:
+            plan += [(at, "take", tls12, k), (at + 2.25 * epoch, "old", tls12, k)]
+            plan += [(at + 0.8 * epoch, "young", tls12, k)] * 2
+    plan.sort(key=lambda step: step[0])
+    tickets, held = {}, []
+    said = {(kind, tls12): 0 for kind in ("young", "old") for tls12 in protos}
+    crossed = renewed = 0
+    start = time.monotonic()
+    for at, kind, tls12, k in plan:
+        time.sleep(max(0.0, start + at - time.monotonic()))
+        before = time.monotonic()
+        if kind == "take":
+            s, who, _, ticket = _who_and_ticket(port, ctxs[tls12], None, loops)
+            tickets[tls12, k] = (before, time.monotonic(), who, ticket)
+            held.append(s)
+            continue
+        taken_from, taken_by, issuer, ticket = tickets[tls12, k]
+        s, who, reused, after_it = _who_and_ticket(port, ctxs[tls12], ticket, loops)
+        after = time.monotonic()
+        held.append(s)
+        if kind == "young" and after - taken_from < epoch:
+            said[kind, tls12] += 1
+            crossed += who != issuer
+            if not reused:
+                fail("a ticket %.2f s old did not resume under an epoch of %g s (%s, sealed by %s,"
+                     " shown to %s)" % (after - taken_from, epoch, protos[tls12], issuer, who))
+            # TLS 1.2 sends a resumed client a ticket only to replace the one
+            # it showed, and a client names its session after its ticket.
+            renewed += tls12 and after_it.id != ticket.id
+        elif kind == "old" and before - taken_by > 2 * epoch:
+            said[kind, tls12] += 1
+            if reused:
+                fail("a ticket %.2f s old resumed under an epoch of %g s: its key outlived two"
+                     " epochs (%s)" % (before - taken_by, epoch, protos[tls12]))
+    for s in held:
+        s.close()
+    for (kind, tls12), n in said.items():
+        planned = per * (2 if kind == "young" else 1)
+        if n * 2 < planned:
+            fail("only %d of %d showings of %s tickets were at the age this arm needs (%s): the"
+                 " machine is too slow for an epoch of %g s"
+                 % (n, planned, kind, protos[tls12], epoch))
+    young = said["young", False] + said["young", True]
+    if crossed * 4 < young:
+        fail("only %d of %d showings of a young ticket were to the other %s"
+             % (crossed, young, "loop" if loops else "worker"))
+    # Shown at eight tenths of an epoch, eight in ten are in the next one.
+    if renewed * 2 < said["young", True]:
+        fail("only %d of %d TLS 1.2 tickets were replaced: one shown in the epoch after its own is"
+             " to be answered with a fresh one" % (renewed, said["young", True]))
+    print("tls_probe: rotate passed: a ticket under one epoch (%g s) old resumed %d of %d times it"
+          " was shown, %d to the other %s; one over two epochs old 0 of %d, each served by a full"
+          " handshake; %d of %d on TLS 1.2 were replaced with a fresh one"
+          % (epoch, young, young, crossed, "loop" if loops else "worker",
+             said["old", False] + said["old", True], renewed, said["young", True]))
 
 
 # A TLS 1.1 ClientHello, written by hand so the arm does not depend on what
@@ -633,6 +723,8 @@ def main(argv):
     elif cmd == "resume":
         check_resume(port, cert, int(argv[4]), "--tls12" in argv, "--expect-none" in argv,
                      "--per-worker" in argv, "--loops" in argv)
+    elif cmd == "rotate":
+        check_rotate(port, cert, float(argv[4]), "--loops" in argv)
     elif cmd == "suites":
         check_suites(port, cert)
     elif cmd == "stall":

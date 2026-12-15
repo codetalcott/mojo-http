@@ -2192,6 +2192,11 @@ lightbug_http, as the package m0_server
         takes `secure`, and its banner then says `https://`; the rule for
         half a certificate pair and the fixes for one that cannot be
         served are constants both entry points' refusals use (SPEC H10).
+      - tls_tickets.mojo (new), tls_context.mojo, c/openssl.mojo,
+        c/process.mojo (2026-12-15): the key session tickets are sealed
+        under turns over every twelve hours, in a page shared across the
+        fork (SPEC H11, docs/notes/tls-in-the-loop.md);
+        `map_shared_anonymous` maps it, and m0-http's `SharedAtomics` too.
 
     For the modification history carried into this repository:
         git log --no-merges -- packages/m0-http/lightbug_http \

@@ -72,6 +72,13 @@ read by name or back through the same `Int`:
 | the same, with one more argument pointing into the frame | `call` | kept |
 | a heap object reached only by address | `tail call` | kept |
 
+It was met the other way round on 2026-12-15, the callee reading: an
+`OSSL_PARAM` list built in an `Array[Int, 15]` and handed to libcrypto as
+an `Int` through a loaded function pointer. The call was a `tail call`, and
+`EVP_MAC_CTX_set_params` read garbage, refusing the list in one build and
+crashing in another. The last row is the remedy: the list is a `List` now
+(`m0_server/c/openssl.mojo`, `mac_init`).
+
 **M3: a `mut` argument over 256 bytes is `noalias`.** Nothing is copied
 back, so a field the callee never touches keeps a write made through the
 address. The callee's own accesses are another matter:

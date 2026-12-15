@@ -697,8 +697,11 @@ python3 scripts/emit.py --covers H8 --task smoke-tls-gateway
 # ticket one worker issued resumes on the other, every reconnect resumed
 # and each worker's shutdown line counting resumptions; M0_TLS_RESUME=0,
 # the knob, resumes none; under --spawn-workers each worker draws its own
-# key, so a ticket resumes on its issuer and never on the sibling. Beside
-# them: a peer that stops inside its handshake is closed at the header
+# key, so a ticket resumes on its issuer and never on the sibling. The
+# ticket key turns over (SPEC H11), for both workers at once: with an epoch
+# of 2 s in place of twelve hours, a ticket younger than one epoch resumes
+# on either worker and one older than two on neither, served by a full
+# handshake. Beside them: a peer that stops inside its handshake is closed at the header
 # deadline with nothing written; two workers' ServerHello randoms never
 # repeat (the context is built before the fork, the random generator must
 # not be); and idle_timeout_probe.py's every phase over TLS. The
@@ -777,6 +780,15 @@ for knob in 1 0; do
 done
 
 port=$(free_port)
+epoch=2
+spawn tls-rotate.log env M0_TLS_TICKET_EPOCH_S=$epoch "$srv" bareapp.wsgi:application \
+  --app-dir apps/wsgi_bare --port $port --workers 2 --health-path /health \
+  --tls-cert "$cert" --tls-key "$key"
+wait_ready "https://localhost:$port/health" $pid 60 "$cert"
+python3 scripts/tls_probe.py rotate $port "$cert" $epoch || fail
+stop $pid || fail 'the two workers turning their ticket key did not stop cleanly'
+
+port=$(free_port)
 spawn tls-spawned.log "$srv" bareapp.wsgi:application --app-dir apps/wsgi_bare --port $port \
   --workers 2 --spawn-workers --health-path /health --tls-cert "$cert" --tls-key "$key"
 wait_ready "https://localhost:$port/health" $pid 60 "$cert"
@@ -801,6 +813,7 @@ python3 scripts/emit.py --covers H5 --task smoke-tls
 python3 scripts/emit.py --covers H6 --task smoke-tls
 python3 scripts/emit.py --covers H7 --task smoke-tls
 python3 scripts/emit.py --covers H2 --task smoke-tls
+python3 scripts/emit.py --covers H11 --task smoke-tls
 """
 
 
@@ -9846,7 +9859,8 @@ python3 scripts/emit.py --covers H4 --task smoke-host-doctor
 # a handler pool behind it, loops on threads, forked workers. m0serve's
 # smoke-tls proves the loop's TLS itself (bodies, files, deadlines, suites);
 # what is proven here is the host's part: that the flags reach every loop,
-# that a ticket one loop issued resumes on another, that a producer's
+# that a ticket one loop issued resumes on another, that the key the loops
+# share turns over (SPEC H11, an epoch of 2 s), that a producer's
 # frames and a pool thread's answers leave encrypted, and that a drain ends
 # each stream with close_notify. The thread phases run on CI's GIL-enabled
 # CPython, where m0serve's `--threads` cannot.
@@ -9918,6 +9932,12 @@ wait $probe || fail "loops on threads: the drain dropped a request in flight"
 resumed threads 2
 echo "loops on threads: $res; $(cat "$out/inflight.log")"
 
+# --- the ticket key turning over, under two loops at once --------------------
+epoch=2
+start rotate M0_THREADS=2 M0_TLS_TICKET_EPOCH_S=$epoch
+python3 scripts/tls_probe.py rotate $port "$cert" $epoch --loops || fail 'loops on threads, the ticket key'
+stop $pid || fail 'loops on threads, the ticket key: the server did not stop cleanly'
+
 # --- forked workers: one key, a random generator each ------------------------
 start workers M0_WORKERS=2
 python3 scripts/tls_probe.py resume $port "$cert" 20 || fail 'forked workers'
@@ -9939,6 +9959,7 @@ resumed workers 2
 echo "forked workers: $(cat "$out/hold.log")"
 echo "smoke-host-tls OK"
 python3 scripts/emit.py --covers H10 --task smoke-host-tls
+python3 scripts/emit.py --covers H11 --task smoke-host-tls
 """
 
 # IPv6 (SPEC M29, review R15): `--host ::` takes both families, `::1` IPv6

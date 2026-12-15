@@ -531,6 +531,7 @@ comptime _O_CREAT = 0x200 if CompilationTarget.is_macos() else 0x40
 comptime _O_EXCL = 0x800 if CompilationTarget.is_macos() else 0x80
 comptime _PROT_READ_WRITE = 0x1 | 0x2
 comptime _MAP_SHARED = 0x01
+comptime _MAP_ANON = 0x1000 if CompilationTarget.is_macos() else 0x20
 
 
 def fd_identity(fd: Int) raises SysError -> Tuple[Int, Int]:
@@ -630,6 +631,20 @@ def shared_file_fd(length: Int) raises -> Int:
         attempt += 1
         if attempt > 16:
             raise SysError("shm_open", errno)
+
+
+def map_shared_anonymous(length: Int) raises SysError -> Int:
+    """`mmap(MAP_SHARED | MAP_ANON)`: zeroed pages that every process forked
+    after this shares, and one that `exec`s does not; returns the address."""
+    var raw = external_call[
+        "mmap", Int, Int, Int, c_int, c_int, c_int, Int
+    ](
+        0, length, c_int(_PROT_READ_WRITE),
+        c_int(_MAP_SHARED | _MAP_ANON), c_int(-1), 0,
+    )
+    if raw == -1 or raw == 0:
+        raise SysError("mmap", get_errno())
+    return raw
 
 
 def map_shared_fd(fd: Int, length: Int) raises SysError -> Int:

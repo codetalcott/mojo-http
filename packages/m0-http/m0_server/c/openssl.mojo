@@ -17,6 +17,13 @@ m0-postgres by crashing):
     valid for the life of the process, and in every worker forked after it
     was opened. Each loop holds its own copy.
 
+**A buffer handed over by address is on the heap**, a `List` kept by
+`_ = x`, and never an `Array` in the frame. The table takes addresses as
+`Int`, so the compiler cannot see that one points into the frame and emits
+a `tail call`, which promises LLVM the callee reads nothing there
+(docs/notes/mut-arguments-and-raw-addresses.md, M2): `mac_init`'s list,
+written as an `Array`, reached libcrypto as garbage (2026-12-15).
+
 One handle, libssl's: `dlsym` on a handle searches the image and the images
 it loaded, so libcrypto's entry points (the error queue, the version, the
 certificate's fields) resolve through it, from the libcrypto libssl itself
@@ -55,13 +62,20 @@ comptime SSL_ERROR_ZERO_RETURN = 6
 comptime ERR_LIB_SSL = 20
 comptime ERR_LIB_X509 = 11
 comptime SSL_R_HTTP_REQUEST = 156
-comptime X509_R_KEY_VALUES_MISMATCH = 116
 """`sslerr.h`: the first bytes on a TLS port were a plain HTTP request."""
+comptime X509_R_KEY_VALUES_MISMATCH = 116
 comptime _ERR_REASON_MASK = 0x7FFFFF
+"""`ERR_GET_REASON`'s mask for a library error (`err.h`)."""
 comptime _ERR_LIB_OFFSET = 23
 comptime _ERR_LIB_MASK = 0xFF
 comptime _ERR_SYSTEM_FLAG = 0x80000000
-"""`ERR_GET_REASON`'s mask for a library error (`err.h`)."""
+comptime _OSSL_PARAM_UTF8_STRING = 4
+comptime _OSSL_PARAM_OCTET_STRING = 5
+comptime _OSSL_PARAM_UNMODIFIED = -1
+"""`core.h` and `params.h`: what an `OSSL_PARAM` entry's value is."""
+comptime AES_BLOCK_SIZE = 16
+"""The IV OpenSSL's ticket callback is given room for (`EVP_MAX_IV_LENGTH`),
+and AES-CBC's own."""
 comptime _SSL_FILETYPE_PEM = 1
 comptime _SSL_CTRL_MODE = 33
 comptime _SSL_CTRL_SET_READ_AHEAD = 41
@@ -145,6 +159,25 @@ comptime _Asn1ToTmFn = def (Int, Int) thin abi("C") -> c_int
 """`int ASN1_TIME_to_tm(const ASN1_TIME *, struct tm *)`"""
 comptime _NameOnelineFn = def (Int, Int, c_int) thin abi("C") -> Int
 """`char *X509_NAME_oneline(const X509_NAME *, char *, int)`"""
+comptime _CtxSetExDataFn = def (Int, c_int, Int) thin abi("C") -> c_int
+"""`int SSL_CTX_set_ex_data(SSL_CTX *, int, void *)`"""
+comptime _CtxGetExDataFn = def (Int, c_int) thin abi("C") -> Int
+"""`void *SSL_CTX_get_ex_data(const SSL_CTX *, int)`"""
+comptime TicketKeyFn = def (Int, Int, Int, Int, Int, c_int) thin abi("C") -> c_int
+"""`int (*)(SSL *, unsigned char key_name[16], unsigned char iv[16],
+EVP_CIPHER_CTX *, EVP_MAC_CTX *, int enc)`: what OpenSSL asks for the key
+of a ticket it seals (`enc` 1) or was shown (0)."""
+comptime _CtxSetTicketCbFn = def (Int, TicketKeyFn) thin abi("C") -> c_int
+"""`int SSL_CTX_set_tlsext_ticket_key_evp_cb(SSL_CTX *, TicketKeyFn)`"""
+comptime _CipherInitFn = def (Int, Int, Int, Int, Int, c_int) thin abi("C") -> c_int
+"""`int EVP_CipherInit_ex(EVP_CIPHER_CTX *, const EVP_CIPHER *, ENGINE *,
+const unsigned char *key, const unsigned char *iv, int enc)`"""
+comptime _MacSetParamsFn = def (Int, Int) thin abi("C") -> c_int
+"""`int EVP_MAC_CTX_set_params(EVP_MAC_CTX *, const OSSL_PARAM [])`"""
+comptime _RandBytesFn = def (Int, c_int) thin abi("C") -> c_int
+"""`int RAND_priv_bytes(unsigned char *, int)`"""
+comptime _CleanseFn = def (Int, UInt) thin abi("C") -> None
+"""`void OPENSSL_cleanse(void *, size_t)`"""
 
 
 def _open_flags() -> Int:
@@ -267,6 +300,15 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
     var _time_to_tm: _Asn1ToTmFn
     var _subject_name: _X509TimeFn
     var _name_oneline: _NameOnelineFn
+    var _ctx_set_ex_data: _CtxSetExDataFn
+    var _ctx_get_ex_data: _CtxGetExDataFn
+    var _get_ctx: _SslNewFn
+    var _ctx_set_ticket_cb: _CtxSetTicketCbFn
+    var _aes_256_cbc: _MethodFn
+    var _cipher_init: _CipherInitFn
+    var _mac_set_params: _MacSetParamsFn
+    var _rand_bytes: _RandBytesFn
+    var _cleanse: _CleanseFn
     """Every entry point, private: the module docstring's second rule."""
 
     def __init__(out self, ref handle: OwnedDLHandle, path: String) raises:
@@ -314,6 +356,17 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         self._time_to_tm = _checked[_Asn1ToTmFn](handle, "ASN1_TIME_to_tm", path)
         self._subject_name = _checked[_X509TimeFn](handle, "X509_get_subject_name", path)
         self._name_oneline = _checked[_NameOnelineFn](handle, "X509_NAME_oneline", path)
+        self._ctx_set_ex_data = _checked[_CtxSetExDataFn](handle, "SSL_CTX_set_ex_data", path)
+        self._ctx_get_ex_data = _checked[_CtxGetExDataFn](handle, "SSL_CTX_get_ex_data", path)
+        self._get_ctx = _checked[_SslNewFn](handle, "SSL_get_SSL_CTX", path)
+        self._ctx_set_ticket_cb = _checked[_CtxSetTicketCbFn](
+            handle, "SSL_CTX_set_tlsext_ticket_key_evp_cb", path
+        )
+        self._aes_256_cbc = _checked[_MethodFn](handle, "EVP_aes_256_cbc", path)
+        self._cipher_init = _checked[_CipherInitFn](handle, "EVP_CipherInit_ex", path)
+        self._mac_set_params = _checked[_MacSetParamsFn](handle, "EVP_MAC_CTX_set_params", path)
+        self._rand_bytes = _checked[_RandBytesFn](handle, "RAND_priv_bytes", path)
+        self._cleanse = _checked[_CleanseFn](handle, "OPENSSL_cleanse", path)
 
     # --- the library --------------------------------------------------------
 
@@ -376,10 +429,10 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         rule, SPEC A12, holds over TLS).
 
         `resume`: stateless session tickets, OpenSSL's default two per TLS
-        1.3 handshake, under the context's own ticket key, which OpenSSL
-        draws when the context is made. Every worker forked after this call
-        and every loop thread holds the same context, so a ticket resumes on
-        any of them (measured: docs/notes/tls-in-the-loop.md). No server
+        1.3 handshake, under keys the caller installs
+        (`tls_tickets.install_ticket_keys`). Every worker forked after this
+        call and every loop thread holds the same context, so a ticket
+        resumes on any of them (docs/notes/tls-in-the-loop.md). No server
         session cache either way: TLS 1.2 resumes by ticket only. Without
         `resume`, no tickets at all.
         """
@@ -494,6 +547,56 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         out += "T" + _two(Int(tm[2])) + ":" + _two(Int(tm[1])) + ":" + _two(Int(tm[0])) + "Z"
         _ = tm
         return out^
+
+    # --- the ticket keys (`tls_tickets.mojo`) --------------------------------
+
+    def set_ticket_callback(self, ctx: Int, callback: TicketKeyFn, state: Int) -> Bool:
+        """Have `ctx` ask `callback` for its ticket keys, `state` being what
+        `ticket_state` then finds from any `SSL` made from it. The slot is
+        the context's `app_data` (index 0), which nothing else here uses."""
+        return (
+            self._ctx_set_ex_data(ctx, c_int(0), state) == 1
+            and self._ctx_set_ticket_cb(ctx, callback) == 1
+        )
+
+    def ticket_state(self, ssl: Int) -> Int:
+        return self._ctx_get_ex_data(self._get_ctx(ssl), c_int(0))
+
+    def random(self, to: Int, n: Int) -> Bool:
+        """`n` bytes at `to` from OpenSSL's generator for secrets, which
+        reseeds itself after a fork."""
+        return self._rand_bytes(to, c_int(n)) == 1
+
+    def cleanse(self, at: Int, n: Int):
+        """Zero `n` bytes at `at`, in a way no compiler drops."""
+        self._cleanse(at, UInt(n))
+
+    def cipher_init(self, cipher_ctx: Int, key: Int, iv: Int, seal: Bool) -> Bool:
+        """AES-256-CBC under the 32 bytes at `key`, to seal or to open."""
+        return self._cipher_init(
+            cipher_ctx, self._aes_256_cbc(), 0, key, iv, c_int(1 if seal else 0)
+        ) == 1
+
+    def mac_init(self, mac_ctx: Int, key: Int, key_len: Int) -> Bool:
+        """Set the HMAC OpenSSL made for a ticket to SHA-256 under the bytes
+        at `key`: an `OSSL_PARAM` list, five words an entry, zeros last."""
+        var digest_name = StaticString("digest\0")
+        var digest = StaticString("SHA256\0")
+        var key_name = StaticString("key\0")
+        var params = List[Int](length=15, fill=0)
+        params[0] = Int(digest_name.unsafe_ptr())
+        params[1] = _OSSL_PARAM_UTF8_STRING
+        params[2] = Int(digest.unsafe_ptr())
+        params[3] = 6
+        params[4] = _OSSL_PARAM_UNMODIFIED
+        params[5] = Int(key_name.unsafe_ptr())
+        params[6] = _OSSL_PARAM_OCTET_STRING
+        params[7] = key
+        params[8] = key_len
+        params[9] = _OSSL_PARAM_UNMODIFIED
+        var ok = self._mac_set_params(mac_ctx, Int(params.unsafe_ptr())) == 1
+        _ = params
+        return ok
 
     # --- a connection -------------------------------------------------------
 
@@ -613,6 +716,15 @@ def _library_slot() -> Pointer[Int, MutUntrackedOrigin]:
             alignment = Int(8).__mlir_index__(),
         ]()
     }
+
+
+def opened_library() -> Int:
+    """The address of the process's `OpenSslLibrary`, 0 before the first
+    context: for a callback, which cannot raise and runs only once there
+    is one."""
+    return Int(Pointer[Atomic[Int64], MutUntrackedOrigin](
+        unsafe_from_address=Int(_library_slot())
+    )[].load())
 
 
 def openssl_library() raises -> OpenSslFns:
