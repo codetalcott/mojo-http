@@ -38,7 +38,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from probelib import free_port
+from probelib import free_port, launch_browser
 
 
 def wait_healthy(url: str, deadline_s: float = 30.0) -> None:
@@ -90,7 +90,7 @@ def run(binary: str, port: int) -> list[str]:
     try:
         wait_healthy(url)
         with sync_playwright() as p:
-            browser = p.chromium.launch()
+            browser = launch_browser(p.chromium)
             context = browser.new_context(viewport={"width": 700, "height": 900})
             watcher = context.new_page()
             actor = context.new_page()

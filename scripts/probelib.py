@@ -847,6 +847,47 @@ def footprint_kb(pid):
 # --- selftest ----------------------------------------------------------------------
 
 
+# --- browsers ---------------------------------------------------------------
+
+
+_COUNT_FRAMES = """() => new Promise(done => {
+  let n = 0;
+  const tick = () => { n += 1; requestAnimationFrame(tick); };
+  requestAnimationFrame(tick);
+  setTimeout(() => done(n), 500);
+})"""
+
+
+def launch_browser(browser_type):
+    """Launch one of Playwright's browsers, and refuse one that draws nothing.
+
+    Chromium does its GPU work in its own process here. On the reference Mac
+    on 2026-12-15 the headless shell's separate GPU process ran and presented
+    no frame, on Playwright 1.64.1 and 1.66.0 alike, where both had drawn
+    with the same macOS a week before; in-process both draw 60 a second. The
+    cause was not found. A sandboxed shell (macOS seatbelt) kills that
+    process at startup, which this avoids too.
+
+    A page with no frames loads, runs its script and then fails as if the
+    application were at fault: a click waits for an element to hold still,
+    and a style a frame would set is never set. So a blank page is asked for
+    its frames first, and none is said here.
+    """
+    chromium = browser_type.name == "chromium"
+    browser = browser_type.launch(
+        args=["--disable-gpu", "--in-process-gpu"] if chromium else [])
+    page = browser.new_page()
+    frames = page.evaluate(_COUNT_FRAMES)
+    page.close()
+    if not frames:
+        browser.close()
+        sys.exit("%s %s drew no frame of a blank page in half a second: the "
+                 "browser is at fault here, not the application. "
+                 "launch_browser in scripts/probelib.py says what is known."
+                 % (browser_type.name, browser.version))
+    return browser
+
+
 def _selftest():
     """Each piece against real sockets and processes; nothing is mocked."""
     import io

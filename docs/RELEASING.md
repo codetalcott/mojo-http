@@ -32,7 +32,10 @@ found in seconds there, and an hour into `sabotage-scaffold` otherwise.
 Install the browsers before the browser gates (`uv run --no-project
 --with-requirements scripts/browser-requirements.txt playwright install
 --only-shell chromium firefox webkit`, the Playwright the tasks pin), or
-they fail at launch. Then the quiet stage, on a cool machine with
+they fail at launch. Every one of them starts its browser through
+`launch_browser` (`scripts/probelib.py`), which keeps Chromium's GPU work in
+the browser's own process and stops with a message naming the browser when
+a blank page draws no frame. Then the quiet stage, on a cool machine with
 nothing else running and `mediaanalysisd` stopped for it alone:
 `probe-pool-fairness`, `probe-pool`, the benches when due,
 `bench-linux-conclusions`, and `stress-asgi` last, since its CPU hogs'
@@ -335,9 +338,7 @@ deleted and inserted again under its id, and a REPLACE: one each, with the
 new title. Only a browser shows the order in which htmx applies an event's
 out-of-band parts. Before each born row came after a delete of its id, the
 id put back was two rows. Pre-release: it needs Chromium, and the page loads
-htmx from its CDN. About two seconds past the build on an Apple M4. It
-launches Chromium with no GPU process, which a sandboxed shell otherwise
-kills at startup.
+htmx from its CDN. About two seconds past the build on an Apple M4.
 
 ### SVG sandbox in three browsers
 

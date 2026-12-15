@@ -29,7 +29,7 @@ import tempfile
 import time
 import urllib.request
 
-from probelib import free_port
+from probelib import free_port, launch_browser
 
 
 def wait_healthy(url: str, deadline_s: float = 30.0) -> None:
@@ -65,9 +65,7 @@ def run(url: str, db: str) -> list[str]:
     con.close()
 
     with sync_playwright() as p:
-        # No GPU process: a headless check renders nothing that needs one,
-        # and a sandboxed shell (macOS seatbelt) kills it at startup.
-        browser = p.chromium.launch(args=["--disable-gpu", "--in-process-gpu"])
+        browser = launch_browser(p.chromium)
         page = browser.new_context().new_page()
         page.goto(url + "/notes")
         page.wait_for_selector(f"li#n{first}", timeout=5000)

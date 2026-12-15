@@ -2,7 +2,8 @@
 # whose browsers to install:
 #   uv run --no-project --with-requirements scripts/browser-requirements.txt \
 #     playwright install --only-shell chromium firefox webkit
-# Pinned: the headless shell of 1.65.2 and 1.65.3 (build 1255) does not run
-# on macOS 27.2.1, and 1.64.1's (1248) does (docs/RELEASE_RECORDS.md, the
-# 1.18.0 and 1.19.0 runs). Move it when a newer shell runs every task.
+# No pull request runs those tasks, so a bump merges untried: run all five
+# after one. 1.65.2's and 1.65.3's headless shell (build 1255) did not run on
+# macOS 27.2.1; 1.64.1 and 1.66.0 pass all five there as `launch_browser`
+# (scripts/probelib.py) starts them, 2026-12-15.
 playwright==1.66.0
