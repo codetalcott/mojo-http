@@ -85,11 +85,11 @@ def _sign_in(login: Login) raises -> SignIn:
     return maybe.take()
 
 
-def _value(line: String) -> String:
+def _value(line: String) raises -> String:
     """The cookie value out of a `Set-Cookie` line: after the first `=`,
     up to the first `;`."""
-    var start = line.find("=") + 1
-    var end = line.find(";")
+    var start = line.find("=")[] + 1
+    var end = line.find(";")[]
     return String(unsafe_from_utf8=line.as_bytes()[start:end])
 
 

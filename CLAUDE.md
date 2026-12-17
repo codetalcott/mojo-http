@@ -193,7 +193,13 @@ wheel's lives under `packaging/<name>/`; both are wheels only,
 `dependencies` deliberately empty. `packaging/m0serve/` is
 `pip install m0serve` (no sdist: it cannot build without the toolchain; the
 platform tag is measured from the binary; `poe smoke-wheel` proves it outside
-the tree). `packaging/m0/` is the `m0` wheel, the framework's source and the
+the tree). On Linux `bundle_artifact.py` also hides what the bundled Mojo
+runtime exports and nothing beside it imports (SPEC M32): its zstd and zlib
+otherwise answer for the application's, in every library opened after it.
+An unbundled binary still has them, so a library a Mojo module opens by
+name there wants `RTLD_DEEPBIND`, as `c/zstd.mojo` has it
+(docs/notes/the-pin-moves-to-1-3-0.md).
+`packaging/m0/` is the `m0` wheel, the framework's source and the
 CLI that builds an application against it (SPEC N23–N26, D39–D43;
 docs/notes/the-m0-wheel.md): read [packaging/m0/AGENTS.md](packaging/m0/AGENTS.md)
 before touching it, its templates, the three `scripts/` it ships
@@ -1062,19 +1068,17 @@ not start (SPEC E46): only starting its threads finds the limit, so m0serve
 refuses it with 78 where the spawn fails (`PoolThreads.refused`), and the
 doctor cannot see it.
 
-## Mojo 1.2 patterns
+## Mojo 1.3 patterns
 
-This project targets **Mojo 1.2** (pinned in `uv.lock`, with `max-core`
-26.7.0; moved from 1.1.0 on 2026-10-22,
-[docs/notes/the-pin-moves-to-1-2-0.md](docs/notes/the-pin-moves-to-1-2-0.md)).
-That move cost `RawFileDescriptor` for `FileDescriptor`, built from a
-`c_int` (`RawFileDescriptor(c_int(fd))`) and reading back a `c_int`
-(`Int(fd.value)` where an `Int` is wanted); a `c_int` descriptor in this
-tree's own `read` and `write` declarations, to match the stdlib's; `std.hash`
-for `std.hashlib`; and `std.format` for `std.io.write`'s `Writable`. 1.1.0's
-move ([docs/notes/the-pin-moves-to-1-1-0.md](docs/notes/the-pin-moves-to-1-1-0.md))
-cost `Atomic[Int64]`, `tv_nsec`, `Hasher.update` taking a `Span[UInt8]`,
-`Array` for `InlineArray`, and `ptr`/`as_c_string_span`.
+This project targets **Mojo 1.3** (pinned in `uv.lock`, with `max-core`
+26.8.0; moved from 1.2.0 on 2026-12-17,
+[docs/notes/the-pin-moves-to-1-3-0.md](docs/notes/the-pin-moves-to-1-3-0.md),
+which holds what each rule below cost). What an older example gets wrong
+here: `ExternalFunction[name, type].T` (was `.type`), `Optional[Pointer[...]]`
+(was `OptionalPointer`), `ImmAnyOrigin`, `StringSpan`, `Int.max`, and a
+suite's verdicts printed as `pass` and `fail`. The earlier moves are
+[1.2.0](docs/notes/the-pin-moves-to-1-2-0.md) and
+[1.1.0](docs/notes/the-pin-moves-to-1-1-0.md).
 
 1. **`comptime` constants** — replaces deprecated `alias` for compile-time values
 2. **No `@value` decorator** — removed in 26.3; structs auto-derive copy/move
@@ -1094,18 +1098,34 @@ cost `Atomic[Int64]`, `tv_nsec`, `Hasher.update` taking a `Span[UInt8]`,
 10. **A `mut` argument is not a reference**: from `-O1` one of ≤256 B, `self`
    included, is copied in and stored back — pass a struct that is written by
    address as its address (docs/notes/mut-arguments-and-raw-addresses.md;
-   unchanged on 1.2.0)
+   unchanged on 1.3.0)
 11. **Bytes become a `String` with `String(unsafe_from_utf8=...)`**, never
-   `String(StringSpan(unsafe_from_utf8=...))`: on 1.2.0 building a
-   `StringSpan` from bytes can fail to compile with `attempt to resolve a
-   recursive reference to declaration 'CStringSpan.__init__'`, depending
-   on what the program elaborated first
-   (docs/notes/the-pin-moves-to-1-2-0.md)
+   `String(StringSpan(unsafe_from_utf8=...))`, which copies the same
+   bytes through a span it does not need. (On 1.2.0 the second could also
+   fail to compile; 1.3.0 compiles it)
 12. **One external declaration per C symbol per program**, and the stdlib's
    counts: a second `external_call["read"]` (or `write`, `fcntl`) with
    another signature fails at LLVM lowering with "existing function with
    conflicting signature". Match the stdlib's types, read from
-   `mojo build --emit llvm`
+   `mojo build --emit llvm`. A variadic C function says so,
+   `external_call[name, ret, num_fixed_args=n]`, as the stdlib's `fcntl`
+   does: Darwin arm64 passes what follows on the stack
+13. **`find()` and `rfind()` answer `Optional[Int]`**, and the old test
+   still compiles: `s.find(x) != -1` is True whether `x` is there or not,
+   and `if s.find(x)` asks presence, never position. Write `x in s`, or
+   bind the index with `if case .some(i) = s.find(x):` or `guard case
+   .some(i) = s.find(x) else:`
+14. **`Pointer(unsafe_from_address=0)` aborts the process**, in a release
+   build too. An address that can be 0 is an `Int` until it is tested, or an
+   `Optional[Pointer[...]]`: SQLite's NULL is an ordinary answer
+   (`buffer_at`, m0-sqlite's `ffi.mojo`)
+15. **A descriptor in the fork is `Fd`** (`c/fd.mojo`), never the stdlib's
+   `RawFileDescriptor`, which aborts on the -1 the fork keeps for a closed
+   one and has no public integer
+16. **A span into a container dies at the next mutation**, and the compiler
+   says so (`use of invalidated interior reference`). Name such a span's
+   type `type_of(Span(list))`; `Span[T, origin_of(list)]` no longer matches.
+   A pointer rebuilt from an address is outside that check
 
 ## Design principles
 

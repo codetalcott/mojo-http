@@ -127,8 +127,7 @@ def ws_origin_allowed(
     if forwarded_host.byte_length() > 0:
         # A proxy that appends gives the client-facing host first.
         var first = forwarded_host
-        var comma = forwarded_host.find(",")
-        if comma >= 0:
+        if case .some(comma) = forwarded_host.find(","):
             first = String(unsafe_from_utf8=forwarded_host.as_bytes()[:comma])
         if _without_default_port(_ascii_lower(String(first.strip())), parts[1]) == parts[2]:
             return True

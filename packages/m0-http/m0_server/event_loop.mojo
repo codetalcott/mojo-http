@@ -35,6 +35,7 @@ Nothing in `m0_http` (`src/`) may import this file or any module of
 writing while it compiles `src/`.
 """
 
+from m0_server.c.fd import Fd
 from m0_server.c.kqueue import (
     EVFILT_READ, EVFILT_WRITE, EVFILT_TIMER, EV_EOF, EV_ERROR,
 )
@@ -74,7 +75,7 @@ from m0_server.loop.shutdown import (
 
 
 def prepare_loop[B: EventLoopBackend](
-    listen_fd: RawFileDescriptor,
+    listen_fd: Fd,
     mut backend: B,
     config: ServerConfig,
     server_address: String,
@@ -161,7 +162,7 @@ def prepare_loop[B: EventLoopBackend](
 
 
 def run_event_loop[T: HTTPService, B: EventLoopBackend](
-    listen_fd: RawFileDescriptor,
+    listen_fd: Fd,
     mut handler: T,
     mut backend: B,
     config: ServerConfig,
@@ -255,11 +256,11 @@ def run_event_loop[T: HTTPService, B: EventLoopBackend](
         if st.listen_fd.value >= 0:
             backend.try_delete_read(Int(st.listen_fd.value))
             _close_listener(st.listen_fd)
-            st.listen_fd = RawFileDescriptor(-1)
+            st.listen_fd = Fd(-1)
         raise e^
 
 
-def _close_listener(listen_fd: RawFileDescriptor):
+def _close_listener(listen_fd: Fd):
     """Close the loop's listener, once, whatever the close says: there is
     no second attempt that would do better, and the number is not the
     loop's afterwards either way."""

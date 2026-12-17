@@ -13,6 +13,7 @@ from std.ffi import ErrNo, c_int, external_call, get_errno
 from std.sys.info import CompilationTarget
 
 from m0_server.c.aliases import ExternalMutPointer
+from m0_server.c.fd import Fd
 from m0_server.c.socket_error import SysError
 
 
@@ -106,7 +107,7 @@ def _epoll_ctl(
     epfd: c_int,
     op: c_int,
     fd: c_int,
-    event: OptionalPointer[UInt32, MutUntrackedOrigin],
+    event: Optional[Pointer[UInt32, MutUntrackedOrigin]],
 ) -> c_int:
     """Raw epoll_ctl(2) syscall.
 
@@ -117,7 +118,7 @@ def _epoll_ctl(
     """
     return external_call[
         "epoll_ctl", c_int, c_int, c_int, c_int,
-        OptionalPointer[UInt32, MutUntrackedOrigin],
+        Optional[Pointer[UInt32, MutUntrackedOrigin]],
     ](
         epfd, op, fd, event,
     )
@@ -134,7 +135,7 @@ def _fill_event(ev: ExternalMutPointer[UInt32], events: UInt32, data: UInt64):
 
 
 def epoll_ctl_add(
-    epfd: RawFileDescriptor, fd: Int, events: UInt32, data: UInt64
+    epfd: Fd, fd: Int, events: UInt32, data: UInt64
 ) raises SysError:
     """Register fd with epoll (EPOLL_CTL_ADD).
 
@@ -150,7 +151,7 @@ def epoll_ctl_add(
 
 
 def epoll_ctl_mod(
-    epfd: RawFileDescriptor, fd: Int, events: UInt32, data: UInt64
+    epfd: Fd, fd: Int, events: UInt32, data: UInt64
 ) raises SysError:
     """Modify fd's epoll registration (EPOLL_CTL_MOD).
 
@@ -165,7 +166,7 @@ def epoll_ctl_mod(
         raise SysError("epoll_ctl MOD", get_errno())
 
 
-def epoll_ctl_del(epfd: RawFileDescriptor, fd: Int) raises SysError:
+def epoll_ctl_del(epfd: Fd, fd: Int) raises SysError:
     """Remove fd from epoll (EPOLL_CTL_DEL). event pointer is ignored.
 
     Raises:
@@ -177,7 +178,7 @@ def epoll_ctl_del(epfd: RawFileDescriptor, fd: Int) raises SysError:
 
 
 def epoll_wait(
-    epfd: RawFileDescriptor,
+    epfd: Fd,
     events: ExternalMutPointer[UInt32],
     max_events: Int,
     timeout_ms: Int,
@@ -204,7 +205,7 @@ the syscall tables were unified (Linux 5.11)."""
 
 
 def epoll_pwait2_ns(
-    epfd: RawFileDescriptor,
+    epfd: Fd,
     events: ExternalMutPointer[UInt32],
     max_events: Int,
     timeout_ns: Int,
@@ -219,17 +220,13 @@ def epoll_pwait2_ns(
     Through `syscall(2)` by number, not glibc's wrapper: the wrapper is a
     GLIBC_2.35 symbol, and naming it would raise the glibc floor of every
     binary that links the loop, the wheel's measured platform tag among
-    them. `syscall` itself is variadic, and on both Linux ABIs this repo
-    builds for an integer or pointer argument travels in the same
-    register (or stack slot) whether the callee is variadic or not.
+    them. `syscall` itself is variadic past its number, and declared so.
     No signal mask: NULL makes it `epoll_wait`'s semantics."""
     var ts = stack_allocation[1, timespec_t]()
     var ns = timeout_ns if timeout_ns > 0 else 0
     ts[] = timespec_t(Int64(ns // 1_000_000_000), Int64(ns % 1_000_000_000))
     var result = external_call[
-        "syscall", Int,
-        Int, c_int, ExternalMutPointer[UInt32], c_int,
-        ExternalMutPointer[timespec_t], Int, Int,
+        "syscall", Int, num_fixed_args=1
     ](
         SYS_EPOLL_PWAIT2, c_int(epfd.value), events, c_int(max_events),
         ts, 0, 0,
@@ -251,7 +248,7 @@ def timerfd_settime(
     fd: c_int,
     flags: c_int,
     new_value: ExternalMutPointer[itimerspec_t],
-    old_value: OptionalPointer[itimerspec_t, MutUntrackedOrigin],
+    old_value: Optional[Pointer[itimerspec_t, MutUntrackedOrigin]],
 ) -> c_int:
     """Raw timerfd_settime(2) syscall.
 
@@ -262,7 +259,7 @@ def timerfd_settime(
         "timerfd_settime", c_int,
         c_int, c_int,
         ExternalMutPointer[itimerspec_t],
-        OptionalPointer[itimerspec_t, MutUntrackedOrigin],
+        Optional[Pointer[itimerspec_t, MutUntrackedOrigin]],
     ](fd, flags, new_value, old_value)
 
 

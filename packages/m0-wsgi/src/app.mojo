@@ -52,7 +52,7 @@ def resolve_app(
             var is_asgi = detect_protocol(pair[0], pair[1], forced)
             return (pair[0], pair[1], is_asgi)
         except e:
-            if String(e).find("Traceback (most recent call last)") >= 0:
+            if "Traceback (most recent call last)" in String(e):
                 raise Error(String(e))
             if i == 0:
                 first_error = String(e)

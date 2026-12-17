@@ -13,6 +13,7 @@ from std.testing import TestSuite, assert_equal, assert_false, assert_true
 from std.time import perf_counter_ns
 
 from m0_server.broadcast import decode_bus_frame
+from m0_server.c.fd import Fd
 from m0_server.c.platform import MSG_DONTWAIT
 from m0_server.c.socket import recv
 from m0_server.c.socketpair import socketpair_dgram
@@ -302,7 +303,7 @@ def test_a_hold_sends_the_loop_its_frame_and_completes_with_the_head() raises:
     var buf = List[UInt8](capacity=256)
     for _ in range(256):
         buf.append(0)
-    var n = recv(RawFileDescriptor(c_int(loop_end)), Span(buf), MSG_DONTWAIT)
+    var n = recv(Fd(c_int(loop_end)), Span(buf), MSG_DONTWAIT)
     assert_true(n > 10, "no hold frame on the loop's channel; the slot would never be subscribed")
     var decoded = decode_bus_frame(Span(buf)[0:Int(n)])
     assert_true(Bool(decoded), "the frame did not decode as a bus frame")
@@ -441,7 +442,7 @@ def _spawn_into_a_limit() raises -> Int:
     var code = _PARTIAL_OK
     if not said or started == 0 or started == 4:
         code = _NOT_PARTIAL
-    elif said.find(String(started, " of 4 pool threads started")) < 0:
+    elif String(started, " of 4 pool threads started") not in said:
         code = _UNNAMED
     elif not threads.refused():
         code = _NOT_REFUSED

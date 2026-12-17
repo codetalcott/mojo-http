@@ -565,28 +565,18 @@ def fd_identity(fd: Int) raises SysError -> Tuple[Int, Int]:
 
 
 def _shm_open(name: List[UInt8], oflag: c_int, mode: Int) -> c_int:
-    """`shm_open(name, oflag, mode)`, `name` NUL-terminated, in the shape
-    its variadic declaration needs on each target.
+    """`shm_open(name, oflag, mode)`, `name` NUL-terminated.
 
     `int shm_open(const char *, int, ...)` takes the mode as a variadic
-    argument, which Darwin arm64 passes on the stack, as `_fcntl` in
-    `c/fcntl.mojo` sets out. The Darwin branch takes that shape: the name
-    and flags in x0/x1, six zero dummies burning x2-x7, the mode ninth, on
-    the stack at sp+0. Declared with three fixed arguments it went in x2,
-    which the callee never reads, and the page took its mode from whatever
-    the stack held: measured as 0o0, 0o1 and 0o744 where 0o600 was asked
-    (review record LF17). Linux passes variadic arguments in registers,
-    so the plain three-argument form is right there.
+    argument, which Darwin arm64 passes on the stack, so the declaration
+    says two are fixed, as `_fcntl`'s does (`c/fcntl.mojo`). Declared with
+    three fixed arguments it went in x2, which the callee never reads, and
+    the page took its mode from whatever the stack held: measured as 0o0,
+    0o1 and 0o744 where 0o600 was asked (review record LF17).
     """
-    comptime if CompilationTarget.is_macos():
-        return external_call[
-            "shm_open", c_int, type_of(name.unsafe_ptr()), c_int,
-            Int, Int, Int, Int, Int, Int, Int,
-        ](name.unsafe_ptr(), oflag, 0, 0, 0, 0, 0, 0, mode)
-    else:
-        return external_call[
-            "shm_open", c_int, type_of(name.unsafe_ptr()), c_int, c_int
-        ](name.unsafe_ptr(), oflag, c_int(mode))
+    return external_call["shm_open", c_int, num_fixed_args=2](
+        name.unsafe_ptr(), oflag, c_int(mode)
+    )
 
 
 def shared_file_fd(length: Int) raises -> Int:
@@ -597,8 +587,8 @@ def shared_file_fd(length: Int) raises -> Int:
     fd is the only handle, sized with `ftruncate`. Close-on-exec: the spawn
     hand-off keeps it across the one exec that adopts it, and a child an
     application starts with `pass_fds=m0pub.child_fds()` gets it that way.
-    Mode 0o600 (`_shm_open` says why that needs a shape of its own on
-    Darwin), and a raise after the open closes the descriptor.
+    Mode 0o600 (`_shm_open` says how that reaches the callee), and a raise
+    after the open closes the descriptor.
     """
     var attempt = 0
     while True:

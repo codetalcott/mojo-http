@@ -4,6 +4,7 @@ Wraps c/kqueue.mojo FFI into the EventLoopBackend trait so run_event_loop
 can be parameterized over the backend type.
 """
 
+from m0_server.c.fd import Fd
 from m0_server.c.kqueue import (
     kevent_t, ev_set, kqueue, kevent_register_one, kevent_register_pair,
     kevent_poll, kevent_poll_ns,
@@ -20,7 +21,7 @@ from std.memory.alloc import unsafe_alloc
 struct KqueueBackend(ConstructibleBackend):
     """`kqueue`-based IO backend for macOS."""
 
-    var kq: RawFileDescriptor
+    var kq: Fd
     var _events: Pointer[kevent_t, MutUntrackedOrigin]
     var _n_ready: Int
 

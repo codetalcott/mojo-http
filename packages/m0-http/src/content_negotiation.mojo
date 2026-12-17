@@ -144,11 +144,10 @@ def _split_media_range(
     so `Q=0` was no weight and `xq=0` was one (review record LF69).
     """
     var bytes = part.as_bytes()
-    var semi_pos = part.find(";")
     var media_end = len(bytes)
     var quality: Float64 = 1.0
 
-    if semi_pos != -1:
+    if case .some(semi_pos) = part.find(";"):
         media_end = semi_pos
         var start = semi_pos + 1
         while start <= len(bytes):
@@ -177,8 +176,7 @@ def _weight(param: String) -> Float64:
     `=` is tolerated though §5.6.6 allows none: a client that sent `q = 0`
     meant a refusal, and `q= 0.5` read as 0 refused what it asked for.
     """
-    var eq = param.find("=")
-    if eq == -1:
+    guard case .some(eq) = param.find("=") else:
         return -1.0
     var bytes = param.as_bytes()
     var name = trim_ows(bytes, 0, eq)
@@ -206,8 +204,7 @@ def _resolve(
     if q >= 0.0:
         return q > 0.0
 
-    var slash = target.find("/")
-    if slash != -1:
+    if case .some(slash) = target.find("/"):
         var subtype_wildcard = String(unsafe_from_utf8=target.as_bytes()[0:slash]) + "/*"
         q = _last_quality(ranges, qualities, subtype_wildcard)
         if q >= 0.0:

@@ -201,7 +201,7 @@ def _flush_streams[T: HTTPService, B: EventLoopBackend](
             if st.provision_pool.provisions[s].state.kind == ConnectionState.RESPONDING:
                 st.slot_flush_due[s] = FLUSH_AFTER_SEND
             continue
-        var frame = Bytes(StringSlice(SSE_FLUSH_COMMENT).as_bytes())
+        var frame = Bytes(StringSpan(SSE_FLUSH_COMMENT).as_bytes())
         # Through a compressed stream's context, as the heartbeat is.
         if st.slot_zstd[s]:
             try:
@@ -448,7 +448,7 @@ def _drain_slot[T: HTTPService, B: EventLoopBackend](
     var whole = False
     if st.offload.sized_left[s] >= 0:
         if len(out) > st.offload.sized_left[s]:
-            out = Bytes(Span(out)[: st.offload.sized_left[s]])
+            out.shrink(st.offload.sized_left[s])
         st.offload.sized_left[s] -= len(out)
         whole = ended and st.offload.sized_left[s] == 0
 

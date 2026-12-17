@@ -233,7 +233,7 @@ def test_dotdot_is_rejected() raises:
         assert_true(Bool(resp))
         var r = resp.take()
         assert_equal(r.status_code, 404)
-        assert_false(_body(r).find("SECRET") >= 0)
+        assert_false("SECRET" in _body(r))
 
 
 def test_encoded_dotdot_is_rejected() raises:
@@ -250,7 +250,7 @@ def test_encoded_dotdot_is_rejected() raises:
     var resp = s.serve(req)
     var r = resp.take()
     assert_equal(r.status_code, 404)
-    assert_false(_body(r).find("SECRET") >= 0)
+    assert_false("SECRET" in _body(r))
 
 
 def test_single_dot_and_empty_segments_are_rejected() raises:
@@ -283,6 +283,22 @@ def test_content_types_by_extension() raises:
     assert_equal(content_type_for("a.svg"), "image/svg+xml")
     assert_equal(content_type_for("a.PNG"), "image/png")
     assert_equal(content_type_for("a.woff2"), "font/woff2")
+
+
+def test_a_name_without_an_extension_has_no_type() raises:
+    """The extension is what follows the last dot, and a name with no dot has
+    none, whatever the name spells. A dot that opens the name is a dot all
+    the same: `.html` is an extension with nothing before it.
+
+    Both were answered the other way round while `rfind` returned -1 for
+    "not there" and the function asked `if not dot`: -1 is truthy and 0 is
+    not, so `html` was typed as a page and `.html` was not.
+    """
+    assert_equal(content_type_for("html"), "application/octet-stream")
+    assert_equal(content_type_for("css"), "application/octet-stream")
+    assert_equal(content_type_for("README"), "application/octet-stream")
+    assert_equal(content_type_for(".html"), "text/html; charset=utf-8")
+    assert_equal(content_type_for(".gitignore"), "application/octet-stream")
 
 
 def test_every_listed_type() raises:

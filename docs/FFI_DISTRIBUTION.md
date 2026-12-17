@@ -50,9 +50,9 @@ source settles their licence:
   `AsyncRT/`, `Support/lib/`).
 - The `mojo_compiler` wheel that ships the prebuilt libraries declares
   `License: LicenseRef-MAX-Platform-Software-License` in its METADATA, in
-  1.0.0, 1.1.0 and 1.2.0 alike, and carries no licence file.
+  1.0.0, 1.1.0, 1.2.0 and 1.3.0 alike, and carries no licence file.
 - That string now names the MAX License of 2026-10-21, which governs the
-  1.2.0 runtime. Its section 1.2 lets an application with material
+  1.2.0 and 1.3.0 runtimes. Its section 1.2 lets an application with material
   functionality of its own redistribute MAX in object code form, under
   terms of its choosing, provided a human-readable copy of the Terms goes
   with it. Its section 1.5 keeps the portions released under Apache 2.0

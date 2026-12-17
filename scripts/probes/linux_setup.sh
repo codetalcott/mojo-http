@@ -29,7 +29,7 @@ apt-get update -qq >/dev/null
 apt-get install -y -qq curl gcc libsqlite3-dev patchelf procps >/dev/null
 mkdir -p /work
 cd /src
-tar --exclude=.venv --exclude=.git --exclude='packages/*/*.mojoc' --exclude='bin/m0serve*' --exclude='bin/*.dylib' --exclude='.claude' -cf - . | (cd /work && tar -xf -)
+tar --exclude=.venv --exclude=.git --exclude='packages/*/*.mojoc' --exclude='bin/m0serve*' --exclude='bin/lib*' --exclude='.claude' -cf - . | (cd /work && tar -xf -)
 # AppleDouble files reach `/src` two ways and `mojo` parses `._foo.mojo` as
 # source and dies on "unexpected character". Measured 2026-09-08, with the
 # Mac tree holding ZERO of them on disk: a virtiofs bind mount materialises

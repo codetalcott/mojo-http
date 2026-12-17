@@ -65,14 +65,14 @@ catch here needs evidence that the gate RAN, taken from the gate's own words:
     and only a failure after it can be a catch.
 
   - `mojo run` compiles and executes in one process, and the driver's own
-    last line names the phase that failed. Measured on Mojo 1.1.0:
+    last line names the phase that failed. Measured on Mojo 1.3.0:
 
       compile  `<file>.mojo:<line>:<col>: error: ...`, then
                `mojo: error: failed to parse the provided Mojo source module`
                (syntax, names, types) or `mojo: error: failed to run the pass
                manager` (a failed instantiation or constraint). Nothing ran.
       run      `mojo: error: execution exited with a non-zero result: N` --
-               a std.testing suite prints `FAIL [ t ] test_name` for each
+               a std.testing suite prints `fail [ t ] test_name` for each
                failure, and a harness its own failure text -- or
                `mojo: error: execution crashed` after an ABORT or a signal,
                when the program's own output is LOST: its stdout is
@@ -80,7 +80,7 @@ catch here needs evidence that the gate RAN, taken from the gate's own words:
 
     `MojoRun` calls a run `does not compile` only on a diagnostic with no
     sign of execution, and `caught` only with an execution line or a
-    `FAIL [` line. A test that raises `Error("error: ...")` prints `error:`
+    `fail [` line. A test that raises `Error("error: ...")` prints `error:`
     with no `file:line:col` in front, so it cannot pass for a diagnostic.
 
   - Two failures print nothing that places them. A timeout prints nothing
@@ -102,11 +102,11 @@ A rule may also name the text its catch must carry (`expect`): the fuzzer's
 invariant, a smoke's assertion, the test that claims the rule. A gate that
 fails without it failed elsewhere, which is a miss -- the harness has not
 shown that the check claiming the rule is the one that holds it. A suite
-names every test it runs, so the line of a test that did not fail (`PASS [`,
-`SKIP [`) never carries the text: a run that fails in another test, with
+names every test it runs, so the line of a test that did not fail (`pass [`,
+`skip [`) never carries the text: a run that fails in another test, with
 the named one passing, failed elsewhere. And an `expect` that IS a test's
 name (`test_...`, nothing else) is compared whole with the names on the
-suite's `FAIL [` lines, never searched for: `test_pin` is also in the path
+suite's `fail [` lines, never searched for: `test_pin` is also in the path
 of `test_pin.mojo`, which every failure prints, and `test_one` is inside
 `test_one_more`.
 
@@ -122,7 +122,7 @@ Writing a harness
 
 A harness with a loop of its own, not `run`, enters `own_tmpdir` itself.
 An `expect` that names a test works only where the gate's output carries
-the suite's own `FAIL [ t ] name` lines, unprefixed: `MojoRun` of one test
+the suite's own `fail [ t ] name` lines, unprefixed: `MojoRun` of one test
 file. Behind a command that prefixes or recolours them it is always a miss.
 Run from the repository root, as every poe task is.
 
@@ -474,13 +474,13 @@ class Gate:
         raise NotImplementedError
 
 
-# What `mojo run` prints, measured on Mojo 1.1.0 (the module docstring).
+# What `mojo run` prints, measured on Mojo 1.3.0 (the module docstring).
 DIAGNOSTIC = re.compile(r"^.*\.mojo:\d+:\d+: error:.*$", re.M)
 _EXECUTED = re.compile(r"execution exited with a non-zero result|execution crashed")
-_TEST_FAILED = re.compile(r"^[ \t]*FAIL \[[^\]\n]*\][ \t]*(\S+)", re.M)
-# A suite's line for a test that did not fail: `PASS [ 0.001 ] test_one`, or
-# `SKIP [ 0.001 ] test_one` (`TestSuite.skip`, measured the same way).
-_TEST_DID_NOT_FAIL = re.compile(r"^\s*(?:PASS|SKIP) \[[^\]]*\]\s")
+_TEST_FAILED = re.compile(r"^[ \t]*fail \[[^\]\n]*\][ \t]*(\S+)", re.M)
+# A suite's line for a test that did not fail: `pass [ 0.001 ] test_one`, or
+# `skip [ 0.001 ] test_one` (`TestSuite.skip`, measured the same way).
+_TEST_DID_NOT_FAIL = re.compile(r"^\s*(?:pass|skip) \[[^\]]*\]\s")
 # An `expect` that names a test, whole: compared with the failed names.
 _TEST_NAME = re.compile(r"test_\w+")
 _ABORT = re.compile(r"^ABORT: .*$", re.M)
@@ -1036,16 +1036,17 @@ def run(name: str, rules: Sequence[Rule], gates, argv: Sequence[str] = (), *,
 
 # --- selftest ---------------------------------------------------------------
 
-# `mojo run`'s output for each phase, captured from Mojo 1.1.0 on probe files
+# `mojo run`'s output for each phase, captured from Mojo 1.3.0 on probe files
 # (a pass, a failed assert, an unknown name, a failed constraint, an abort,
 # and a test raising an Error whose text starts with `error:`). Paths are
-# shortened, and the driver's Crashpad start-up line and all but one frame
-# of the abort's stack dump are left out; nothing else is edited.
+# shortened and times kept; nothing else is edited. 1.2.0 spelled the
+# suite's verdicts `PASS` and `FAIL`, and exited 1 after a crash: the driver
+# now dies of the program's own signal, which `uv run` reports as 128 + n.
 _MEASURED = {
     "pass": (0, """\
 Running 2 tests for /w/bin/probe/test_pass.mojo
-    PASS [ 0.001 ] test_one
-    PASS [ 0.001 ] test_two
+    pass [ 0.001 ] test_one
+    pass [ 0.001 ] test_two
 --------
 Summary [ 0.001 ] 2 tests run: 2 passed , 0 failed , 0 skipped
 """),
@@ -1053,8 +1054,8 @@ Summary [ 0.001 ] 2 tests run: 2 passed , 0 failed , 0 skipped
 stack trace was not collected. Enable stack trace collection with environment variable `MODULAR_DEBUG=stack-trace-on-error`
 Unhandled exception caught during execution:
 Running 2 tests for /w/bin/probe/test_fail.mojo
-    PASS [ 0.001 ] test_one
-    FAIL [ 0.029 ] test_two
+    pass [ 0.001 ] test_one
+    fail [ 0.029 ] test_two
       At /w/bin/probe/test_fail.mojo:9:17: AssertionError: `left == right` comparison failed:
          left: 2
         right: 3
@@ -1079,17 +1080,16 @@ def main() raises:
     ^
 /w/.venv/bin/mojo: error: failed to run the pass manager
 """),
-    "abort": (1, """\
+    "abort": (133, """\
 ABORT: /w/bin/probe/test_crash.mojo:10:10: boom
-Stack dump without symbol names (ensure you have llvm-symbolizer in your PATH or set the environment var `LLVM_SYMBOLIZER_PATH` to point to it):
-0  libKGENCompilerRTShared.dylib 0x000000011a9d12f0
 /w/.venv/bin/mojo: error: execution crashed
+To get a symbolicated stack trace, compile your program using `mojo build` with debug info enabled (e.g., `-debug-level=line-tables`) and execute it separately.
 """),
     "raised error:": (1, """\
 Unhandled exception caught during execution:
 Running 2 tests for /w/bin/probe/test_raise.mojo
-    PASS [ 0.001 ] test_one
-    FAIL [ 0.001 ] test_two
+    pass [ 0.001 ] test_one
+    fail [ 0.001 ] test_two
       error: a message that looks like a diagnostic
 --------
 Summary [ 0.001 ] 2 tests run: 1 passed , 1 failed , 0 skipped
@@ -1292,23 +1292,23 @@ def _selftest() -> int:
         check(got.get("expect the passing test") == ELSEWHERE,
               "a catch while the test the rule names PASSES: MISSED (failed elsewhere)")
         skipped = Outcome.failed("1 test(s) fail: test_two",
-                                 _MEASURED["assert"][1].replace("PASS [", "SKIP ["))
+                                 _MEASURED["assert"][1].replace("pass [", "skip ["))
         check(verdict(rule("skip", A, "a", "b", expect="test_one"), skipped)[0] == ELSEWHERE
               and verdict(rule("skip", A, "a", "b", expect="test_two"), skipped)[0] == CAUGHT,
               "a skipped test's line is no catch either; the failing one's is")
         longer = Outcome.failed(
             "1 test(s) fail: test_one_more",
-            "Running 2 tests for /w/test_one.mojo\n    PASS [ 0.001 ] test_one\n"
-            "    FAIL [ 0.001 ] test_one_more\n      At /w/test_one.mojo:9:17: no\n")
+            "Running 2 tests for /w/test_one.mojo\n    pass [ 0.001 ] test_one\n"
+            "    fail [ 0.001 ] test_one_more\n      At /w/test_one.mojo:9:17: no\n")
         check(verdict(rule("name", A, "a", "b", expect="test_one"), longer)[0] == ELSEWHERE
               and verdict(rule("name", A, "a", "b", expect="test_one_more"), longer)[0] == CAUGHT,
               "a test's name is compared whole: not caught by a longer name, nor by its file's path")
         check(verdict(rule("text", A, "a", "b", expect="test_one.mojo:9:17: no"), longer)[0] == CAUGHT,
               "text that is not a test's name is still searched for, line by line")
-        prefixed = Outcome.failed("exited 1", "unit:     FAIL [ 0.001 ] test_two\n")
+        prefixed = Outcome.failed("exited 1", "unit:     fail [ 0.001 ] test_two\n")
         check(verdict(rule("name", A, "a", "b", expect="test_two"), prefixed)[0] == ELSEWHERE,
               "a FAIL line in a shape the suite does not print is a miss, never a catch")
-        broken = Outcome.failed("exited 1", "    FAIL [ 0.001 ]\ntest_two\n")
+        broken = Outcome.failed("exited 1", "    fail [ 0.001 ]\ntest_two\n")
         check(verdict(rule("name", A, "a", "b", expect="test_two"), broken)[0] == ELSEWHERE,
               "a name on the line after a FAIL line is not that line's test")
         check(got.get("elsewhere only") == SKIPPED, "another platform's rule: SKIPPED")

@@ -185,6 +185,7 @@ def test_adopted_descriptors_are_close_on_exec_again() raises:
         assert_true(is_cloexec(adopted_share.read_fds[i]), "an adopted accept-share end is inheritable")
         assert_true(is_cloexec(adopted_share.write_fds[i]), "an adopted accept-share end is inheritable")
     _ = adopted_page^
+    _ = share^
 
 
 def test_binding_an_inactive_share_is_harmless() raises:

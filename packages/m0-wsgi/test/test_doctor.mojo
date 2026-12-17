@@ -88,9 +88,9 @@ def test_failure_after_a_pass_still_wins() raises:
 def test_render_carries_version_and_verdict() raises:
     var r = _report()
     var out = r.render()
-    assert_true(out.find('"m0serve":"9.9.9"') >= 0, out)
-    assert_true(out.find('"ok":true') >= 0, out)
-    assert_true(out.find('"exit":0') >= 0, out)
+    assert_true('"m0serve":"9.9.9"' in out, out)
+    assert_true('"ok":true' in out, out)
+    assert_true('"exit":0' in out, out)
 
 
 def test_render_groups_facts_by_group() raises:
@@ -101,9 +101,9 @@ def test_render_groups_facts_by_group() raises:
     r.add_fact(String("build"), String("arch"), String("aarch64"))
     var out = r.render()
     assert_true(
-        out.find('"build":{"os":"linux","arch":"aarch64"}') >= 0, out
+        '"build":{"os":"linux","arch":"aarch64"}' in out, out
     )
-    assert_true(out.find('"python":{"version":"3.13.7"}') >= 0, out)
+    assert_true('"python":{"version":"3.13.7"}' in out, out)
 
 
 def test_numbers_and_bools_are_not_quoted() raises:
@@ -114,9 +114,9 @@ def test_numbers_and_bools_are_not_quoted() raises:
     r.add_bool(String("topology"), String("asgi_executor"), True)
     r.add_bool(String("topology"), String("resolved"), False)
     var out = r.render()
-    assert_true(out.find('"workers":4') >= 0, out)
-    assert_true(out.find('"asgi_executor":true') >= 0, out)
-    assert_true(out.find('"resolved":false') >= 0, out)
+    assert_true('"workers":4' in out, out)
+    assert_true('"asgi_executor":true' in out, out)
+    assert_true('"resolved":false' in out, out)
 
 
 def test_raw_values_pass_through_unescaped() raises:
@@ -124,7 +124,7 @@ def test_raw_values_pass_through_unescaped() raises:
     var r = _report()
     r.add_raw(String("server"), String("static"), String('[{"prefix":"/s"}]'))
     var out = r.render()
-    assert_true(out.find('"static":[{"prefix":"/s"}]') >= 0, out)
+    assert_true('"static":[{"prefix":"/s"}]' in out, out)
 
 
 def test_failed_checks_carry_fix_and_code() raises:
@@ -136,10 +136,10 @@ def test_failed_checks_carry_fix_and_code() raises:
         EXIT_STARTUP,
     )
     var out = r.render()
-    assert_true(out.find('"name":"application"') >= 0, out)
-    assert_true(out.find('"ok":false') >= 0, out)
-    assert_true(out.find('"fix":"check --app-dir"') >= 0, out)
-    assert_true(out.find('"exit":1') >= 0, out)
+    assert_true('"name":"application"' in out, out)
+    assert_true('"ok":false' in out, out)
+    assert_true('"fix":"check --app-dir"' in out, out)
+    assert_true('"exit":1' in out, out)
 
 
 def test_passing_checks_omit_fix_and_code() raises:
@@ -148,8 +148,8 @@ def test_passing_checks_omit_fix_and_code() raises:
     var r = _report()
     r.pass_check(String("app-dir"), String("exists"))
     var out = r.render()
-    assert_true(out.find('"name":"app-dir"') >= 0, out)
-    assert_true(out.find('"fix"') < 0, out)
+    assert_true('"name":"app-dir"' in out, out)
+    assert_true('"fix"' not in out, out)
 
 
 def test_detail_text_is_json_escaped() raises:
@@ -164,8 +164,8 @@ def test_detail_text_is_json_escaped() raises:
         EXIT_STARTUP,
     )
     var out = r.render()
-    assert_true(out.find('\\"nope\\"') >= 0, out)
-    assert_true(out.find("\\\\") >= 0, out)
+    assert_true('\\"nope\\"' in out, out)
+    assert_true("\\\\" in out, out)
 
 
 def test_report_is_copyable_and_movable() raises:

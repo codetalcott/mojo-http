@@ -108,7 +108,7 @@ def _process_failures_scenario():
         try:
             _ = waitpid_blocking(-1)
         except e:
-            raised = String(e).find("waitpid: ") >= 0
+            raised = "waitpid: " in String(e)
         if not raised:
             wrong |= 2
         # A child that has not exited: the poller answers (0, 0).
@@ -137,7 +137,7 @@ def _process_failures_scenario():
                         process_exit(0)
                     _ = waitpid_blocking(grandchild)
                 except e:
-                    refused = String(e).find("fork: ") >= 0
+                    refused = "fork: " in String(e)
                 if not refused:
                     wrong |= 32
         process_exit(wrong)
@@ -226,7 +226,7 @@ def _pipe_at_the_descriptor_limit_scenario():
         _ = create_shutdown_pipe()
         process_exit(1)
     except e:
-        process_exit(0 if String(e).find("pipe: ") >= 0 else 3)
+        process_exit(0 if "pipe: " in String(e) else 3)
 
 
 def test_a_shutdown_pipe_past_the_descriptor_limit_is_refused() raises:

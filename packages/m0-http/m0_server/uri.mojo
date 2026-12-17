@@ -122,10 +122,10 @@ def scheme_separator(uri: StringSpan) -> Int:
     / "." )`, which cannot contain `/`, `?` or `#` — testing the character
     set is therefore both the specified rule and the fix.
     """
-    var sep = uri.find("://")
-    if sep <= 0:
-        # -1: no separator. 0: an empty scheme, which is not a scheme.
+    guard case .some(sep) = uri.find("://") else:
         return -1
+    if sep == 0:
+        return -1  # an empty scheme is not a scheme
     var bytes = uri.as_bytes()
     for i in range(sep):
         var c = bytes[i]

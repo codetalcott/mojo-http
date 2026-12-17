@@ -32,6 +32,7 @@ This module imports nothing of the loop's state, so `state.mojo` can hold
 a `LoopTls` without a cycle.
 """
 
+from m0_server.c.fd import Fd
 from m0_server.c.openssl import (
     OpenSslFns,
     SSL_ERROR_SSL,
@@ -237,18 +238,19 @@ struct LoopTls(Movable):
         the peer's end (close_notify, or a FIN: unexpected EOFs are
         ignored, as a socket's are)."""
         var ssl = self.ssl[slot]
-        ref lib = self.lib.value()
-        lib.clear_errors()
+        # The library is asked for at each use: a `ref` to it does not
+        # outlive a call that takes `mut self`, and this method makes two.
+        self.lib.value().clear_errors()
         var got = 0
         while got < n:
-            var r = lib.read(ssl, ptr + got, n - got)
+            var r = self.lib.value().read(ssl, ptr + got, n - got)
             if r > 0:
                 # Application data: the handshake is done, whichever branch
                 # this read returns from.
                 self._note_handshake(slot)
                 got += r
                 continue
-            var err = lib.get_error(ssl, r)
+            var err = self.lib.value().get_error(ssl, r)
             if err == SSL_ERROR_WANT_READ or err == SSL_ERROR_WANT_WRITE:
                 self.more[slot] = False
                 if got > 0:
@@ -266,16 +268,16 @@ struct LoopTls(Movable):
             var e = get_errno()
             if (
                 err == SSL_ERROR_SSL and got == 0 and not self.handshook[slot]
-                and lib.first_error_is(ERR_LIB_SSL, SSL_R_HTTP_REQUEST)
+                and self.lib.value().first_error_is(ERR_LIB_SSL, SSL_R_HTTP_REQUEST)
             ):
                 self._answer_plain(slot)
-            lib.clear_errors()
+            self.lib.value().clear_errors()
             self.more[slot] = False
             if got > 0:
                 return UInt(got)
             raise SysError("SSL_read", e if e != ErrNo(0) else ErrNo.ECONNRESET)
         self._note_handshake(slot)
-        if lib.has_pending(ssl):
+        if self.lib.value().has_pending(ssl):
             self._owe(slot)
         else:
             self.more[slot] = False
@@ -325,8 +327,8 @@ struct LoopTls(Movable):
         self.plain_requests += 1
         try:
             _ = send(
-                RawFileDescriptor(c_int(fd_val)),
-                StringSlice(PLAIN_HTTP_ON_TLS_PORT).as_bytes(),
+                Fd(c_int(fd_val)),
+                StringSpan(PLAIN_HTTP_ON_TLS_PORT).as_bytes(),
                 0,
             )
         except:
@@ -352,7 +354,7 @@ def conn_recv[
     """The loop's `recv(fd, buffer, 0)`, through the slot's `SSL` when TLS
     is on."""
     if tls.ssl[slot] == 0:
-        return recv(RawFileDescriptor(c_int(fd_val)), buffer, 0)
+        return recv(Fd(c_int(fd_val)), buffer, 0)
     return tls.read(slot, Int(buffer.unsafe_ptr()), len(buffer))
 
 
@@ -363,7 +365,7 @@ def conn_send[
     """The loop's `send(fd, buffer, 0)`, through the slot's `SSL` when TLS
     is on."""
     if tls.ssl[slot] == 0:
-        return send(RawFileDescriptor(c_int(fd_val)), buffer, 0)
+        return send(Fd(c_int(fd_val)), buffer, 0)
     return tls.write(slot, Int(buffer.unsafe_ptr()), len(buffer))
 
 
@@ -375,7 +377,7 @@ def conn_peek_ended(tls: LoopTls, slot: Int, fd_val: Int) -> Bool:
     var one = Array[UInt8, 1](fill=0)
     var n: UInt
     try:
-        n = recv(RawFileDescriptor(c_int(fd_val)), Span(one), MSG_PEEK)
+        n = recv(Fd(c_int(fd_val)), Span(one), MSG_PEEK)
     except:
         return True
     return n == 0

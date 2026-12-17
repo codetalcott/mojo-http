@@ -16,6 +16,7 @@ the room it leaves (`ws_message_room`) stay in `offload.mojo`, where
 from std.ffi import ErrNo, c_int, external_call
 from std.time import perf_counter_ns, sleep
 
+from m0_server.c.fd import Fd
 from m0_server.c.socket import send
 
 
@@ -149,7 +150,7 @@ def stop_deadline(timeout_ns: Int) -> Int:
     join: `timeout_ns` from now, or no deadline at all for a negative
     one, whose join is unbounded too."""
     if timeout_ns < 0:
-        return Int.MAX
+        return Int.max
     return perf_counter_ns() + timeout_ns
 
 
@@ -174,7 +175,7 @@ def _offer_until(fd: Int, datagram: List[UInt8], deadline_ns: Int) -> Bool:
     never the loop's."""
     while True:
         try:
-            _ = send(RawFileDescriptor(c_int(fd)), Span(datagram), 0)
+            _ = send(Fd(c_int(fd)), Span(datagram), 0)
             return True
         except e:
             if not (

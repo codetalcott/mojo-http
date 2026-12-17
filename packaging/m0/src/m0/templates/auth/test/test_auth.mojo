@@ -80,7 +80,7 @@ def _signed_in(mut items: Items) raises -> Tuple[String, String]:
     )
     assert_equal(resp.status_code, 303)
     var line = resp.cookies.raw[0]
-    var pair = String(unsafe_from_utf8=line.as_bytes()[: line.find(";")])
+    var pair = String(unsafe_from_utf8=line.as_bytes()[: line.find(";")[]])
     var session = items.login.session_of(_req("GET", "/items", cookie=pair))
     assert_true(session.ok, session.reason)
     return (pair, session.csrf)

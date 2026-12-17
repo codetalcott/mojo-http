@@ -669,8 +669,7 @@ def parse_app_spec(spec: String) raises -> Tuple[String, String]:
     a message that names none of this.
     """
     var text = String(spec.strip())
-    var colon = text.find(":")
-    if colon < 0:
+    guard case .some(colon) = text.find(":") else:
         if text.byte_length() == 0:
             raise Error("missing MODULE[:ATTR]")
         return (text^, String(DEFAULT_ATTRIBUTE))
@@ -709,7 +708,7 @@ def parse_size(text: String) raises -> Int:
         # Refused before it is multiplied: `17179869184g` is 2^64, which
         # wrapped to 0 (every body a 413), and `9999999999g` to a negative
         # that left the default standing with nothing said (review W6).
-        if count > Int.MAX // multiplier:
+        if count > Int.max // multiplier:
             raise Error("too large")
         return count * multiplier
     except:
@@ -845,8 +844,7 @@ def parse_static_header(
                 "--static-header must not contain a control character"
                 " (CR, LF, NUL ...)"
             )
-    var colon = text.find(":")
-    if colon < 0:
+    guard case .some(colon) = text.find(":") else:
         raise Error(
             "--static-header expects 'Name: value', got '" + text + "'"
         )
@@ -917,7 +915,7 @@ def _check_int_env(mut ignored: List[String], name: String, used: Int):
     var raw = getenv(name, "")
     if raw.byte_length() == 0 or parse_env_int(raw):
         return
-    var wanted = String("a whole number up to ", Int.MAX)
+    var wanted = String("a whole number up to ", Int.max)
     for b in raw.as_bytes():
         if b < UInt8(ord("0")) or b > UInt8(ord("9")):
             wanted = String("a whole number")
@@ -1744,8 +1742,7 @@ def _apply(mut opts: ServeOptions, name: String, value: String) raises:
         opts.app_dir = value
     elif name == "--static":
         # PREFIX=DIR, split on the FIRST '=': a directory may contain one.
-        var eq = value.find("=")
-        if eq < 0:
+        guard case .some(eq) = value.find("=") else:
             raise Error("--static expects PREFIX=DIR, got '" + value + "'")
         var prefix = String(unsafe_from_utf8=value.as_bytes()[:eq])
         var directory = String(unsafe_from_utf8=value.as_bytes()[eq + 1 :])
@@ -1758,8 +1755,7 @@ def _apply(mut opts: ServeOptions, name: String, value: String) raises:
     elif name == "--mount":
         # PREFIX=SPEC, split on the FIRST '=': a spec never contains one, but
         # splitting last would make a typo'd prefix silently become the spec.
-        var meq = value.find("=")
-        if meq < 0:
+        guard case .some(meq) = value.find("=") else:
             raise Error("--mount expects PREFIX=MODULE[:ATTR], got '" + value + "'")
         var raw = String(unsafe_from_utf8=value.as_bytes()[:meq])
         var spec = String(unsafe_from_utf8=value.as_bytes()[meq + 1 :])
@@ -1795,7 +1791,7 @@ def _apply(mut opts: ServeOptions, name: String, value: String) raises:
             opts.hold_mounts.append(len(opts.mount_prefixes) - 1)
             opts.mount_explicit.append(True)
         else:
-            opts.mount_explicit.append(spec.find(":") >= 0)
+            opts.mount_explicit.append(":" in spec)
     elif name == "--ws-origin":
         if not opts.ws_origins_from_flag:
             opts.ws_origins = List[String]()
@@ -1924,7 +1920,7 @@ def parse_args(args: List[String], seed: ServeOptions) raises -> ServeOptions:
             var pair = parse_app_spec(arg)
             opts.module = pair[0]
             opts.attribute = pair[1]
-            opts.attribute_explicit = arg.find(":") >= 0
+            opts.attribute_explicit = ":" in arg
             have_module = True
         i += 1
 

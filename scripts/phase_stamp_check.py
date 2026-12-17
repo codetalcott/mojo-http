@@ -78,6 +78,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 
 # Probes that are excused, and why. Each is a finding, not an oversight.
 EXCUSED = {
+    "scripts/loader_scope_probe.py":
+        "asks one question and judges nothing: `--names` prints a list, and "
+        "`leaked()` runs inside the application smoke-wheel serves, from a "
+        "copy with no probelib beside it. It opens no connection and has no "
+        "phase to name; the smoke makes every assertion and names each",
     "scripts/hybrid_isolation.py":
         "already carries the pattern in a better form: `timed(path, timeout, "
         "what)` takes the phase as an ARGUMENT and prints it in the failure, "

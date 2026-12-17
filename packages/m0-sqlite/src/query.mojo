@@ -23,7 +23,7 @@ from std.memory import ArcPointer
 from std.reflection import reflect
 
 from .conn import Connection
-from .ffi import SQLITE_NULL, SQLITE_TEXT, c_string, cstr_len, cstr_to_string, CharPtr
+from .ffi import SQLITE_NULL, SQLITE_TEXT, c_string, c_text
 from .lib import as_cstr
 from .stmt import Statement
 
@@ -253,8 +253,7 @@ def _parameter_name(q: Statement, p: Int) -> String:
     var at = q._lib.bind_parameter_name(q._handle, p)
     if at == 0:
         return "?"
-    var c = CharPtr(unsafe_from_address=at)
-    return cstr_to_string(c, cstr_len(c))
+    return c_text(at)
 
 
 def _wrong_args[*Args: AnyType](q: Statement) -> String:

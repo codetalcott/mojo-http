@@ -15,14 +15,12 @@ from std.memory import ArcPointer, Pointer, unsafe_memcpy
 
 from .vtab import KIND_INT, KIND_FLOAT, _bind_spec
 from .ffi import (
-    CharPtr,
     SQLITE_OK,
     SQLITE_ROW,
     SQLITE_DONE,
     SQLITE_TRANSIENT,
     SQLITE_NULL,
     cstr_to_string,
-    cstr_len,
     describe,
     check_c_int_length,
 )
@@ -182,7 +180,7 @@ struct Statement(Movable):
         SQLITE_NULL — so a typo'd index is indistinguishable from a stored
         NULL, which is the one distinction `is_null` exists to make.
         `sqlite3_column_name` answers NULL outright, which used to be a
-        segfault inside `cstr_len`.
+        segfault in the scan for its end.
 
         The count is re-read per call rather than cached on the statement.
         `sqlite3_prepare_v2` silently re-prepares after a schema change, so a
@@ -255,11 +253,9 @@ struct Statement(Movable):
         TEXT column too, handing the UTF-8 bytes into a reused buffer.
         """
         self._check_column(index)
-        var p = self._lib.column_text(self._handle, index)
-        var n = self._lib.column_bytes(self._handle, index)
-        if n <= 0:
+        guard case .some(p) = self._lib.column_text(self._handle, index) else:
             return String("")
-        return cstr_to_string(p, n)
+        return cstr_to_string(p, self._lib.column_bytes(self._handle, index))
 
     def column_blob(self, index: Int) raises -> List[UInt8]:
         """Read as raw bytes. Returns an empty list for NULL — see `is_null`.
@@ -274,10 +270,9 @@ struct Statement(Movable):
         describe that format rather than the one stored.
         """
         self._check_column(index)
-        var p = self._lib.column_blob(self._handle, index)
-        var n = self._lib.column_bytes(self._handle, index)
-        if n <= 0:
+        guard case .some(p) = self._lib.column_blob(self._handle, index) else:
             return List[UInt8]()
+        var n = self._lib.column_bytes(self._handle, index)
         var out = List[UInt8](unsafe_uninit_length=n)
         unsafe_memcpy(dest=out.unsafe_ptr(), src=p, count=n)
         return out^
@@ -311,11 +306,10 @@ struct Statement(Movable):
         # Pointer before length, as in `column_blob` — SQLite documents that
         # order, because fetching the pointer is what forces the value into the
         # requested format.
-        var p = self._lib.column_blob(self._handle, index)
-        var n = self._lib.column_bytes(self._handle, index)
-        if n <= 0:
+        guard case .some(p) = self._lib.column_blob(self._handle, index) else:
             buf.resize(0, 0)
             return 0
+        var n = self._lib.column_bytes(self._handle, index)
         # Uninitialized: every byte is overwritten by the memcpy below, so a
         # zero-fill of the grown tail would be written twice. This method
         # exists to avoid per-row work; that includes its own.
@@ -338,8 +332,7 @@ struct Statement(Movable):
                 "column_name(" + String(index) + ") on a finalized statement"
             )
         self._check_column(index)
-        var p = self._lib.column_name(self._handle, index)
-        return cstr_to_string(p, cstr_len(p))
+        return self._lib.column_name(self._handle, index)
 
     # --- Bulk read-out (SoA) ----------------------------------------------
     #

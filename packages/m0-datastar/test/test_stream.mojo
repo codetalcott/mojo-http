@@ -52,8 +52,8 @@ def test_frames_are_not_double_framed() raises:
     _ = s.patch_signals("/events", '{"count":1}')
     var out = _text(s.drain(0))
     assert_true(out.startswith("event: datastar-patch-signals\n"))
-    assert_false(out.find("data: event:") >= 0)
-    assert_false(out.find("data: data:") >= 0)
+    assert_false("data: event:" in out)
+    assert_false("data: data:" in out)
     assert_true(out.endswith("\n\n"))
 
 
@@ -67,10 +67,7 @@ def test_datastar_field_order_survives() raises:
     _ = s.open(_get("/e"), "/e")
     _ = s.patch_signals("/e", "{}")
     var out = _text(s.drain(0))
-    var ev = out.find("event:")
-    var idx = out.find("id:")
-    assert_true(ev >= 0 and idx >= 0)
-    assert_true(ev < idx)
+    assert_true(out.find("event:")[] < out.find("id:")[])
 
 
 # --- Lifecycle ---------------------------------------------------------------
@@ -131,7 +128,7 @@ def test_ids_appear_in_the_frames() raises:
     var s = DatastarStream(4)
     _ = s.open(_get("/e"), "/e")
     _ = s.patch_signals("/e", "{}")
-    assert_true(_text(s.drain(0)).find("id: 1\n") >= 0)
+    assert_true("id: 1\n" in _text(s.drain(0)))
 
 
 def test_patch_elements_carries_selector_and_mode() raises:
@@ -140,8 +137,8 @@ def test_patch_elements_carries_selector_and_mode() raises:
     _ = s.open(_get("/e"), "/e")
     _ = s.patch_elements("/e", "<li>x</li>", selector="#list", mode="append")
     var out = _text(s.drain(0))
-    assert_true(out.find("data: selector #list") >= 0)
-    assert_true(out.find("data: mode append") >= 0)
+    assert_true("data: selector #list" in out)
+    assert_true("data: mode append" in out)
 
 
 def test_broadcast_is_url_scoped() raises:
@@ -163,8 +160,8 @@ def test_redirect_carries_an_event_id() raises:
     _ = s.open(_get("/e"), "/e")
     _ = s.redirect_to("/e", "/next")
     var out = _text(s.drain(0))
-    assert_true(out.find("id: 1\n") >= 0)
-    assert_true(out.find("window.location") >= 0)
+    assert_true("id: 1\n" in out)
+    assert_true("window.location" in out)
 
 
 def test_a_refused_redirect_reaches_no_subscriber() raises:
@@ -184,7 +181,7 @@ def test_a_refused_redirect_reaches_no_subscriber() raises:
     assert_equal(len(s.drain(0)), 0)
     # The id each refusal took is skipped, as for any frame that raises.
     _ = s.redirect_to("/e", "/next")
-    assert_true(_text(s.drain(0)).find("window.location = \"/next\"") >= 0)
+    assert_true("window.location = \"/next\"" in _text(s.drain(0)))
 
 
 def test_send_frame_is_verbatim() raises:
@@ -220,9 +217,9 @@ def test_reconnect_replays_missed_frames() raises:
     s.closed(0)
     _ = s.open(_reconnect("/e", "1"), "/e")
     var out = _text(s.drain(0))
-    assert_false(out.find('{"a":1}') >= 0)
-    assert_true(out.find('{"b":2}') >= 0)
-    assert_true(out.find('{"c":3}') >= 0)
+    assert_false('{"a":1}' in out)
+    assert_true('{"b":2}' in out)
+    assert_true('{"c":3}' in out)
 
 
 def test_a_reconnect_reads_its_id_as_the_held_streams_do() raises:
@@ -241,14 +238,14 @@ def test_a_reconnect_reads_its_id_as_the_held_streams_do() raises:
     s.closed(0)
     _ = s.open(_reconnect("/e", " 1 "), "/e")
     var out = _text(s.drain(0))
-    assert_false(out.find('{"a":1}') >= 0, "the id was read as 0")
-    assert_true(out.find('{"b":2}') >= 0)
+    assert_false('{"a":1}' in out, "the id was read as 0")
+    assert_true('{"b":2}' in out)
     s.closed(0)
     for bad in ["x1", "1234567890123456789", "-1"]:
         _ = s.open(_reconnect("/e", bad), "/e")
         var all = _text(s.drain(0))
-        assert_true(all.find('{"a":1}') >= 0, bad)
-        assert_true(all.find('{"b":2}') >= 0, bad)
+        assert_true('{"a":1}' in all, bad)
+        assert_true('{"b":2}' in all, bad)
         s.closed(0)
 
 
@@ -272,11 +269,11 @@ def test_replayed_frame_is_not_redelivered_live() raises:
     s.closed(0)
     _ = s.open(_reconnect("/e", "0"), "/e")
     var replayed = _text(s.drain(0))
-    assert_true(replayed.find('{"a":1}') >= 0)
+    assert_true('{"a":1}' in replayed)
     _ = s.patch_signals("/e", '{"b":2}')
     var live = _text(s.drain(0))
-    assert_false(live.find('{"a":1}') >= 0)
-    assert_true(live.find('{"b":2}') >= 0)
+    assert_false('{"a":1}' in live)
+    assert_true('{"b":2}' in live)
 
 
 def test_replay_is_url_scoped() raises:
@@ -294,8 +291,8 @@ def test_replay_is_url_scoped() raises:
     s.closed(0)
     _ = s.open(_reconnect("/a", "0"), "/a")
     var out = _text(s.drain(0))
-    assert_true(out.find('{"a":1}') >= 0)
-    assert_false(out.find('{"b":1}') >= 0)
+    assert_true('{"a":1}' in out)
+    assert_false('{"b":1}' in out)
 
 
 def test_id_ahead_of_counter_is_clamped() raises:
@@ -309,7 +306,7 @@ def test_id_ahead_of_counter_is_clamped() raises:
     # Its history is not this process's: a gap, resynced by the view.
     assert_false(s.caught_up(0))
     _ = s.patch_signals("/e", '{"live":1}')
-    assert_true(_text(s.drain(0)).find('{"live":1}') >= 0)
+    assert_true('{"live":1}' in _text(s.drain(0)))
 
 
 def test_malformed_last_event_id_replays_all() raises:
@@ -320,7 +317,7 @@ def test_malformed_last_event_id_replays_all() raises:
     _ = s.drain(0)
     s.closed(0)
     _ = s.open(_reconnect("/e", "not-a-number"), "/e")
-    assert_true(_text(s.drain(0)).find('{"a":1}') >= 0)
+    assert_true('{"a":1}' in _text(s.drain(0)))
 
 
 def test_restore_seeds_the_journal_and_counter() raises:
@@ -335,8 +332,8 @@ def test_restore_seeds_the_journal_and_counter() raises:
     s.restore("/e", 2, List[UInt8](String("event: two\n\n").as_bytes()))
     _ = s.open(_reconnect("/e", "1"), "/e")
     var out = _text(s.drain(0))
-    assert_false(out.find("event: one") >= 0)
-    assert_true(out.find("event: two") >= 0)
+    assert_false("event: one" in out)
+    assert_true("event: two" in out)
     assert_equal(s.patch_signals("/e", "{}"), 3)
 
 
@@ -357,9 +354,9 @@ def test_journal_evicts_beyond_cap() raises:
     _ = s.open(_reconnect("/e", "1"), "/e")
     var out = _text(s.drain(0))
     assert_true(s.caught_up(0))
-    assert_false(out.find('{"a":1}') >= 0)
-    assert_true(out.find('{"b":2}') >= 0)
-    assert_true(out.find('{"c":3}') >= 0)
+    assert_false('{"a":1}' in out)
+    assert_true('{"b":2}' in out)
+    assert_true('{"c":3}' in out)
     s.closed(0)
     _ = s.open(_reconnect("/e", "0"), "/e")
     assert_equal(len(s.drain(0)), 0)
@@ -413,12 +410,12 @@ def test_a_replay_larger_than_the_outbox_is_not_served_in_part() raises:
     assert_false(s.caught_up(0))
     assert_true(s.send_to(0, patch_elements('<ul id="l">now</ul>')))
     var resync = _text(s.drain(0))
-    assert_true(resync.find("now") >= 0)
-    assert_false(resync.find("id: ") >= 0)
+    assert_true("now" in resync)
+    assert_false("id: " in resync)
     _ = s.patch_elements("/e", '<ul id="l">live</ul>')
     var live = _text(s.drain(0))
-    assert_true(live.find("id: 31\n") >= 0)
-    assert_true(live.find("live") >= 0)
+    assert_true("id: 31\n" in live)
+    assert_true("live" in live)
 
 
 def test_a_reconnect_the_journal_covers_is_caught_up() raises:
@@ -432,7 +429,7 @@ def test_a_reconnect_the_journal_covers_is_caught_up() raises:
     s.closed(0)
     _ = s.open(_reconnect("/e", "1"), "/e")
     assert_true(s.caught_up(0))
-    assert_true(_text(s.drain(0)).find('{"b":2}') >= 0)
+    assert_true('{"b":2}' in _text(s.drain(0)))
 
 
 def test_restored_history_begins_at_its_first_frame() raises:
@@ -442,7 +439,7 @@ def test_restored_history_begins_at_its_first_frame() raises:
     s.restore("/e", 42, List[UInt8](String("event: two\nid: 42\n\n").as_bytes()))
     _ = s.open(_reconnect("/e", "40"), "/e")
     assert_true(s.caught_up(0))
-    assert_true(_text(s.drain(0)).find("event: one") >= 0)
+    assert_true("event: one" in _text(s.drain(0)))
     s.closed(0)
     _ = s.open(_reconnect("/e", "30"), "/e")
     assert_false(s.caught_up(0))
@@ -517,9 +514,9 @@ def test_state_stream_sends_the_newest_frame_at_open() raises:
         plain.deliver_peer("/e", i, _frame(String("s", i), i))
     _ = s.open(_get("/e"), "/e")
     var out = _text(s.drain(0))
-    assert_true(out.find('"s3"') >= 0)
-    assert_false(out.find('"s1"') >= 0)
-    assert_false(out.find('"s2"') >= 0)
+    assert_true('"s3"' in out)
+    assert_false('"s1"' in out)
+    assert_false('"s2"' in out)
     assert_equal(out.count("event: "), 1)
 
     _ = plain.open(_get("/e"), "/e")
@@ -527,7 +524,7 @@ def test_state_stream_sends_the_newest_frame_at_open() raises:
 
     # Then the live feed, from the next frame on.
     s.deliver_peer("/e", 4, _frame("s4", 4))
-    assert_true(_text(s.drain(0)).find('"s4"') >= 0)
+    assert_true('"s4"' in _text(s.drain(0)))
 
 
 def test_state_stream_ignores_the_presented_id() raises:
@@ -547,7 +544,7 @@ def test_state_stream_ignores_the_presented_id() raises:
     for presented in [String("1"), String("3"), String("5000"), String("junk")]:
         _ = s.open(_reconnect("/e", presented), "/e")
         var out = _text(s.drain(0))
-        assert_true(out.find('"s3"') >= 0)
+        assert_true('"s3"' in out)
         assert_equal(out.count("event: "), 1)
         s.closed(0)
 
@@ -566,8 +563,8 @@ def test_state_stream_keeps_the_newest_by_id() raises:
     s.deliver_peer("/e", 2, _frame("s2", 2))
     _ = s.open(_get("/e"), "/e")
     var out = _text(s.drain(0))
-    assert_true(out.find('"s3"') >= 0)
-    assert_false(out.find('"s2"') >= 0)
+    assert_true('"s3"' in out)
+    assert_false('"s2"' in out)
     s.deliver_peer("/e", 1, _frame("s1", 1))
     assert_equal(len(s.drain(0)), 0)
 
@@ -576,9 +573,9 @@ def test_state_stream_keeps_the_newest_by_id() raises:
     r.slot_id = 1
     _ = s.open(r, "/other")
     var other = _text(s.drain(1))
-    assert_true(other.find('{"o":1}') >= 0)
-    assert_true(other.find(String("id: ", eid)) >= 0)
-    assert_false(other.find('"s3"') >= 0)
+    assert_true('{"o":1}' in other)
+    assert_true(String("id: ", eid) in other)
+    assert_false('"s3"' in other)
 
 
 def test_state_stream_never_replays_the_journal() raises:
@@ -588,11 +585,11 @@ def test_state_stream_never_replays_the_journal() raises:
     _ = s.patch_signals("/e", '{"b":2}')
     _ = s.open(_reconnect("/e", "0"), "/e")
     var out = _text(s.drain(0))
-    assert_false(out.find('{"a":1}') >= 0)
-    assert_true(out.find('{"b":2}') >= 0)
+    assert_false('{"a":1}' in out)
+    assert_true('{"b":2}' in out)
     assert_equal(out.count("event: "), 1)
     # The journal still recorded both, for `frame_for`.
-    assert_true(_text(s.frame_for(1)).find('{"a":1}') >= 0)
+    assert_true('{"a":1}' in _text(s.frame_for(1)))
 
 
 def test_state_stream_catches_a_drained_subscriber_up() raises:
@@ -620,13 +617,13 @@ def test_state_stream_catches_a_drained_subscriber_up() raises:
 
     var first = _text(s.drain(0))
     assert_equal(first.count("event: "), 3)
-    assert_true(first.find("frame3<") >= 0)
-    assert_false(first.find("frame4<") >= 0)
+    assert_true("frame3<" in first)
+    assert_false("frame4<" in first)
 
     var second = _text(s.drain(0))
     assert_equal(second.count("event: "), 1)
-    assert_true(second.find("frame4<") >= 0)
-    assert_true(second.find("id: 4\n") >= 0)
+    assert_true("frame4<" in second)
+    assert_true("id: 4\n" in second)
 
     assert_equal(len(s.drain(0)), 0)
     assert_equal(len(s.drain(1)), 0)
@@ -706,8 +703,8 @@ def test_bus_broadcast_reaches_the_peer_worker() raises:
     assert_equal(len(arrived), 1)
     b.deliver_peer(arrived[0].url, arrived[0].event_id, arrived[0].frame)
     var out = _text(b.drain(0))
-    assert_true(out.find('{"x":1}') >= 0)
-    assert_true(out.find("id: 1\n") >= 0)
+    assert_true('{"x":1}' in out)
+    assert_true("id: 1\n" in out)
 
 
 def test_shared_ids_never_collide_across_workers() raises:
@@ -732,8 +729,8 @@ def test_peer_frames_are_replayable() raises:
     b.deliver_peer("/e", 2, List[UInt8](String("event: two\nid: 2\n\n").as_bytes()))
     _ = b.open(_reconnect("/e", "1"), "/e")
     var out = _text(b.drain(0))
-    assert_false(out.find("event: one") >= 0)
-    assert_true(out.find("event: two") >= 0)
+    assert_false("event: one" in out)
+    assert_true("event: two" in out)
 
 
 def test_out_of_order_peer_frame_still_replays() raises:
@@ -744,9 +741,9 @@ def test_out_of_order_peer_frame_still_replays() raises:
     b.deliver_peer("/e", 2, List[UInt8](String("event: two\n\n").as_bytes()))
     _ = b.open(_reconnect("/e", "1"), "/e")
     var out = _text(b.drain(0))
-    assert_true(out.find("event: two") >= 0)
-    assert_true(out.find("event: three") >= 0)
-    assert_true(out.find("event: two") < out.find("event: three"))
+    assert_true("event: two" in out)
+    assert_true("event: three" in out)
+    assert_true(out.find("event: two")[] < out.find("event: three")[])
 
 
 def test_unbussed_stream_publishes_nothing() raises:
@@ -850,7 +847,7 @@ def test_execute_script_passes_its_options_through() raises:
     var attrs = List[String]()
     attrs.append('type="module"')
     _ = s.execute_script("/e", "go()", auto_remove=False, attributes=attrs)
-    assert_true(_text(s.drain(0)).find('<script type="module">go()</script>') >= 0)
+    assert_true('<script type="module">go()</script>' in _text(s.drain(0)))
 
 
 def test_a_catch_up_names_its_slot_for_the_next_drain() raises:
@@ -873,7 +870,7 @@ def test_a_catch_up_names_its_slot_for_the_next_drain() raises:
     s.take_ready(got)
     assert_equal(got, [0], "the catch-up did not name its slot")
     got.clear()
-    assert_true(_text(s.drain(0)).find("frame4<") >= 0)
+    assert_true("frame4<" in _text(s.drain(0)))
     s.take_ready(got)
     assert_equal(len(got), 0, "a slot standing at the newest was named")
 

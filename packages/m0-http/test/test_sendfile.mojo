@@ -18,6 +18,7 @@ for real.
 from std.ffi import c_int, c_size_t, c_uchar, external_call, get_errno
 from std.testing import assert_equal, assert_true, TestSuite
 
+from m0_server.c.fd import Fd
 from m0_server.c.sendfile import SendFileResult, send_file
 from m0_server.c.socket import close, recv
 from m0_server.io.bytes import Bytes
@@ -58,13 +59,13 @@ def _write_temp(path: String, contents: String) raises:
 
 def _recv_into(fd: Int, mut buf: Bytes, n: Int) raises -> Int:
     return Int(
-        recv(RawFileDescriptor(c_int(fd)), Span(buf)[:n], c_int(0))
+        recv(Fd(c_int(fd)), Span(buf)[:n], c_int(0))
     )
 
 
 def _close_fd(fd: Int):
     try:
-        close(RawFileDescriptor(c_int(fd)))
+        close(Fd(c_int(fd)))
     except:
         pass
 
@@ -100,9 +101,9 @@ def test_sends_whole_small_file() raises:
     var send_fd = pair[1]
 
     var fd = open(path, "r")
-    var in_fd = Int(fd._get_raw_fd())
+    var in_fd = Int(fd._get_raw_fd()._raw())
     var r = send_file(send_fd, in_fd, 0, body.byte_length())
-    fd.close()
+    fd^.close()
 
     assert_true(not r.failed())
     assert_equal(r.sent, body.byte_length())
@@ -131,9 +132,9 @@ def test_offset_skips_the_prefix() raises:
     var send_fd = pair[1]
 
     var fd = open(path, "r")
-    var in_fd = Int(fd._get_raw_fd())
+    var in_fd = Int(fd._get_raw_fd()._raw())
     var r = send_file(send_fd, in_fd, 4, 3)  # "456"
-    fd.close()
+    fd^.close()
 
     assert_true(not r.failed())
     assert_equal(r.sent, 3)
@@ -170,11 +171,11 @@ def test_the_end_of_the_file_is_a_failure() raises:
     var send_fd = pair[1]
 
     var fd = open(path, "r")
-    var in_fd = Int(fd._get_raw_fd())
+    var in_fd = Int(fd._get_raw_fd()._raw())
     # The file has 5 bytes; 16 are asked for, as a stale length would.
     var first = send_file(send_fd, in_fd, 0, 16)
     var at_end = send_file(send_fd, in_fd, body.byte_length(), 16)
-    fd.close()
+    fd^.close()
 
     assert_true(not first.failed(), "a short file's bytes were refused")
     assert_equal(first.sent, body.byte_length())

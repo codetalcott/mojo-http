@@ -61,7 +61,7 @@ def test_a_line_break_in_a_single_line_field_is_refused() raises:
     with assert_raises(contains="event id"):
         _ = redirect("/next", event_id="7\n")
     # The control: the same calls without a break go out.
-    assert_true(patch_elements("<p/>", selector="#a b > c").find("data: selector #a b > c\n") >= 0)
+    assert_true("data: selector #a b > c\n" in patch_elements("<p/>", selector="#a b > c"))
 
 
 def test_redirect_location_cannot_leave_its_literal() raises:
@@ -79,20 +79,15 @@ def test_redirect_location_cannot_leave_its_literal() raises:
     var s = redirect(location)
     assert_equal(s.count("</script>"), 1)
     assert_true(
-        s.find(
-            'window.location = "/x\\";alert(1);//\\u003c/script>'
-            '\\u003cscript>alert(2)\\u003c/script>\\u000a\\u2028")'
-        )
-        >= 0
+        'window.location = "/x\\";alert(1);//\\u003c/script>'
+        '\\u003cscript>alert(2)\\u003c/script>\\u000a\\u2028")'
+        in s
     )
     # One elements line: the escaped newline did not split the script.
     assert_equal(s.count("data: elements "), 1)
     # A plain path is unchanged apart from the quotes.
     assert_true(
-        redirect("/next?a=1&b='2'").find(
-            "window.location = \"/next?a=1&b='2'\")"
-        )
-        >= 0
+        "window.location = \"/next?a=1&b='2'\")" in redirect("/next?a=1&b='2'")
     )
 
 
@@ -154,10 +149,7 @@ def test_redirect_refuses_a_location_that_runs_script_or_leaves_the_site() raise
         var s = redirect(loc)
         assert_equal(s.count("</script>"), 1)
     assert_true(
-        redirect("https://example.com/x").find(
-            'window.location = "https://example.com/x")'
-        )
-        >= 0
+        'window.location = "https://example.com/x")' in redirect("https://example.com/x")
     )
 
 

@@ -18,8 +18,8 @@ process: however connections come and go, whatever library a later open
 names, and without capturing another copy's calls. Each entry below reverts
 one of them by an EXACT source line and runs the test file that claims it;
 the run must fail, in that test's own words where the failure can print any
-(a read past `argv` and a double free can take the process down with its
-output, and the library counts a crash as a catch only once the sabotaged
+(a read past `argv`, a double free and a pointer built from NULL can take the
+process down with its output, and the library counts a crash as a catch only once the sabotaged
 source is shown to build).
 
 Four kinds of rule are observable only on some hosts, and report SKIPPED,
@@ -71,6 +71,7 @@ from sabotage_lib import MojoRun, rule, run
 
 FUNCTION = Path("packages/m0-sqlite/src/function.mojo")
 CONN = Path("packages/m0-sqlite/src/conn.mojo")
+FFI = Path("packages/m0-sqlite/src/ffi.mojo")
 LIB = Path("packages/m0-sqlite/src/lib.mojo")
 STMT = Path("packages/m0-sqlite/src/stmt.mojo")
 FUNCTION_TESTS = Path("packages/m0-sqlite/test/test_scalar_function.mojo")
@@ -195,12 +196,12 @@ RULES = [
         expect="test_a_blob_span_stays_good_because_text_refuses_a_blob",
     ),
     rule(
-        "empty blob: its span never carries SQLite's NULL pointer (O19)",
-        FUNCTION,
-        "        if n <= 0:\n",
-        "        if False:\n",
+        # No `expect`: a `Pointer` built from 0 aborts, output and all.
+        "empty blob: SQLite's NULL is never built into a pointer (O19)",
+        FFI,
+        "    if at == 0:\n        return None\n",
+        "    if False:\n        return None\n",
         gate="functions",
-        expect="test_an_empty_blob_is_answered_as_a_blob",
     ),
     rule(
         "empty blob: an answer of no bytes never hands SQLite a NULL pointer (O19)",
@@ -300,8 +301,8 @@ RULES = [
     rule(
         "name: a NUL byte is refused before SQLite sees the name (O21)",
         FUNCTION,
-        "    if nul >= 0:\n",
-        "    if False:\n",
+        "    if case .some(nul) = first_nul(name):\n",
+        "    var nul = 0\n    if False:\n",
         gate="functions",
         expect="test_a_refusal_before_sqlite_and_a_refusal_in_its_own_words",
     ),

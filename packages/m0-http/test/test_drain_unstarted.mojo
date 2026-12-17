@@ -19,6 +19,7 @@ from std.testing import TestSuite, assert_equal, assert_false, assert_true
 from std.time import perf_counter_ns
 
 from m0_server import HTTPService, HTTPRequest, HTTPResponse, OK
+from m0_server.c.fd import Fd
 from m0_server.c.kqueue import EVFILT_READ
 from m0_server.c.pipe import close_fd, create_shutdown_pipe
 from m0_server.c.platform import MSG_DONTWAIT
@@ -130,7 +131,7 @@ def _config() -> ServerConfig:
 
 def _send_text(fd: Int, text: String) raises:
     var b = List[UInt8](text.as_bytes())
-    assert_equal(Int(send(RawFileDescriptor(c_int(fd)), Span(b), 0)), len(b))
+    assert_equal(Int(send(Fd(c_int(fd)), Span(b), 0)), len(b))
 
 
 def _read_all(fd: Int) -> String:
@@ -140,7 +141,7 @@ def _read_all(fd: Int) -> String:
     while True:
         var n: UInt
         try:
-            n = recv(RawFileDescriptor(c_int(fd)), Span(buf), MSG_DONTWAIT)
+            n = recv(Fd(c_int(fd)), Span(buf), MSG_DONTWAIT)
         except:
             break
         if n == 0:

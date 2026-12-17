@@ -172,6 +172,7 @@ from std.collections import Optional
 from std.ffi import c_int, external_call
 
 from m0_server.c.fcntl import set_nonblocking
+from m0_server.c.fd import Fd
 from m0_server.c.socket import (
     send, recv, close, setsockopt, SocketOption, SOL_SOCKET,
 )
@@ -478,14 +479,14 @@ def _size_socket(fd: Int):
     macOS) to hold `OFFLOAD_MAX_INFLIGHT` jobs."""
     try:
         setsockopt(
-            RawFileDescriptor(c_int(fd)), Int32(SOL_SOCKET),
+            Fd(c_int(fd)), Int32(SOL_SOCKET),
             SocketOption.SO_SNDBUF.value, Int32(_OFFLOAD_SOCKET_BUF),
         )
     except:
         pass
     try:
         setsockopt(
-            RawFileDescriptor(c_int(fd)), Int32(SOL_SOCKET),
+            Fd(c_int(fd)), Int32(SOL_SOCKET),
             SocketOption.SO_RCVBUF.value, Int32(_OFFLOAD_SOCKET_BUF),
         )
     except:
@@ -1352,7 +1353,7 @@ struct OffloadPool(Movable):
     def _recv_own(self, thread: Int, mut buf: List[UInt8], flags: c_int) -> Int:
         """One datagram off `thread`'s own channel: `_OWN_POKE`,
         `_OWN_PILL`, `_OWN_NONE` (nothing, non-blocking) or `_OWN_DEAD`."""
-        var fd = RawFileDescriptor(c_int(Int(atomic_at(self._rec(thread) + _TR_READ)[].load())))
+        var fd = Fd(c_int(Int(atomic_at(self._rec(thread) + _TR_READ)[].load())))
         while True:
             var n: UInt
             try:
@@ -1402,7 +1403,7 @@ struct OffloadPool(Movable):
             self._leave_park(lane, thread)
             return PoolJob(JOB_REQUEST, slot, 0, 0, 0, 0, 0)
         var polled = self._recv_datagram(
-            lane, RawFileDescriptor(c_int(self.submit_read_fd(lane))), len(buf), buf,
+            lane, Fd(c_int(self.submit_read_fd(lane))), len(buf), buf,
             MSG_DONTWAIT,
         )
         if polled.kind != JOB_NONE:
@@ -1776,7 +1777,7 @@ struct OffloadPool(Movable):
         _ = self._wake_one(lane)
 
     def _recv_datagram(
-        self, lane: Int, fd: RawFileDescriptor, cap: Int, mut buf: List[UInt8],
+        self, lane: Int, fd: Fd, cap: Int, mut buf: List[UInt8],
         flags: c_int,
     ) -> PoolJob:
         """One datagram off a submit lane, decoded.
@@ -1876,7 +1877,7 @@ struct OffloadPool(Movable):
         taking an empty `Optional` did when the tables were per slot, naming
         the slot. Indexing with `NO_ENTRY` would stop it too, but less
         legibly: `List` refuses a negative index with a bounds assertion,
-        on 1.2.0 under `mojo run` and in a built binary alike (measured)."""
+        on 1.3.0 under `mojo run` and in a built binary alike (measured)."""
         var e = self._entry(slot)
         if e == Int(NO_ENTRY):
             abort(String("offload: slot ") + String(slot) + " has no job parked")
@@ -2032,7 +2033,7 @@ struct OffloadPool(Movable):
         var job = _encode_job(slot)
         try:
             _ = send(
-                RawFileDescriptor(c_int(self.submit_write_fd(lane))),
+                Fd(c_int(self.submit_write_fd(lane))),
                 Span(job),
                 0,
             )
@@ -2096,7 +2097,7 @@ struct OffloadPool(Movable):
         # excess, on both platforms, and a batch decoded short is a slot
         # that never answers.
         comptime cap = OFFLOAD_MAX_INFLIGHT * _JOB_BYTES
-        var fd = RawFileDescriptor(c_int(self.complete_read))
+        var fd = Fd(c_int(self.complete_read))
         while True:
             var n: UInt
             try:
@@ -2213,7 +2214,7 @@ struct OffloadPool(Movable):
         if lane > 0:
             return
         try:
-            close(RawFileDescriptor(c_int(self.submit_write)))
+            close(Fd(c_int(self.submit_write)))
         except:
             pass
         self.submit_write = -1
@@ -2234,7 +2235,7 @@ struct OffloadPool(Movable):
         non-blocking `recv`. A job it returns is the caller's exactly as
         `next_job`'s would be, and `JOB_NONE` means "wait in `next_job`".
         """
-        var fd = RawFileDescriptor(c_int(self.submit_read_fd(lane)))
+        var fd = Fd(c_int(self.submit_read_fd(lane)))
         var cap = len(buf)
         var ring = self._ring_for(lane)
         if not ring.enabled():
@@ -2291,7 +2292,7 @@ struct OffloadPool(Movable):
         and allocating for it per job would put that cost on every ordinary
         request too. Its length is the most a datagram may be.
         """
-        var fd = RawFileDescriptor(c_int(self.submit_read_fd(lane)))
+        var fd = Fd(c_int(self.submit_read_fd(lane)))
         var cap = len(buf)
         var ring = self._ring_for(lane)
         if not ring.enabled():
@@ -2483,7 +2484,7 @@ def drain_ack_fd(fd: Int):
         buf.append(0)
     for _ in range(4096):
         try:
-            var n = recv(RawFileDescriptor(c_int(fd)), Span(buf), MSG_DONTWAIT)
+            var n = recv(Fd(c_int(fd)), Span(buf), MSG_DONTWAIT)
             if n == 0:
                 return
         except:
@@ -2497,7 +2498,7 @@ def _none_job() -> PoolJob:
 def _set_nonblocking_fd(fd: Int):
     """`O_NONBLOCK` on a raw descriptor, best effort."""
     try:
-        set_nonblocking(RawFileDescriptor(c_int(fd)))
+        set_nonblocking(Fd(c_int(fd)))
     except:
         pass
 

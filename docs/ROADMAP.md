@@ -48,10 +48,11 @@ somebody else's Django projects inside the pull request that trips it.
 - **The asyncio executor cannot run on free-threaded CPython.** Mojo's
   stdlib lays `PyObject` out for the GIL build, so the executor's
   in-process Python type (`ExecutorPort`) segfaults on a free-threaded
-  build (modular/modular#5726, open). Measured on 1.0.0, and on 1.1.0 and
-  1.2.0 under 3.14.7t on 2026-10-22: building the module crashes in
-  `_PyModule_CreateInitialized`; Modular's `main` the same day still
-  declares the two-field header. The server refuses instead of crashing: an
+  build (modular/modular#5726, open). Measured on 1.0.0, on 1.1.0 and
+  1.2.0 under 3.14.7t on 2026-10-22, and on 1.3.0 under the same build on
+  2026-12-17: building the module crashes, in `_PyModule_CreateInitialized`
+  where it was traced, and the 1.3.0 stdlib still declares the two-field
+  header. The server refuses instead of crashing: an
   ASGI application on such a build exits 78, `--doctor` reports the same
   check, and under `--workers` the supervisor passes the 78 up. So an ASGI
   application cannot run under `--threads` on this toolchain. WSGI is
@@ -74,7 +75,10 @@ somebody else's Django projects inside the pull request that trips it.
   `GLIBC_2.34`, `libAsyncRTRuntimeGlobals.so` needs `__rseq_size@GLIBC_2.35`
   and `libKGENCompilerRTShared.so` needs
   `std::condition_variable::wait@GLIBCXX_3.4.30`, GCC 12's libstdc++, which
-  RHEL 9 does not ship. So building inside a `manylinux_2_34` container,
+  RHEL 9 does not ship. The `mojo-compiler` 1.3.0 wheels need the same two
+  versions, read from both Linux architectures on 2026-12-17, and the
+  `libLLVMSupport.so` that joins the bundle there needs `GLIBCXX_3.4.30`
+  too. So building inside a `manylinux_2_34` container,
   the closer this issue once named, would neither lower the tag nor make
   the wheel run there — and the pinned compiler itself fails to start in
   that container on the same symbol
@@ -159,49 +163,19 @@ somebody else's Django projects inside the pull request that trips it.
     the server's `float8out` or `float4out`: `100000.0`, `-0.0`, `inf` and
     `nan` where text mode has `100000`, `-0`, `Infinity` and `NaN`.
 
-  Past the notation, a number can differ too, because Mojo's `Float64`
-  printing is not correctly rounded (the next entry): binary `text()` of
-  `6.0146505155939864e16` is `6.014650515593986e+16`, a neighbouring
-  double. Through Mojo 1.1.0 the parser was not either, so text mode's
-  `float()` could differ from binary `float()`, which decodes exactly;
-  from 1.2.0 it reads the server's shortest form as the double it names.
-  `Float32` printing has the same defect, so `float4` is not rendered
-  through it. SPEC O11 claims only the types that agree.
+  The number itself no longer differs. Through Mojo 1.2.0 binary `text()`
+  of a `float8` could name a neighbouring double, because the toolchain's
+  printing was not correctly rounded; from 1.3.0 it is
+  ([the pin moves to 1.3.0](notes/the-pin-moves-to-1-3-0.md)). What is left
+  is notation, and `float4`'s widening. SPEC O11 claims only the types that
+  agree.
 
   **Closed by:** none — a design round retires it: a calendar and the
   session's `TimeZone` for timestamps, `float4out` and `float8out`'s
-  notation and a correctly rounded printer for floats, and
+  notation for floats, with `float4` printed as the `Float32` it is, and
   `bytea_output` for `bytea`. An application that reads these types in
   binary mode is what would schedule it; until then, read them in text
   mode.
-
-- **Mojo's `Float64` printing is not correctly rounded.** Every miss is
-  one unit in the last place. Stepping through the bit patterns of every
-  exponent, 23 of 75,388 doubles printed as text naming a neighbouring
-  double, all between about 2e16 and 6e19, where about one random double
-  in twenty misses; `String()` of `2.0502092240948628e16` is
-  `2.050209224094863e+16`. Measured on Mojo 1.1.0 against CPython's
-  correctly rounded `repr()`; the probe's five printing cases still miss
-  on 1.2.0.
-
-  Parsing missed too through 1.1.0 and does not from 1.2.0: the shortest
-  forms of 120,000 doubles, 60,000 random bit patterns and 60,000 between
-  1e15 and 1e23, each parse to the double they name, where 1.1.0 parsed
-  41 and 3,401 of the same decimals to a neighbour
-  ([the pin moves to 1.2.0](notes/the-pin-moves-to-1-2-0.md)). So the two
-  readers that parse with it, m0-postgres's text-mode `float()` and
-  m0-core's `parse_json_number`, read what they are given:
-  `2.3914322253667574e+17`, one below on 1.1.0, is exact. Printing matters
-  where printed text is read back as a number, as binary `text()` of a
-  `float8` is (the entry above).
-
-  **Closed by:** none — an upstream defect. A Mojo release whose printer
-  rounds correctly retires it, and
-  `scripts/probes/float64_rounding_probe.mojo` is the re-test after a
-  toolchain bump: it exits 1 while its known misses still miss, and a
-  clean exit is the cue to sweep again. If an application needs exact
-  round trips before then, an in-tree correctly rounded printer would
-  retire it for the readers here.
 
 ## Planned
 
@@ -241,9 +215,17 @@ optimising the HTTP layer buys nothing here.
 
 ## Recently resolved
 
-Nothing yet in the 1.20.0 train. An issue resolved in an earlier train is
-in the [changelog](../CHANGELOG.md) under the release that resolved it,
-and in its note where it has one.
+- **Mojo's `Float64` printing was not correctly rounded.** `String()` of a
+  double between about 2e16 and 6e19 could name its neighbour. Resolved by
+  the Mojo 1.3.0 pin: 522,729 doubles and 298,847 `Float32`s printed and
+  read back, none a miss, where 1.2.0 missed 8,575 and 1,409 of the same
+  ones ([the pin moves to 1.3.0](notes/the-pin-moves-to-1-3-0.md)).
+  `scripts/probes/float64_rounding_probe.mojo` exits 0 and stays as the
+  re-test after a toolchain bump.
+
+An issue resolved in an earlier train is in the
+[changelog](../CHANGELOG.md) under the release that resolved it, and in
+its note where it has one.
 
 ## Design notes
 

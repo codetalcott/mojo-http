@@ -258,8 +258,9 @@ struct Steady(ScalarFunction):
 struct EmptyFrom[null: Bool](ScalarFunction):
     """Answers 1 when an empty blob arrives as an empty span whose pointer is
     not SQLite's NULL. With `null`, answers a zero-length blob from a span
-    whose pointer is its integer argument: 0 makes the span C hands over
-    for no bytes, which Mojo will not let a constant spell."""
+    whose pointer is its integer argument: 0 makes the span a C function
+    declared to return a pointer hands over for no bytes. The bits are put
+    there as C puts them, unasked: `Pointer(unsafe_from_address=0)` aborts."""
 
     comptime arity: Int = 1
     comptime deterministic: Bool = True
@@ -269,13 +270,12 @@ struct EmptyFrom[null: Bool](ScalarFunction):
 
     def call(mut self, args: Args, mut answer: Answer) raises:
         comptime if Self.null:
+            var at = args.int(0)
+            var bits = Pointer(to=at).unsafe_bitcast[
+                Pointer[UInt8, MutAnyOrigin]
+            ]()[]
             answer.blob(
-                Span[UInt8, MutAnyOrigin](
-                    unsafe_ptr=Pointer[UInt8, MutAnyOrigin](
-                        unsafe_from_address=args.int(0)
-                    ),
-                    length=0,
-                )
+                Span[UInt8, MutAnyOrigin](unsafe_ptr=bits, length=0)
             )
         else:
             var bytes = args.blob(0)

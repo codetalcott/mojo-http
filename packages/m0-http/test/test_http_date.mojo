@@ -82,7 +82,7 @@ def _libc_gmtime(t: Int64) -> Pointer[Int32, MutUntrackedOrigin]:
     t_ptr[] = t
     var tm_opt = external_call[
         "gmtime",
-        OptionalPointer[Int32, MutUntrackedOrigin],
+        Optional[Pointer[Int32, MutUntrackedOrigin]],
         Pointer[Int64, MutUntrackedOrigin],
     ](t_ptr)
     t_ptr.unsafe_free()

@@ -674,7 +674,7 @@ struct Headers(Copyable, Writable):
         return -1
 
     @always_inline
-    def value_span(self, i: Int) -> Span[Byte, origin_of(self._buf)]:
+    def value_span(self, i: Int) -> type_of(Span(self._buf)):
         """Header `i`'s value, as bytes in place. Allocates nothing.
 
         Public so a caller can project these headers into another
@@ -688,7 +688,7 @@ struct Headers(Copyable, Writable):
         return Span(self._buf)[off : off + Int(self._idx[4 * i + 3])]
 
     @always_inline
-    def name_span(self, i: Int) -> Span[Byte, origin_of(self._buf)]:
+    def name_span(self, i: Int) -> type_of(Span(self._buf)):
         """Header `i`'s name, lowercased, as bytes in place. See `value_span`."""
         var off = Int(self._idx[4 * i])
         return Span(self._buf)[off : off + Int(self._idx[4 * i + 1])]

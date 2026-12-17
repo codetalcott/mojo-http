@@ -76,10 +76,10 @@ def _shutdown_fd_slot() -> Pointer[Int, MutUntrackedOrigin]:
         A pointer to this module image's shutdown-fd slot.
     """
     return {
-        _mlir_value = __mlir_op.`pop.global_alloc`[
+        kgen_pointer = __mlir_op.`pop.global_alloc`[
             name = _get_kgen_string["m0_http_shutdown_write_fd"](),
             count = Int(1).__mlir_index__(),
-            _type = Pointer[Int, MutUntrackedOrigin]._mlir_type,
+            _type = Pointer[Int, MutUntrackedOrigin]._mlir_kgen_pointer_type,
             alignment = Int(8).__mlir_index__(),
         ]()
     }
@@ -102,10 +102,10 @@ def _child_pid_slot() -> Pointer[Int, MutUntrackedOrigin]:
         A pointer to this module image's child-PID block.
     """
     return {
-        _mlir_value = __mlir_op.`pop.global_alloc`[
+        kgen_pointer = __mlir_op.`pop.global_alloc`[
             name = _get_kgen_string["m0_http_child_pids"](),
             count = Int(_OWNER_WORD + 1).__mlir_index__(),
-            _type = Pointer[Int, MutUntrackedOrigin]._mlir_type,
+            _type = Pointer[Int, MutUntrackedOrigin]._mlir_kgen_pointer_type,
             alignment = Int(8).__mlir_index__(),
         ]()
     }
@@ -122,10 +122,10 @@ def _supervisor_stopping_slot() -> Pointer[Int, MutUntrackedOrigin]:
         A pointer to this module image's supervisor-stopping slot.
     """
     return {
-        _mlir_value = __mlir_op.`pop.global_alloc`[
+        kgen_pointer = __mlir_op.`pop.global_alloc`[
             name = _get_kgen_string["m0_http_supervisor_stopping"](),
             count = Int(1).__mlir_index__(),
-            _type = Pointer[Int, MutUntrackedOrigin]._mlir_type,
+            _type = Pointer[Int, MutUntrackedOrigin]._mlir_kgen_pointer_type,
             alignment = Int(8).__mlir_index__(),
         ]()
     }

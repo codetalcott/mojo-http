@@ -131,8 +131,8 @@ def _python(script: String, arg: String) -> Int:
 
 def _page_head(page: String) raises -> Int:
     """The stamp a page's script opens the feed from."""
-    var at = page.find("?since=")
-    assert_true(at >= 0, "the page carries no feed")
+    guard case .some(at) = page.find("?since=") else:
+        raise Error("the page carries no feed")
     var digits = String("")
     var b = page.as_bytes()
     var i = at + 7
@@ -549,7 +549,7 @@ def test_a_row_whose_id_came_back_is_deleted_before_it_is_appended() raises:
     covers: N50
     """
     var p = _fresh("reborn")
-    var n = Notes(p, 0, 64)
+    _ = Notes(p, 0, 64)
     _seed(p, 10)
     var client = _head(p)
     var w = open(p)
@@ -560,10 +560,11 @@ def test_a_row_whose_id_came_back_is_deleted_before_it_is_appended() raises:
     var to = client
     var event = delta_frames(r, client, to)
     r.commit()
-    var gone = event.find('<li id="n5" hx-swap-oob="delete">')
-    var list = event.find('<ul id="notes-list" hx-swap-oob="beforeend">')
-    var again = event.find('<li id="n5">')
-    assert_true(gone >= 0, String("the event does not delete the old row: ", event))
+    var deleted = event.find('<li id="n5" hx-swap-oob="delete">')
+    assert_true(Bool(deleted), String("the event does not delete the old row: ", event))
+    var gone = deleted[]
+    var list = event.find('<ul id="notes-list" hx-swap-oob="beforeend">')[]
+    var again = event.find('<li id="n5">')[]
     assert_true(list > gone and again > list, String("the delete is not before the append: ", event))
     _cleanup(p)
 

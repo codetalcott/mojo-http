@@ -63,6 +63,7 @@ from m0_http import MojoPool, PoolContext, PoolHandler
 from m0_http import request_qos_class, QOS_CLASS_USER_INTERACTIVE
 from m0_http import Mount, Views, reply
 from m0_http import GrantKeys, verify_grant
+from m0_server.c.fd import Fd
 from m0_server.http.date import unix_now
 from m0_server.broadcast import BroadcastBus
 from m0_postgres import PgLib
@@ -305,8 +306,7 @@ def _discover_core_lib() -> String:
     var ext = String(".dylib") if CompilationTarget.is_macos() else String(".so")
     var candidates = List[String]()
     var exe = String(argv()[0])
-    var slash = exe.rfind("/")
-    if slash >= 0:
+    if case .some(slash) = exe.rfind("/"):
         candidates.append(
             String(StringSpan(exe)[byte = :slash]) + "/libm0core" + ext
         )
@@ -456,7 +456,7 @@ def _adopt_listener(opts: ServeOptions) raises -> NoTLSListener[NetworkType.tcp]
         AddressFamily.AF_INET6 if is_ipv6_literal(local.host) else AddressFamily.AF_INET
     )
     var sock = Socket[TCPAddr[NetworkType.tcp]](
-        fd=RawFileDescriptor(c_int(fd)),
+        fd=Fd(c_int(fd)),
         local_address=TCPAddr[NetworkType.tcp](ip=local.host, port=local.port),
         family=family,
     )

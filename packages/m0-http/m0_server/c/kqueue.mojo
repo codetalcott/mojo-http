@@ -10,6 +10,7 @@ from std.memory import stack_allocation
 from std.ffi import ErrNo, c_int, external_call, get_errno
 
 from m0_server.c.aliases import ExternalMutPointer
+from m0_server.c.fd import Fd
 from m0_server.c.socket_error import SysError
 
 
@@ -76,21 +77,21 @@ def _kqueue() -> c_int:
     return external_call["kqueue", c_int]()
 
 
-def kqueue() raises SysError -> RawFileDescriptor:
+def kqueue() raises SysError -> Fd:
     """Create a new kqueue file descriptor."""
     var result = _kqueue()
     if result == -1:
         raise SysError("kqueue", get_errno())
-    return RawFileDescriptor(result)
+    return Fd(result)
 
 
 def _kevent(
     kq: c_int,
-    changelist: OptionalPointer[kevent_t, MutUntrackedOrigin],
+    changelist: Optional[Pointer[kevent_t, MutUntrackedOrigin]],
     nchanges: c_int,
-    eventlist: OptionalPointer[kevent_t, MutUntrackedOrigin],
+    eventlist: Optional[Pointer[kevent_t, MutUntrackedOrigin]],
     nevents: c_int,
-    timeout: OptionalPointer[timespec_t, MutUntrackedOrigin],
+    timeout: Optional[Pointer[timespec_t, MutUntrackedOrigin]],
 ) -> c_int:
     """Raw kevent() syscall — single FFI signature using ExternalMut pointers.
 
@@ -104,7 +105,7 @@ def _kevent(
     )
 
 
-def kevent_register_one(kq: RawFileDescriptor, ev: kevent_t) raises SysError:
+def kevent_register_one(kq: Fd, ev: kevent_t) raises SysError:
     """Submit a single kevent change using stack allocation (zero heap)."""
     var cl = stack_allocation[1, kevent_t]()
     cl[] = ev
@@ -114,7 +115,7 @@ def kevent_register_one(kq: RawFileDescriptor, ev: kevent_t) raises SysError:
 
 
 def kevent_register_pair(
-    kq: RawFileDescriptor, first: kevent_t, second: kevent_t
+    kq: Fd, first: kevent_t, second: kevent_t
 ) raises SysError:
     """Submit two kevent changes in ONE syscall, forgiving the second a
     delete of nothing.
@@ -139,7 +140,7 @@ def kevent_register_pair(
 
 
 def kevent_poll(
-    kq: RawFileDescriptor,
+    kq: Fd,
     eventlist: ExternalMutPointer[kevent_t],
     max_events: Int,
     timeout_ms: Int,
@@ -149,7 +150,7 @@ def kevent_poll(
 
 
 def kevent_poll_ns(
-    kq: RawFileDescriptor,
+    kq: Fd,
     eventlist: ExternalMutPointer[kevent_t],
     max_events: Int,
     timeout_ns: Int,

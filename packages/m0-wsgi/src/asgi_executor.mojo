@@ -44,6 +44,7 @@ from std.collections import Optional
 from m0_server.accept_share import AcceptShare
 from m0_server.broadcast import encode_bus_frame
 from m0_server.c.fcntl import set_nonblocking
+from m0_server.c.fd import Fd
 from m0_server.header import Headers, Header, HeaderKey
 from m0_server.http import HTTPResponse
 from m0_server.http.common_response import InternalError
@@ -63,7 +64,6 @@ from m0_server.event_loop import (
 )
 from m0_server.server_config import ServerConfig
 from m0_server.event_loop_backend import EventLoopBackend
-from std.io import RawFileDescriptor
 from m0_server.websocket import (
     websocket_upgrade, encode_ws_frame,
     WS_OP_TEXT, WS_OP_BINARY,
@@ -341,9 +341,9 @@ def _executor_serve(block: ThreadBlock) raises:
     # whole loop in a blocking `read`. The ack fd (streaming credit) was
     # made non-blocking by `enable_stream_channel`, in the wiring, before
     # this thread existed.
-    set_nonblocking(RawFileDescriptor(c_int(pool.submit_read_fd(lane))))
+    set_nonblocking(Fd(c_int(pool.submit_read_fd(lane))))
     if lane >= 0:
-        set_nonblocking(RawFileDescriptor(c_int(pool.ack_read_fd(lane))))
+        set_nonblocking(Fd(c_int(pool.ack_read_fd(lane))))
     handler.apps[0]._bridge.executor_init(
         pool.submit_read_fd(lane), pool.ack_read_fd(lane)
     )
@@ -394,7 +394,7 @@ def _ensure_port_type() raises -> PythonObject:
         ]("pass_")
         return builder.finalize()
     except e:
-        if String(e).find("multiple Python type objects") < 0:
+        if "multiple Python type objects" not in String(e):
             raise e
         return PythonObject(None)
 
@@ -1294,7 +1294,7 @@ def dispatch_job(
 
 def serve_inverted(
     opts: ServeOptions,
-    listen_fd: RawFileDescriptor,
+    listen_fd: Fd,
     config: ServerConfig,
     address: String,
     shutdown_fd: Int,
@@ -1379,8 +1379,8 @@ def serve_inverted(
         )
     )
     handler.apps[0]._bridge.set_port(port_obj)
-    set_nonblocking(RawFileDescriptor(c_int(pool.submit_read_fd(lane))))
-    set_nonblocking(RawFileDescriptor(c_int(pool.ack_read_fd(lane))))
+    set_nonblocking(Fd(c_int(pool.submit_read_fd(lane))))
+    set_nonblocking(Fd(c_int(pool.ack_read_fd(lane))))
     handler.apps[0]._bridge.executor_init(
         pool.submit_read_fd(lane), pool.ack_read_fd(lane)
     )

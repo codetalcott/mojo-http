@@ -11,6 +11,7 @@ request refused while its body is still arriving is answered, then read
 and discarded until the client stops (`_reject_and_linger`).
 """
 
+from m0_server.c.fd import Fd
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.c.socket import shutdown, spare_capacity, ShutdownOption
 from m0_server.connection import ConnectionState
@@ -1056,7 +1057,7 @@ def _reject_and_linger[T: HTTPService, B: EventLoopBackend](
         # leave and the client would read a bare FIN (SPEC H1).
         st.tls.close_notify(slot)
         try:
-            shutdown(RawFileDescriptor(c_int(fd_val)), ShutdownOption.SHUT_WR)
+            shutdown(Fd(c_int(fd_val)), ShutdownOption.SHUT_WR)
         except:
             linger = False
     if not linger:

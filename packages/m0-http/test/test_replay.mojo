@@ -32,10 +32,10 @@ def test_replays_the_channels_missed_frames_in_order_and_no_others() raises:
     registry.subscribe(0, "news", 1)
     assert_true(journal.catch_up(registry, 0, "news", 1))
     var out = _text(registry.drain(0))
-    assert_true(out.find("data: three") >= 0, out)
-    assert_true(out.find("data: four") > out.find("data: three"), out)
-    assert_false(out.find("data: one") >= 0, "the frame the client has was re-sent")
-    assert_false(out.find("not-mine") >= 0, "another channel's frame was replayed")
+    assert_true("data: three" in out, out)
+    assert_true(out.find("data: four")[] > out.find("data: three")[], out)
+    assert_false("data: one" in out, "the frame the client has was re-sent")
+    assert_false("not-mine" in out, "another channel's frame was replayed")
     # Replay advanced the slot, so the live feed carries on from 4.
     assert_equal(registry.last_event_ids[0], 4)
     assert_equal(journal.entries(), 4)
@@ -145,7 +145,7 @@ def test_a_peer_frame_arriving_behind_a_newer_one_is_kept_in_id_order() raises:
     registry.subscribe(0, "news", 1)
     assert_true(journal.catch_up(registry, 0, "news", 1))
     var out = _text(registry.drain(0))
-    assert_true(out.find("data: two") < out.find("data: three"), out)
+    assert_true(out.find("data: two")[] < out.find("data: three")[], out)
     assert_equal(registry.last_event_ids[0], 3)
 
 

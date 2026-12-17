@@ -25,6 +25,7 @@ queues them with `notify_frame` exactly as if it had broadcast them itself.
 
 
 from m0_server.c.fcntl import set_nonblocking
+from m0_server.c.fd import Fd
 from m0_server.c.socket import (
     send, recv, setsockopt, SocketOption, SOL_SOCKET,
 )
@@ -114,16 +115,16 @@ struct BroadcastBus(Copyable, Movable):
             # Belt (O_NONBLOCK on the fds) and braces (MSG_DONTWAIT on
             # every send/recv): either alone suffices now that fcntl works
             # on ARM64 macOS, and both together survive either regressing.
-            set_nonblocking(RawFileDescriptor(c_int(pair[0])))
-            set_nonblocking(RawFileDescriptor(c_int(pair[1])))
+            set_nonblocking(Fd(c_int(pair[0])))
+            set_nonblocking(Fd(c_int(pair[1])))
             # Default UNIX dgram buffers are far too small for a 64KB frame
             # (2KB on macOS). Sized to hold a few max-size frames.
             setsockopt(
-                RawFileDescriptor(c_int(pair[1])), Int32(SOL_SOCKET),
+                Fd(c_int(pair[1])), Int32(SOL_SOCKET),
                 SocketOption.SO_SNDBUF.value, Int32(_BUS_SOCKET_BUF),
             )
             setsockopt(
-                RawFileDescriptor(c_int(pair[0])), Int32(SOL_SOCKET),
+                Fd(c_int(pair[0])), Int32(SOL_SOCKET),
                 SocketOption.SO_RCVBUF.value, Int32(_BUS_SOCKET_BUF),
             )
             self.read_fds.append(pair[0])
@@ -203,7 +204,7 @@ def publish_to_channels(
             continue
         try:
             _ = send(
-                RawFileDescriptor(c_int(write_fds[w])),
+                Fd(c_int(write_fds[w])),
                 Span(datagram),
                 MSG_DONTWAIT,
             )
@@ -337,7 +338,7 @@ struct BusReader(Movable):
         if len(self.buf) == 0:
             self.buf.resize(BUS_DATAGRAM_MAX + 1, 0)
         var frames = List[BusFrame]()
-        var fd = RawFileDescriptor(c_int(read_fd))
+        var fd = Fd(c_int(read_fd))
         while True:
             var n: UInt
             try:

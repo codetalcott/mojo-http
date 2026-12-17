@@ -115,7 +115,7 @@ def test_a_thread_the_process_limit_refuses_is_left_never_spawned() raises:
         try:
             threads.spawn(0, body_addr)
         except e:
-            refused = String(e).find("pthread_create failed for thread 0") >= 0
+            refused = "pthread_create failed for thread 0" in String(e)
         if not refused:
             threads.join_all()
             process_exit(_NOT_REFUSED)

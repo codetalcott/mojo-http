@@ -245,8 +245,8 @@ def test_datastar_spells_the_action_by_element_and_names_no_target() raises:
         '<li data-on:click="@post(&#x27;/toggle/7&#x27;)"></li>'
         "</section>",
     )
-    assert_true(out.find("hx-") < 0)
-    assert_true(out.find("target") < 0)
+    assert_true("hx-" not in out)
+    assert_true("target" not in out)
 
 
 def test_the_two_vocabularies_render_the_same_code() raises:
@@ -352,13 +352,13 @@ def test_a_pushed_swap_moves_the_address_bar_in_both_tiers() raises:
         '<a href="/notes?page=2" hx-get="/notes?page=2" hx-target="#notes"',
         ' hx-swap="outerHTML" hx-push-url="true">next</a>',
     )
-    assert_true(built.find(want) >= 0, built)
+    assert_true(want in built, built)
     var g = Fragment[Htmx]("notes")
     assert_equal(
         g.el("a", "get", "/notes?page=2", attr("href", "/notes?page=2"), text("next"), push=True),
         want,
     )
-    assert_true(g.el("a", "get", "/notes", "", text("all")).find("push") < 0)
+    assert_true("push" not in g.el("a", "get", "/notes", "", text("all")))
     _ = g^.finish()
 
 
@@ -412,7 +412,7 @@ def test_datastar_refuses_a_pushed_url() raises:
     var ok = Fragment[Datastar]("notes")
     ok.open("a")
     ok.swap("get", "/notes?page=2")
-    assert_true(ok^.finish().find("data-on:click__prevent") >= 0)
+    assert_true("data-on:click__prevent" in ok^.finish())
 
 
 def test_a_datastar_url_that_would_end_the_expression_is_refused() raises:
@@ -442,11 +442,11 @@ def test_a_datastar_url_that_would_end_the_expression_is_refused() raises:
     var ok = Fragment[Datastar]("notes")
     ok.open("button")
     ok.swap("post", "/notes?q=x%27")
-    assert_true(ok^.finish().find("@post(&#x27;/notes?q=x%27&#x27;)") >= 0)
+    assert_true("@post(&#x27;/notes?q=x%27&#x27;)" in ok^.finish())
     var hx = Fragment[Htmx]("notes")
     hx.open("a")
     hx.swap("get", "/notes?q='")
-    assert_true(hx^.finish().find('hx-get="/notes?q=&#x27;"') >= 0)
+    assert_true('hx-get="/notes?q=&#x27;"' in hx^.finish())
 
 
 def test_an_unknown_verb_is_refused_by_both_vocabularies() raises:
@@ -524,7 +524,7 @@ def test_the_layer_refuses_a_verb_a_conformance_never_checked() raises:
         f.swap("psot", "/x")
     except e:
         raised = True
-        assert_true(String(e).find("get, post, put, patch, delete") >= 0)
+        assert_true("get, post, put, patch, delete" in String(e))
     assert_true(raised)
     raised = False
     try:
@@ -593,7 +593,7 @@ def test_a_vocabulary_names_its_own_verbs() raises:
         _ = f.el("a", "psot", "/q", "")
     except e:
         raised = True
-        assert_true(String(e).find("delete, query") >= 0)
+        assert_true("delete, query" in String(e))
     assert_true(raised)
     _ = f^.finish()
     var hx = Fragment[Htmx]("n")
@@ -608,8 +608,8 @@ def test_a_vocabulary_names_its_own_verbs() raises:
         _ = ds.el("a", "query", "/q", "")
     except e:
         raised = True
-        assert_true(String(e).find("patch, delete") >= 0)
-        assert_true(String(e).find("delete, query") < 0)
+        assert_true("patch, delete" in String(e))
+        assert_true("delete, query" not in String(e))
     assert_true(raised)
     _ = ds^.finish()
 
@@ -635,8 +635,8 @@ def test_a_swap_sends_a_request_header_in_both_tiers() raises:
         ' hx-swap="outerHTML"',
         ' hx-headers="{&quot;X-CSRF-Token&quot;:&quot;tok&quot;}"></form>',
     )
-    assert_true(built.find(want) >= 0, built)
-    assert_true(built.find(attr("hx-headers", '{"X-CSRF-Token":"tok"}')) >= 0)
+    assert_true(want in built, built)
+    assert_true(attr("hx-headers", '{"X-CSRF-Token":"tok"}') in built)
     var g = Fragment[Htmx]("notes")
     assert_equal(
         g.el("form", "delete", "/notes/7", attr("class", "delete"),
@@ -652,15 +652,15 @@ def test_a_swap_sends_a_request_header_in_both_tiers() raises:
     )
     var odd = g.el("button", "post", "/x", "", header=RequestHeader("X-Note", 'say "hi" \\ bye'))
     assert_true(
-        odd.find('hx-headers="{&quot;X-Note&quot;:&quot;say \\&quot;hi\\&quot; \\\\ bye&quot;}"') >= 0,
+        'hx-headers="{&quot;X-Note&quot;:&quot;say \\&quot;hi\\&quot; \\\\ bye&quot;}"' in odd,
         odd,
     )
-    assert_true(g.el("form", "delete", "/notes/7", "").find("hx-headers") < 0)
+    assert_true("hx-headers" not in g.el("form", "delete", "/notes/7", ""))
     var h = Html()
     h.open("button")
     h.swap[Htmx]("delete", "/notes/7", "#notes", header=RequestHeader("X-CSRF-Token", "tok"))
     h.close("button")
-    assert_true(h^.finish().find(attr("hx-headers", '{"X-CSRF-Token":"tok"}')) >= 0)
+    assert_true(attr("hx-headers", '{"X-CSRF-Token":"tok"}') in h^.finish())
     _ = g^.finish()
 
 
@@ -725,7 +725,7 @@ def test_datastar_refuses_a_request_header() raises:
     except e:
         raised = String(e)
     assert_true("carry the token in a form field" in raised, raised)
-    assert_true(f.el("button", "delete", "/notes/1", "").find("@delete(") >= 0)
+    assert_true("@delete(" in f.el("button", "delete", "/notes/1", ""))
     _ = f^.finish()
 
 

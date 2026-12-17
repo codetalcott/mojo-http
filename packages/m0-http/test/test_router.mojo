@@ -521,7 +521,7 @@ def test_a_query_of_request_data_is_a_url_datastar_accepts() raises:
     var f = Fragment[Datastar]("notes")
     f.open("button")
     f.swap("get", q.on("/notes"))
-    assert_true(f^.finish().find("/notes?q=x%27%29%20%3B") >= 0)
+    assert_true("/notes?q=x%27%29%20%3B" in f^.finish())
 
 
 def test_every_registered_route_reverses_and_matches() raises:

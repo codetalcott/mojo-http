@@ -8,6 +8,7 @@ the response and closes, lingers, goes back to streaming or waits for the
 next request. `_send_error_to_fd` is the best-effort answer before a close.
 """
 
+from m0_server.c.fd import Fd
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.c.socket import close, set_tcp_keepalive
 from m0_server.connection import ConnectionState
@@ -251,7 +252,7 @@ def _keep_stream_alive(st: LoopState, fd_val: Int):
         return
     try:
         set_tcp_keepalive(
-            RawFileDescriptor(c_int(fd_val)), st.stream_keepalive_s,
+            Fd(c_int(fd_val)), st.stream_keepalive_s,
             st.stream_keepalive_s, STREAM_KEEPALIVE_PROBES,
         )
     except e:
@@ -433,7 +434,7 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
         response.body_raw = Bytes()
         if response.body_fd >= 0:
             try:
-                close(RawFileDescriptor(c_int(response.body_fd)))
+                close(Fd(c_int(response.body_fd)))
             except:
                 pass
             response.body_fd = -1

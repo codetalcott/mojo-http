@@ -133,8 +133,7 @@ def test_reencoding_a_parsed_request_emits_one_cookie_field() raises:
     var count = 0
     var search_from = 0
     while True:
-        var hit = String(wire[byte=search_from:]).lower().find("cookie:")
-        if hit < 0:
+        guard case .some(hit) = String(wire[byte=search_from:]).lower().find("cookie:") else:
             break
         count += 1
         search_from += hit + 7

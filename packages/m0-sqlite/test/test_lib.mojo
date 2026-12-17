@@ -127,12 +127,12 @@ def test_a_symbol_the_library_lacks_is_an_error_naming_it() raises:
     # The control, first: a symbol the process certainly has resolves and
     # answers. Without it a `_checked` that raised unconditionally would
     # pass the arm below.
-    var pid = _checked[_Getpid.name, _Getpid.type](image, String("<image>"))
+    var pid = _checked[_Getpid.name, _Getpid.T](image, String("<image>"))
     assert_true(Int(pid()) > 0)
 
     var raised = False
     try:
-        var absent = _checked[_Absent.name, _Absent.type](
+        var absent = _checked[_Absent.name, _Absent.T](
             image, String("/some/where/libsqlite3.so")
         )
         _ = absent

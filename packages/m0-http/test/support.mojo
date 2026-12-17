@@ -12,6 +12,7 @@ from std.sys.info import CompilationTarget
 from std.time import perf_counter_ns
 
 from m0_server.c.fcntl import set_nonblocking
+from m0_server.c.fd import Fd
 from m0_server.c.process import SIGKILL, WNOHANG, _waitpid, kill_process
 from m0_server.http import HTTPResponse
 from m0_server.event_loop_backend import EventLoopBackend
@@ -36,8 +37,8 @@ def _stream_pair() raises -> Tuple[Int, Int]:
         raise Error("socketpair() failed, errno: ", errno)
     var pair = (Int(fds[unsafe_offset=0]), Int(fds[unsafe_offset=1]))
     fds.unsafe_free()
-    set_nonblocking(RawFileDescriptor(c_int(pair[0])))
-    set_nonblocking(RawFileDescriptor(c_int(pair[1])))
+    set_nonblocking(Fd(c_int(pair[0])))
+    set_nonblocking(Fd(c_int(pair[1])))
     return pair
 
 
@@ -267,8 +268,9 @@ def status_within(pid: Int, timeout_ns: Int) raises -> Int:
         for tid in listdir(base):
             var stat = open(base + "/" + tid + "/stat", "r").read()
             var wchan = open(base + "/" + tid + "/wchan", "r").read()
-            var close = stat.rfind(")")
-            var state = String(unsafe_from_utf8=stat.as_bytes()[close + 2 : close + 3]) if close >= 0 else String("?")
+            var state = String("?")
+            if case .some(close) = stat.rfind(")"):
+                state = String(unsafe_from_utf8=stat.as_bytes()[close + 2 : close + 3])
             report += String(" ", tid, ":", state, ":", wchan)
     except e:
         report += String(" (unreadable: ", e, ")")

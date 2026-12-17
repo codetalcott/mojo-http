@@ -189,7 +189,7 @@ struct HTTPResponse(Encodable, Movable, Writable):
         # cached value first). Formatting a date per construction was pure
         # per-request overhead — measured ~9% of hello-world throughput.
 
-    def get_body(self) -> StringSpan[origin_of(self.body_raw)]:
+    def get_body(self) -> StringSpan[origin_of(Span(self.body_raw).origin)]:
         return StringSpan(unsafe_from_utf8=Span(self.body_raw))
 
     @always_inline

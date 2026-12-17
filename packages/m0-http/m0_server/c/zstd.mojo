@@ -13,15 +13,16 @@ there or in m0-postgres by crashing:
   - **A `thin` pointer FIELD is called only from a method beside it.**
     Every entry point is private behind a wrapper in `ZstdFns`.
   - **The library is never unloaded once opened.** One handle per process,
-    opened `RTLD_NOW | RTLD_LOCAL`, is published in a global word
-    (`_library_slot`) and never closed, so a `ZstdFns` copied out of it
-    stays valid for the life of the process. That is what makes it sound
-    for every compressor to hold its own copy of the table.
+    opened local and, on Linux, deep-bound (`_open_flags`), is published in
+    a global word (`_library_slot`) and never closed, so a `ZstdFns` copied
+    out of it stays valid for the life of the process. That is what makes it
+    sound for every compressor to hold its own copy of the table.
 
-Two copies of libzstd in one process are harmless, unlike libsqlite3: a
-context is only ever used through the table that made it. So there is no
-second-image refusal. The handle is local all the same, so this copy never
-captures the calls of one something else loads (SPEC O24's reason).
+Two copies of libzstd in one process are harmless, unlike libsqlite3, while
+each keeps to itself: a context is only ever used through the table that
+made it. So there is no second-image refusal. The handle is local so this
+copy never captures the calls of one something else loads (SPEC O24's
+reason), and deep-bound so another copy never captures this one's.
 
 `M0_LIBZSTD` names the file outright; otherwise `default_search_path`. An
 absent library is one error naming every path tried. A library that is not
@@ -99,13 +100,22 @@ comptime _SizeofFn = def (Int) thin abi("C") -> Int
 
 
 def _open_flags() -> Int:
-    """`RTLD_NOW | RTLD_LOCAL`. `OwnedDLHandle`'s default is `RTLD_GLOBAL`,
-    so the mode is spelled; `RTLD_LOCAL` is 0 in glibc's `dlfcn.h` and 4 in
-    macOS's."""
+    """`RTLD_NOW | RTLD_LOCAL`, and on Linux `RTLD_DEEPBIND`. `OwnedDLHandle`'s
+    default is `RTLD_GLOBAL`, so the mode is spelled; `RTLD_LOCAL` is 0 in
+    glibc's `dlfcn.h` and 4 in macOS's.
+
+    `RTLD_DEEPBIND` (8, glibc's alone) makes the library's own symbols win
+    over the global scope's. Without it a call libzstd makes to its own
+    exported function goes to the first copy the process loaded, and from
+    Mojo 1.3.0 the runtime has one: `libLLVMSupport.so` exports LLVM's
+    libzstd 1.5.7. On Debian 12 (1.5.4) every `ZSTD_compressStream2` then
+    failed, one version's code reading the other's context
+    (docs/notes/the-pin-moves-to-1-3-0.md). macOS binds by library, and has
+    neither the fault nor the flag."""
     comptime if CompilationTarget.is_macos():
         return 2 | 4
     else:
-        return 2
+        return 2 | 8
 
 
 def _checked[
@@ -215,9 +225,11 @@ struct ZstdFns(ImplicitlyCopyable, Movable):
 
     def error_name(self, code: Int) -> String:
         """`ZSTD_getErrorName`: the library's words for an error code."""
-        var p = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=self._error_name(code))
-        if Int(p) == 0:
+        var address = self._error_name(code)
+        # Before the pointer: one built from address 0 aborts.
+        if address == 0:
             return String("unknown error")
+        var p = Pointer[UInt8, MutAnyOrigin](unsafe_from_address=address)
         var n = 0
         while p[unsafe_offset=n] != 0:
             n += 1
@@ -322,10 +334,10 @@ def _library_slot() -> Pointer[Int, MutUntrackedOrigin]:
     the library again.
     """
     return {
-        _mlir_value = __mlir_op.`pop.global_alloc`[
+        kgen_pointer = __mlir_op.`pop.global_alloc`[
             name = _get_kgen_string["m0_http_zstd_library"](),
             count = Int(1).__mlir_index__(),
-            _type = Pointer[Int, MutUntrackedOrigin]._mlir_type,
+            _type = Pointer[Int, MutUntrackedOrigin]._mlir_kgen_pointer_type,
             alignment = Int(8).__mlir_index__(),
         ]()
     }

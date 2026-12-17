@@ -37,6 +37,7 @@ from m0_server import HTTPRequest, HTTPResponse, OK
 from m0_server.address import NetworkType
 from m0_server.c.fcntl import F_DUPFD_CLOEXEC, F_GETFD, _fcntl
 from m0_server.c.fcntl import set_nonblocking
+from m0_server.c.fd import Fd
 from m0_server.c.pipe import ShutdownHandle, close_fd, create_shutdown_pipe
 from m0_server.c.platform import PlatformBackend
 from m0_server.c.process import (
@@ -274,7 +275,7 @@ def _assert_the_instrument_survived(cells: Int, read_end: Int, owner: String) ra
 def _instrument() raises -> Tuple[Int, Int]:
     """A pipe: (read end, non-blocking; write end, for the instrument)."""
     var p = create_shutdown_pipe()
-    set_nonblocking(RawFileDescriptor(c_int(p[0])))
+    set_nonblocking(Fd(c_int(p[0])))
     return (p[0], p[1].fd)
 
 

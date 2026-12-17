@@ -7,9 +7,13 @@ runner has libzstd (`dpkg` depends on it) and a Mac has Homebrew's, so a
 skip would be green having tested nothing.
 """
 
+from std.ffi import OwnedDLHandle, c_int, external_call
+from std.os import getenv
 from std.sys.info import CompilationTarget
 from std.testing import assert_equal, assert_true, assert_false, TestSuite
 
+from m0_server.c.process import getpid
+from m0_server.c.openssl import c_string
 from m0_server.c.zstd import (
     DEFAULT_WINDOW_LOG, ZSTD_MIN_VERSION, ZstdCompressor, ZstdDecompressor,
     open_zstd, zstd_library,
@@ -175,6 +179,53 @@ def test_a_library_that_is_not_libzstd_is_named() raises:
         assert_true(libz in why, why)
         assert_true("has no symbol `ZSTD_" in why, why)
     assert_true(refused)
+
+
+def _build(flags: String, library: String) raises:
+    """`zstd_capture.c` as a shared library at `library`. `system(3)`, for the
+    reason test_tls.mojo's `_shell` gives."""
+    var cmd = c_string(
+        "cc -shared -fPIC -O0 " + flags + " -o '" + library
+        + "' packages/m0-http/test/zstd_capture.c"
+    )
+    var status = external_call["system", c_int, Int](Int(cmd.unsafe_ptr()))
+    _ = cmd
+    assert_equal(Int(status), 0, "cc could not build " + library)
+
+
+def test_the_librarys_own_calls_stay_in_it() raises:
+    """With another `ZSTD_versionNumber` already in the loader's global
+    scope, as the Mojo 1.3.0 runtime's is on Linux, a call the library makes
+    to its own exported function still reaches its own. Without
+    `RTLD_DEEPBIND` glibc hands that call to the first copy loaded, and a
+    context of one zstd is worked on by the code of another. macOS binds by
+    library and passes either way.
+
+    The stand-in also answers NULL for a name, which must be an answer here
+    and not an abort: a Mojo pointer cannot be built from address 0.
+
+    covers: I46
+    """
+    var dir = getenv("TMPDIR", "/tmp").rstrip("/") + "/m0-test-zstd-" + String(getpid())
+    var captor_path = dir + "-captor.so"
+    var library_path = dir + "-library.so"
+    _build("-DCAPTOR", captor_path)
+    _build("", library_path)
+    # The default mode, which is the point: RTLD_GLOBAL.
+    var captor = OwnedDLHandle(captor_path)
+    assert_true(captor.check_symbol("ZSTD_versionNumber"))
+
+    var paths = List[String]()
+    paths.append(library_path)
+    var library = open_zstd(paths)
+    assert_equal(library.fns.version_number(), 19999)
+    assert_equal(library.fns.error_name(1), "its own")
+    assert_equal(library.fns.error_name(7), "unknown error")
+    _ = captor^
+
+    var rm = c_string("rm -f '" + captor_path + "' '" + library_path + "'")
+    _ = external_call["system", c_int, Int](Int(rm.unsafe_ptr()))
+    _ = rm
 
 
 def test_absent_paths_are_each_named() raises:

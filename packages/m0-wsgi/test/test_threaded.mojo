@@ -29,11 +29,11 @@ from src.threaded import (
 def test_refusal_names_the_requirement_the_version_and_the_fix() raises:
     var report = FreeThreadingReport(String("3.13.7"), False, True)
     var msg = refusal_message(4, report)
-    assert_true(msg.find("M0_THREADS=4") >= 0, msg)
-    assert_true(msg.find("requires free-threaded CPython") >= 0, msg)
-    assert_true(msg.find("3.13.7") >= 0, msg)
-    assert_true(msg.find("not a free-threaded build") >= 0, msg)
-    assert_true(msg.find("M0_WORKERS") >= 0, msg)
+    assert_true("M0_THREADS=4" in msg, msg)
+    assert_true("requires free-threaded CPython" in msg, msg)
+    assert_true("3.13.7" in msg, msg)
+    assert_true("not a free-threaded build" in msg, msg)
+    assert_true("M0_WORKERS" in msg, msg)
 
 
 def test_refusal_distinguishes_a_free_threaded_build_with_the_gil_on() raises:
@@ -41,8 +41,8 @@ def test_refusal_distinguishes_a_free_threaded_build_with_the_gil_on() raises:
     message says which one was made."""
     var report = FreeThreadingReport(String("3.14.7"), True, True)
     var msg = refusal_message(2, report)
-    assert_true(msg.find("GIL is enabled") >= 0, msg)
-    assert_true(msg.find("PYTHON_GIL") >= 0, msg)
+    assert_true("GIL is enabled" in msg, msg)
+    assert_true("PYTHON_GIL" in msg, msg)
 
 
 def test_asgi_refusal_names_the_build_the_issue_and_the_fix() raises:
@@ -51,15 +51,15 @@ def test_asgi_refusal_names_the_build_the_issue_and_the_fix() raises:
     issue so the reader can check whether it moved, and names the fix."""
     var report = FreeThreadingReport(String("3.14.7"), True, False)
     var msg = asgi_free_threading_refusal(report)
-    assert_true(msg.find("free-threaded CPython build") >= 0, msg)
-    assert_true(msg.find("3.14.7t") >= 0, msg)
-    assert_true(msg.find(PYOBJECT_LAYOUT_ISSUE) >= 0, msg)
-    assert_true(msg.find("modular/modular#5726") >= 0, msg)
-    assert_true(msg.find("GIL-enabled CPython") >= 0, msg)
-    assert_true(msg.find("--workers") >= 0, msg)
+    assert_true("free-threaded CPython build" in msg, msg)
+    assert_true("3.14.7t" in msg, msg)
+    assert_true(PYOBJECT_LAYOUT_ISSUE in msg, msg)
+    assert_true("modular/modular#5726" in msg, msg)
+    assert_true("GIL-enabled CPython" in msg, msg)
+    assert_true("--workers" in msg, msg)
     # Where an agent meets it: uv picked 3.14t, the only 3.14 installed, and
     # keeps the venv it built on it under a 3.14 pin.
-    assert_true(msg.find("uv sync --python 3.14+gil") >= 0, msg)
+    assert_true("uv sync --python 3.14+gil" in msg, msg)
 
 
 def test_exit_code_is_sysexits_ex_config() raises:

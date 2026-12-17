@@ -24,9 +24,9 @@ and needs neither a toolchain nor a network.
 `uv sync` installs the two packages `pyproject.toml` pins exactly: `m0`, and
 the one `mojo` that `m0` release was tested on.
 
-<!-- observed: uv.lock's wheel sizes and the installed RECORDs, mojo 1.2.0, 2026-10-29 -->
-The first `uv sync` downloads about 205 MB of toolchain (225 MB on Linux
-x86-64), which unpacks to about 630 MB in `.venv`, most of it the compiler
+<!-- observed: uv.lock's wheel sizes and the installed RECORDs, mojo 1.3.0, 2026-12-17 -->
+The first `uv sync` downloads about 110 MB of toolchain (115 MB on Linux
+x86-64), which unpacks to about 320 MB in `.venv`, most of it the compiler
 and the debugger's libraries. A second project takes it from uv's cache.
 
 ```text

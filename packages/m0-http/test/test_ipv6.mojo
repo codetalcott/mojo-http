@@ -30,6 +30,7 @@ from m0_server.address import (
     parse_address,
 )
 from m0_server.c.address import AddressFamily
+from m0_server.c.fd import Fd
 from m0_server.c.network import (
     InetAddress,
     SocketAddress,
@@ -84,7 +85,7 @@ def _set_v6only_raw(fd: Int, on: Bool) raises:
 
 def _port(fd: Int) raises -> Int:
     var address = SocketAddress()
-    getsockname(RawFileDescriptor(c_int(fd)), address)
+    getsockname(Fd(c_int(fd)), address)
     return address.host_port()[1]
 
 
@@ -94,7 +95,7 @@ def _connect_v4(port: Int) raises -> Int:
     var address = SocketAddress(
         AddressFamily.AF_INET, UInt16(port), inet_pton[AddressFamily.AF_INET](String("127.0.0.1"))
     )
-    connect(RawFileDescriptor(c_int(fd)), address)
+    connect(Fd(c_int(fd)), address)
     return fd
 
 
@@ -105,7 +106,7 @@ def _v4_refused(port: Int) raises -> Bool:
         AddressFamily.AF_INET, UInt16(port), inet_pton[AddressFamily.AF_INET](String("127.0.0.1"))
     )
     try:
-        connect(RawFileDescriptor(c_int(fd)), address)
+        connect(Fd(c_int(fd)), address)
     except e:
         close_fd(fd)
         return e.errno == ErrNo.ECONNREFUSED
@@ -119,7 +120,7 @@ def _connect_v6(port: Int) raises -> Int:
     var address = SocketAddress(
         AddressFamily.AF_INET6, UInt16(port), inet_pton[AddressFamily.AF_INET6](String("::1"))
     )
-    connect(RawFileDescriptor(c_int(fd)), address)
+    connect(Fd(c_int(fd)), address)
     return fd
 
 
@@ -150,11 +151,11 @@ def test_af_inet6_is_the_platforms() raises:
     var local = _sockaddr_in6(String("::1"), 0)
     var bound = True
     try:
-        bind(RawFileDescriptor(c_int(fd)), local)
+        bind(Fd(c_int(fd)), local)
     except e:
         bound = False
     var name = SocketAddress()
-    getsockname(RawFileDescriptor(c_int(fd)), name)
+    getsockname(Fd(c_int(fd)), name)
     close_fd(fd)
     assert_true(bound, "an AF_INET6 socket did not bind ::1")
     assert_equal(name.family(), Int(AddressFamily.AF_INET6.value), "the kernel's family for the socket")
@@ -473,12 +474,12 @@ def test_a_dual_stack_listener_answers_both_families() raises:
     assert_true(port > 0)
 
     var c4 = _connect_v4(port)
-    var a4 = accept_with_peer(RawFileDescriptor(c_int(lfd)))
+    var a4 = accept_with_peer(Fd(c_int(lfd)))
     assert_equal(a4[1], "127.0.0.1", "an IPv4 client of :: is reported as IPv4")
     assert_equal(a4[2], _port(c4), "the client's own port")
 
     var c6 = _connect_v6(port)
-    var a6 = accept_with_peer(RawFileDescriptor(c_int(lfd)))
+    var a6 = accept_with_peer(Fd(c_int(lfd)))
     assert_equal(a6[1], "::1")
     assert_equal(a6[2], _port(c6))
 
@@ -498,7 +499,7 @@ def test_an_ipv6_loopback_listener_refuses_ipv4() raises:
     var port = Int(listener.socket.get_sock_name()[1])
     assert_true(_v4_refused(port), "127.0.0.1 reached a [::1] listener")
     var c6 = _connect_v6(port)
-    var a6 = accept_with_peer(RawFileDescriptor(c_int(lfd)))
+    var a6 = accept_with_peer(Fd(c_int(lfd)))
     assert_equal(a6[1], "::1")
     close_fd(c6)
     close_fd(Int(a6[0].value))
@@ -533,7 +534,7 @@ def test_dual_stack_is_set_not_inherited() raises:
     _set_v6only_raw(fd, True)
     assert_equal(_v6only(fd), 1)
     var sock = Socket[TCPAddr[NetworkType.tcp]](
-        fd=RawFileDescriptor(c_int(fd)),
+        fd=Fd(c_int(fd)),
         local_address=TCPAddr[NetworkType.tcp](ip="::", port=0),
         family=AddressFamily.AF_INET6,
     )
@@ -661,10 +662,10 @@ def test_the_banner_names_the_port_bound() raises:
         assert_true(port > 0, "the listener is not bound")
         var host = String("[::1]") if address.startswith("[") else String("127.0.0.1")
         assert_true(
-            text.find("m0_server: listening on http://" + host + ":" + String(port) + "\n") != -1,
+            "m0_server: listening on http://" + host + ":" + String(port) + "\n" in text,
             String("the banner does not name the port bound (", port, "): ", repr(text)),
         )
-        assert_true(text.find("Lightbug") == -1, String("the banner names the upstream: ", repr(text)))
+        assert_true("Lightbug" not in text, String("the banner names the upstream: ", repr(text)))
 
 
 def test_the_banner_of_a_tls_port_says_https() raises:
@@ -675,7 +676,7 @@ def test_the_banner_of_a_tls_port_says_https() raises:
     """
     var got = _banner_of("127.0.0.1:0", secure=True)
     assert_true(
-        got[0].find(String("m0_server: listening on https://127.0.0.1:", got[1], "\n")) != -1,
+        String("m0_server: listening on https://127.0.0.1:", got[1], "\n") in got[0],
         String("the banner of a TLS port: ", repr(got[0])),
     )
 

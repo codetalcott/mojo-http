@@ -9,6 +9,7 @@ connection runs its eager read (`_admit_connection`), which on a loop that
 runs `func` itself is the whole request.
 """
 
+from m0_server.c.fd import Fd
 from m0_server.c.fdpass import RECV_FD_EMPTY
 from m0_server.c.fcntl import set_nonblocking
 from m0_server.event_loop_backend import EventLoopBackend
@@ -165,7 +166,7 @@ def _admit_connection[T: HTTPService, B: EventLoopBackend](
     the pipelined tail. `fd_val` is already this process's own
     descriptor; a failure to place it closes it here.
     """
-    var new_fd = RawFileDescriptor(c_int(fd_val))
+    var new_fd = Fd(c_int(fd_val))
 
     # A loop with every slot in use takes one back from a connection a
     # deadline is counting down, and refuses this one only when none is
@@ -292,7 +293,7 @@ def _admit_handoffs[T: HTTPService, B: EventLoopBackend](
         ):
             # The sibling's channel holds its own reference now.
             try:
-                close(RawFileDescriptor(c_int(fd)))
+                close(Fd(c_int(fd)))
             except:
                 pass
             continue
@@ -349,7 +350,7 @@ def _accept_batch[T: HTTPService, B: EventLoopBackend](
     wait that no longer blocks.
     """
     for _ in range(budget):
-        var new_fd: RawFileDescriptor
+        var new_fd: Fd
         var peer_host: String
         var peer_port: Int
         try:

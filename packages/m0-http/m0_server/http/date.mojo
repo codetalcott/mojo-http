@@ -53,7 +53,7 @@ def http_date_from_unix(t: Int64) -> String:
     # signature. This is the program's only `gmtime_r` declaration.
     var tm_opt = external_call[
         "gmtime_r",
-        OptionalPointer[Int32, MutUntrackedOrigin],
+        Optional[Pointer[Int32, MutUntrackedOrigin]],
         Pointer[Int64, MutUntrackedOrigin],
         Pointer[Int32, MutUntrackedOrigin],
     ](buf, tm_buf)

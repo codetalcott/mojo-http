@@ -303,6 +303,116 @@ def inspect_elf(path):
     return search, deps, soname
 
 
+SHT_DYNSYM = 11
+STB_GLOBAL, STB_WEAK = 1, 2
+STV_DEFAULT, STV_HIDDEN, STV_PROTECTED = 0, 2, 3
+
+# Modular's own prefixes for the runtime's C entry points. Nothing else
+# spells a name this way, so leaving one exported captures nobody, and the
+# runtime may look its own up by name, which no file's import table records.
+RUNTIME_PREFIXES = ("KGEN_", "AsyncRT_", "MLog_")
+
+# The library every binary that links MAX needs. MAX loads more of itself at
+# run time (libMGPRT, for a GPU), which its import table does not say.
+MAX_BINDINGS = "libAsyncRTMojoBindings.so"
+
+
+class ElfSymbol:
+    """One `.dynsym` entry: what it is called, and where its visibility is."""
+
+    __slots__ = ("name", "bind", "visibility", "defined", "other_offset")
+
+    def __init__(self, name, bind, visibility, defined, other_offset):
+        self.name = name
+        self.bind = bind
+        self.visibility = visibility
+        self.defined = defined
+        self.other_offset = other_offset
+
+    @property
+    def exported(self):
+        """Can another file's reference bind here? The loader skips a hidden
+        or internal definition, and `STB_GNU_UNIQUE` (10) is left alone: one
+        instance per process is what that binding asks for."""
+        return (
+            self.defined
+            and self.bind in (STB_GLOBAL, STB_WEAK)
+            and self.visibility in (STV_DEFAULT, STV_PROTECTED)
+        )
+
+
+def parse_elf_symbols(data):
+    """Every entry of a 64-bit ELF file's dynamic symbol table."""
+    if data[:4] != b"\x7fELF" or data[4] != 2:
+        raise InspectError("not a 64-bit ELF")
+    end = "<" if data[5] == 1 else ">"
+    (e_shoff,) = struct.unpack_from(end + "Q", data, 0x28)
+    e_shentsize, e_shnum = struct.unpack_from(end + "HH", data, 0x3A)
+    sections = [
+        struct.unpack_from(end + "IIQQQQIIQQ", data, e_shoff + i * e_shentsize)
+        for i in range(e_shnum)
+    ]
+    tables = [s for s in sections if s[1] == SHT_DYNSYM]
+    if not tables:
+        # A file with no section headers would otherwise read as one that
+        # exports nothing, which is the answer that gets it passed.
+        raise InspectError("no SHT_DYNSYM section, so its exports cannot be read")
+    out = []
+    for _, _, _, _, offset, size, link, _, _, entsize in tables:
+        strings = sections[link][4]
+        for at in range(offset + entsize, offset + size, entsize):
+            name, info, other, shndx = struct.unpack_from(end + "IBBH", data, at)
+            stop = data.index(b"\x00", strings + name)
+            out.append(
+                ElfSymbol(
+                    data[strings + name : stop].decode("utf-8", "replace"),
+                    info >> 4,
+                    other & 3,
+                    shndx != 0,
+                    at + 5,
+                )
+            )
+    return out
+
+
+def elf_symbols(path):
+    with open(path, "rb") as fh:
+        data = fh.read()
+    try:
+        return parse_elf_symbols(data)
+    except InspectError as exc:
+        raise InspectError(f"{path}: {exc}") from None
+
+
+def unshared_exports(symbols):
+    """The exports only their own file uses: {file: [ElfSymbol]}.
+
+    `symbols` is {file: its symbols} for EVERY file loaded together, the
+    executable included. An export stays when another of the files imports
+    it, when another defines it too (a C++ template or inline variable both
+    emitted, which the loader folds into one), or when it is the runtime's
+    own. What is left is a library the runtime carries inside itself.
+    """
+    imported, definers = set(), {}
+    for path, entries in symbols.items():
+        for s in entries:
+            if not s.defined:
+                imported.add(s.name)
+            else:
+                definers.setdefault(s.name, set()).add(path)
+    return {
+        path: [
+            s
+            for s in entries
+            if s.exported
+            and s.name not in imported
+            and len(definers[s.name]) == 1
+            and not s.name.startswith(RUNTIME_PREFIXES)
+        ]
+        for path, entries in symbols.items()
+    }
+
+
 def inspect(path):
     """(search_paths, dependencies, own_name) for either format."""
     if classify(path) == "macho":
@@ -357,6 +467,35 @@ def _lc_build_version(major, minor):
     return struct.pack(
         "<IIIIII", LC_BUILD_VERSION, 24, 1, (major << 16) | (minor << 8), 0, 0
     )
+
+
+def _elf(symbols, sections=True):
+    """A minimal 64-bit ELF holding a `.dynsym`, for the tests.
+
+    `symbols` are (name, bind, visibility, defined). `sections=False` keeps
+    the bytes and drops the section headers, as a stripped file may.
+    """
+    strings, entries = b"\x00", [b"\x00" * 24]
+    for name, bind, visibility, defined in symbols:
+        # 0x80 is an architecture's bit, which no edit may clear.
+        entries.append(struct.pack(
+            "<IBBHQQ", len(strings), bind << 4, 0x80 | visibility, 1 if defined else 0, 0, 0
+        ))
+        strings += name.encode() + b"\x00"
+    table = b"".join(entries)
+    strings_at, table_at = 64, 64 + len(strings)
+    headers_at = table_at + len(table)
+    headers = b"\x00" * 64
+    headers += struct.pack("<IIQQQQIIQQ", 0, 3, 0, 0, strings_at, len(strings), 0, 0, 1, 0)
+    headers += struct.pack(
+        "<IIQQQQIIQQ", 0, SHT_DYNSYM, 0, 0, table_at, len(table), 1, 1, 8, 24
+    )
+    head = b"\x7fELF\x02\x01\x01" + b"\x00" * 9
+    head += struct.pack(
+        "<HHIQQQIHHHHHH", 3, 183, 1, 0, 0, headers_at, 0, 64, 56, 0, 64,
+        3 if sections else 0, 0,
+    )
+    return head + strings + table + headers
 
 
 def _selftest():
@@ -431,6 +570,44 @@ def _selftest():
         if is_system_soname(soname):
             failures.append(f"{soname} must NOT be classified as a platform library")
 
+    # Which exports a bundle keeps. Each name here is one reason to stay or
+    # to go, and the runtime is worth nothing hidden whole.
+    G, W, UNIQUE = STB_GLOBAL, STB_WEAK, 10
+    runtime = _elf([
+        ("inflate", G, STV_DEFAULT, True),          # its private zlib: goes
+        ("_ZN4llvm3FooEv", W, STV_PROTECTED, True), # visible too: goes
+        ("rt_call", G, STV_DEFAULT, True),          # the binary imports it
+        ("_ZTI3Foo", W, STV_DEFAULT, True),         # both files define it
+        ("KGEN_CompilerRT_x", G, STV_DEFAULT, True),  # looked up by name
+        ("_ZN3Foo8instanceE", UNIQUE, STV_DEFAULT, True),  # one per process
+        ("already", G, STV_HIDDEN, True),
+        ("malloc", G, STV_DEFAULT, False),
+    ])
+    binary = _elf([
+        ("rt_call", G, STV_DEFAULT, False),
+        ("_ZTI3Foo", W, STV_DEFAULT, True),
+    ])
+    table = parse_elf_symbols(runtime)
+    check("dynsym names", [s.name for s in table][:3], ["inflate", "_ZN4llvm3FooEv", "rt_call"])
+    check("dynsym defined", [s.name for s in table if not s.defined], ["malloc"])
+    private = unshared_exports({"rt": table, "bin": parse_elf_symbols(binary)})
+    check("unshared exports", [s.name for s in private["rt"]], ["inflate", "_ZN4llvm3FooEv"])
+    check("a lone file's", [s.name for s in unshared_exports({"rt": table})["rt"]],
+          ["inflate", "_ZN4llvm3FooEv", "rt_call", "_ZTI3Foo"])
+    patched = bytearray(runtime)
+    for s in private["rt"]:
+        patched[s.other_offset] = patched[s.other_offset] & ~3 | STV_HIDDEN
+    after = {s.name: s for s in parse_elf_symbols(bytes(patched))}
+    check("hidden by its offset", after["inflate"].visibility, STV_HIDDEN)
+    check("its neighbour untouched", after["rt_call"].visibility, STV_DEFAULT)
+    check("the architecture's bits kept", patched[after["inflate"].other_offset] & 0x80, 0x80)
+    check("bytes changed", sum(a != b for a, b in zip(runtime, patched)), 2)
+    try:
+        parse_elf_symbols(_elf([("inflate", G, STV_DEFAULT, True)], sections=False))
+        failures.append("an ELF with no section headers was read as exporting nothing")
+    except InspectError:
+        pass
+
     # Where otool EXISTS, assert the native parse agrees with it on real
     # artifacts. This is the strongest check available and it is why the
     # shell-out is worth keeping around as a test oracle even though it is no
@@ -480,7 +657,7 @@ def _selftest():
             print("  " + f, file=sys.stderr)
         return 1
     oracle = f", cross-checked against otool on {oracle_checked} real artifact(s)" if oracle_checked else ""
-    print(f"binfmt selftest: ok (synthetic Mach-O dylib/executable, ELF sonames{oracle})")
+    print(f"binfmt selftest: ok (synthetic Mach-O dylib/executable, ELF sonames and exports{oracle})")
     return 0
 
 

@@ -290,6 +290,9 @@ what a `views`, `board` or `producer` application adds the day it needs one.
 - A pointer handed to C does not keep its buffer alive. After an FFI call
   that reads through `x.unsafe_ptr()`, write a bare `_ = x`. Deleting that
   line is a use-after-free with no symptom at the call site.
+- `s.find(x)` and `s.rfind(x)` answer `Optional[Int]`, and the old test
+  still compiles: `s.find(x) != -1` is always true. Write `x in s`, or bind
+  the position with `if case .some(i) = s.find(x):`.
 - `from std.…` imports; `comptime` for constants; `s.as_bytes()[i]`, not
   `s[i]`; write `__init__` explicitly.
 

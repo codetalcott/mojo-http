@@ -33,12 +33,17 @@ Mojo runtime libraries (redistributed in every macOS binary artifact)
     Copyright   Modular Inc
 
     Every macOS artifact — the `m0serve` bundle and the PyPI wheel —
-    contains three Mojo runtime libraries, because the artifact resolves
+    contains four Mojo runtime libraries, because the artifact resolves
     them at load time and is useless without them:
 
         libKGENCompilerRTShared.dylib
         libMSupportGlobals.dylib
-        libAsyncRTRuntimeGlobals.dylib
+        libAsyncRTRuntimeGlobals.so
+        libLLVMSupport.dylib
+
+    (Three, the last of them a .dylib, in every artifact built on Mojo
+    1.2.0 or before. libLLVMSupport is new in the 1.3.0 wheel, and the other
+    three load it.)
 
     MODIFIED, minimally and mechanically: each library's Mach-O install name
     and rpath are rewritten so the set resolves beside itself rather than in
@@ -51,14 +56,16 @@ Mojo runtime libraries (redistributed in every macOS binary artifact)
     linking strategy rather than ours. The libm0core SHARED LIBRARY is
     statically linked there: no DT_NEEDED, no Modular file needed beside
     it, the runtime code embedded in the library. The m0serve EXECUTABLE is
-    not: it links the same three libraries dynamically on Linux exactly as
+    not: it links the same libraries dynamically on Linux exactly as
     on macOS, so its bundle and its wheel carry them as files on both
-    platforms, with DT_RUNPATH rewritten to $ORIGIN.
+    platforms, with DT_RUNPATH rewritten to $ORIGIN and, from Mojo 1.3.0,
+    the exports no bundled file imports marked hidden in the dynamic symbol
+    table (st_other alone; scripts/bundle_artifact.py says why).
 
     (This entry said Linux artifacts were statically linked without
     qualification until 2026-08-25. That was measured on libm0core.so and
     assumed of the executable; the first Linux CI run to bundle m0serve
-    showed it needs all three. Either way the runtime code is redistributed
+    showed it needs them all. Either way the runtime code is redistributed
     and this entry covers it — a licence outcome should not turn on which
     platform links dynamically.)
 
@@ -86,11 +93,11 @@ Mojo runtime libraries (redistributed in every macOS binary artifact)
 
     FROM m0serve 1.16.0 (Mojo 1.2.0) THE MAX LICENSE SHIPS TOO, as
     licenses/LICENSE.max.txt: the terms of 2026-10-21, verbatim, added
-    2026-10-23. The mojo-compiler 1.2.0 wheel still declares the MAX
-    licence and ships no licence file. The MAX License of that date,
-    which governs 1.2.0, grants redistribution as part of an application
-    on condition that a human-readable copy of its terms goes with it
-    (section 1.2), and keeps the Apache terms in control of the
+    2026-10-23. The mojo-compiler wheel, 1.2.0's and 1.3.0's alike, still
+    declares the MAX licence and ships no licence file. The MAX License of
+    that date, which governs both, grants redistribution as part of an
+    application on condition that a human-readable copy of its terms goes
+    with it (section 1.2), and keeps the Apache terms in control of the
     components they cover (section 1.5). Shipping both texts satisfies
     either reading of the binaries' licence; the Apache compliance above
     is unchanged. Releases through 1.15.0 bundled earlier runtimes,
@@ -2197,6 +2204,20 @@ lightbug_http, as the package m0_server
         under turns over every twelve hours, in a page shared across the
         fork (SPEC H11, docs/notes/tls-in-the-loop.md);
         `map_shared_anonymous` maps it, and m0-http's `SharedAtomics` too.
+
+      - Toolchain migration for the Mojo 1.3.0 pin (2026-12-17), in 33
+        files, behaviour-preserving except where said. c/fd.mojo (new)
+        holds `Fd`, a descriptor as a plain integer, in place of the
+        stdlib's `RawFileDescriptor`, whose 1.3.0 form aborts on the -1 the
+        fork keeps for a closed one. `find` and `rfind` answer an
+        `Optional[Int]`, so each position is bound or the test is `in`. c/
+        fcntl.mojo, c/process.mojo and c/epoll.mojo declare `fcntl`,
+        `shm_open` and `syscall` variadic (`num_fixed_args`), which retires
+        the nine-argument pad Darwin arm64 needed above and lets a program
+        hold the stdlib's `fcntl` beside this one; poe fork-lint holds
+        them to it. A pointer is built from an address only once the
+        address is known not to be 0, which 1.3.0 aborts on
+        (docs/notes/the-pin-moves-to-1-3-0.md).
 
     For the modification history carried into this repository:
         git log --no-merges -- packages/m0-http/lightbug_http \

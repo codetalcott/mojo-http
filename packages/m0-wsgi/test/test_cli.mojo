@@ -633,7 +633,7 @@ def test_static_header_cache_control_points_to_its_flag() raises:
         _ = parse_static_header(String("Cache-Control: no-store"), List[String]())
         assert_true(False, "Cache-Control was accepted")
     except e:
-        assert_true(String(e).find("--static-cache-control") >= 0, String(e))
+        assert_true("--static-cache-control" in String(e), String(e))
 
 
 def test_from_env_reads_the_body_limits() raises:
@@ -837,17 +837,17 @@ def test_server_config_names_the_knobs_in_its_notices() raises:
     timeout name the effective limit and both of its knobs."""
     _clear_env()
     var sc = _parse([String("m.wsgi")]).server_config(AppConfig())
-    assert_true(sc.body_size_notice.find("--max-body (4m)") >= 0, sc.body_size_notice)
-    assert_true(sc.body_size_notice.find("M0_MAX_BODY") >= 0)
-    assert_true(sc.body_size_notice.find("413") >= 0)
-    assert_true(sc.body_timeout_notice.find("--body-timeout (30s)") >= 0, sc.body_timeout_notice)
-    assert_true(sc.body_timeout_notice.find("M0_BODY_TIMEOUT") >= 0)
+    assert_true("--max-body (4m)" in sc.body_size_notice, sc.body_size_notice)
+    assert_true("M0_MAX_BODY" in sc.body_size_notice)
+    assert_true("413" in sc.body_size_notice)
+    assert_true("--body-timeout (30s)" in sc.body_timeout_notice, sc.body_timeout_notice)
+    assert_true("M0_BODY_TIMEOUT" in sc.body_timeout_notice)
     var given = _parse(
         [String("m.wsgi"), String("--max-body"), String("1536"),
          String("--body-timeout"), String("5")]
     ).server_config(AppConfig())
-    assert_true(given.body_size_notice.find("--max-body (1536)") >= 0, given.body_size_notice)
-    assert_true(given.body_timeout_notice.find("--body-timeout (5s)") >= 0)
+    assert_true("--max-body (1536)" in given.body_size_notice, given.body_size_notice)
+    assert_true("--body-timeout (5s)" in given.body_timeout_notice)
     # The fork's own default prints nothing: the notice is the server's to
     # word, and an application on the bare `ServerConfig` names no flag.
     assert_equal(ServerConfig().body_size_notice, "")
@@ -926,7 +926,7 @@ def test_usage_mentions_every_flag() raises:
         String("--help"), String("--version"), String("--doctor"),
         String("-h"), String("-V"), String("MODULE[:ATTR]"),
     ]:
-        assert_true(text.find(flag) >= 0, "usage() does not mention " + flag)
+        assert_true(flag in text, "usage() does not mention " + flag)
 
 
 # --- the protocol flag -------------------------------------------------------
@@ -1639,8 +1639,8 @@ def test_replay_frames_is_a_whole_number_and_zero_is_none() raises:
         _ = _parse([String("m.wsgi"), String("--replay-frames"), String("many")])
         assert_true(False, "junk was accepted")
     except e:
-        assert_true(String(e).find("--replay-frames") >= 0, String(e))
-        assert_true(String(e).find("'many'") >= 0, String(e))
+        assert_true("--replay-frames" in String(e), String(e))
+        assert_true("'many'" in String(e), String(e))
 
 
 def test_from_env_reads_replay_frames_and_the_flag_wins() raises:
@@ -1803,7 +1803,7 @@ def test_max_connections_is_a_count_of_one_or_more_and_reaches_the_loop() raises
         _ = _parse([String("m.wsgi"), String("--max-connections"), String("0")])
         assert_true(False, "0 was accepted")
     except e:
-        assert_true(String(e).find("--max-connections") >= 0, String(e))
+        assert_true("--max-connections" in String(e), String(e))
 
 
 def test_from_env_reads_max_connections_and_the_flag_wins() raises:
@@ -1887,7 +1887,7 @@ def test_the_thread_header_is_off_unless_the_environment_turns_it_on() raises:
     var junk = ServeOptions.from_env()
     assert_false(junk.thread_header)
     assert_equal(len(junk.env_ignored), 1)
-    assert_true(junk.env_ignored[0].find("M0_THREAD_HEADER") >= 0, junk.env_ignored[0])
+    assert_true("M0_THREAD_HEADER" in junk.env_ignored[0], junk.env_ignored[0])
     _clear_env()
 
 
@@ -1921,7 +1921,7 @@ def test_ws_origins_come_from_the_flag_over_the_environment() raises:
     var junk = ServeOptions.from_env()
     assert_equal(len(junk.ws_origins), 0)
     assert_equal(len(junk.env_ignored), 1)
-    assert_true(junk.env_ignored[0].find("M0_WS_ORIGIN") >= 0, junk.env_ignored[0])
+    assert_true("M0_WS_ORIGIN" in junk.env_ignored[0], junk.env_ignored[0])
     _clear_env()
 
 

@@ -11,6 +11,7 @@ from std.os import setenv
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
 from m0_server import HTTPRequest, HTTPResponse, HTTPService, OK
+from m0_server.c.fd import Fd
 from m0_server.c.platform import MSG_DONTWAIT, PlatformBackend
 from m0_server.c.socket import close, recv
 from m0_server.connection import ConnectionState
@@ -31,7 +32,7 @@ def test_a_stream_that_asked_for_zstd_without_the_library_goes_out_plain() raise
     var config = ServerConfig()
     config.max_connections = 2
     config.sse_heartbeat_ms = 0
-    var st = LoopState(RawFileDescriptor(-1), config, String(""), True)
+    var st = LoopState(Fd(-1), config, String(""), True)
     var backend = PlatformBackend()
     var app = _NoApp()
     var pair = _stream_pair()
@@ -52,12 +53,12 @@ def test_a_stream_that_asked_for_zstd_without_the_library_goes_out_plain() raise
     assert_false(Bool(st.slot_zstd[slot]), "a context without a library")
     assert_true(st.zstd_refused, "the refusal was not recorded")
     var buf = List[UInt8](length=4096, fill=0)
-    var n = Int(recv(RawFileDescriptor(c_int(pair[1])), Span(buf), MSG_DONTWAIT))
+    var n = Int(recv(Fd(c_int(pair[1])), Span(buf), MSG_DONTWAIT))
     var wire = String(unsafe_from_utf8=Span(buf)[:n]).lower()
     assert_false("content-encoding" in wire, wire)
     assert_true(wire.endswith("\r\n\r\n: open\n\n"), wire)
-    close(RawFileDescriptor(c_int(fd)))
-    close(RawFileDescriptor(c_int(pair[1])))
+    close(Fd(c_int(fd)))
+    close(Fd(c_int(pair[1])))
 
 
 struct _NoApp(HTTPService):

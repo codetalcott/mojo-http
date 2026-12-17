@@ -834,11 +834,10 @@ def test_open_failure_does_not_say_the_same_thing_twice() raises:
         _ = open_readonly("/nonexistent-dir-xyz/nope.db")
     except e:
         message = String(e)
-    var first = message.find("unable to open database file")
-    assert_true(first >= 0, "unexpected message: " + message)
-    assert_equal(
-        message.find("unable to open database file", first + 1),
-        -1,
+    guard case .some(first) = message.find("unable to open database file") else:
+        raise Error("unexpected message: " + message)
+    assert_false(
+        Bool(message.find("unable to open database file", first + 1)),
         "the message repeats itself: " + message,
     )
 

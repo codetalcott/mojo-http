@@ -233,8 +233,7 @@ def parse_ipv6_bracketed_address[
     if address.byte_length() == 0 or address.as_bytes()[0] != UInt8(ord("[")):
         return address, UInt16(0)
 
-    var end_bracket_index = address.find("]")
-    if end_bracket_index == -1:
+    guard case .some(end_bracket_index) = address.find("]") else:
         raise ParseMissingClosingBracketError()
 
     if end_bracket_index + 1 == address.byte_length():
@@ -256,9 +255,9 @@ def validate_no_brackets[
     """Validate that the address from `start_idx` on contains no brackets."""
     var segment = StringSpan(unsafe_from_utf8=address.as_bytes()[Int(start_idx) :])
 
-    if segment.find("[") != -1:
+    if "[" in segment:
         raise ParseUnexpectedBracketError()
-    if segment.find("]") != -1:
+    if "]" in segment:
         raise ParseUnexpectedBracketError()
 
 
@@ -317,8 +316,7 @@ def parse_address[
     # An address names its port, `localhost` as much as `127.0.0.1`: read
     # as the loopback at port 0, `localhost` alone listened on a port the
     # kernel chose (review record LF45).
-    var colon_index = address.rfind(":")
-    if colon_index == -1:
+    guard case .some(colon_index) = address.rfind(":") else:
         raise ParseMissingSeparatorError()
 
     var host: StringSpan[origin]
@@ -338,12 +336,12 @@ def parse_address[
             raise ParseTooManyColonsError()
     else:
         host = StringSpan(unsafe_from_utf8=address.as_bytes()[:colon_index])
-        if host.find(":") != -1:
+        if ":" in host:
             raise ParseTooManyColonsError()
     # A listener carries no zone. macOS's `inet_pton` reads one into the
     # address and glibc's refuses it, so `[fe80::1%lo0]:8080` listened on
     # one platform and not the other (review record LF48).
-    if host.find("%") != -1:
+    if "%" in host:
         raise ParseZoneError()
 
     port = parse_port(
@@ -363,7 +361,7 @@ def parse_address[
 def is_ipv6_literal(host: StringSpan) -> Bool:
     """Whether `host` is an IPv6 address rather than an IPv4 one or a name:
     only an IPv6 literal carries a `:`."""
-    return host.find(":") != -1
+    return ":" in host
 
 
 def join_host_port(host: String, port: String) -> String:

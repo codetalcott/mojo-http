@@ -36,8 +36,7 @@ struct RequestCookieJar(Copyable, Writable):
             var chunk = String(chunk_ref).strip()
             if chunk.byte_length() == 0:
                 continue
-            var eq = chunk.find("=")
-            if eq < 0:
+            guard case .some(eq) = chunk.find("=") else:
                 continue
             var name = String(String(unsafe_from_utf8=chunk.as_bytes()[:eq]).strip())
             if name.byte_length() == 0:

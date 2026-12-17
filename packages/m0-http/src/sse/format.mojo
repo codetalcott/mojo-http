@@ -112,14 +112,16 @@ def sse_data_payload(frame: Span[Byte, _]) -> List[UInt8]:
             break
         if line.as_bytes()[0] == UInt8(ord(":")):
             continue  # comment
-        var colon = line.find(":")
+        # A line with no colon is a field name whole, its value empty.
+        var found = line.find(":")
+        var colon = found.value() if found else line.byte_length()
         # Byte-span slices, as in `split_sse_lines`: a field's name or value
         # may hold bytes that are not UTF-8 (G14).
-        var name = line if colon < 0 else String(unsafe_from_utf8=line.as_bytes()[0:colon])
+        var name = String(unsafe_from_utf8=line.as_bytes()[0:colon])
         if name != "data":
             continue
         var value = String("")
-        if colon >= 0:
+        if found:
             var start = colon + 1
             # Exactly one space after the colon is part of the framing.
             if start < line.byte_length() and line.as_bytes()[start] == UInt8(ord(" ")):

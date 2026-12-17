@@ -194,6 +194,7 @@ from m0_server.accept_share import AcceptShare
 from m0_server.address import NetworkType
 from m0_server.address import join_host_port, parse_address
 from m0_server.broadcast import BroadcastBus, publish_to_channels
+from m0_server.c.fd import Fd
 from m0_server.c.platform import PlatformBackend
 from m0_server.c.process import (
     DESCRIPTOR_HEADROOM, DESCRIPTORS_PER_CONNECTION, connections_within,
@@ -1762,7 +1763,7 @@ def _start_pool[H: AppHandler](
 
 
 def _run_loop[H: AppHandler](
-    listen_fd: RawFileDescriptor,
+    listen_fd: Fd,
     mut handler: H,
     config: ServerConfig,
     address: String,
@@ -1870,7 +1871,7 @@ def _loop_run[H: AppHandler](block: ThreadBlock) raises:
         sleep(0.001)
 
     _run_loop(
-        RawFileDescriptor(c_int(block.get(BLK_LISTEN_FD))),
+        Fd(c_int(block.get(BLK_LISTEN_FD))),
         handler,
         shared.server_config,
         shared.address,
