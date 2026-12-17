@@ -193,7 +193,13 @@ wheel's lives under `packaging/<name>/`; both are wheels only,
 `dependencies` deliberately empty. `packaging/m0serve/` is
 `pip install m0serve` (no sdist: it cannot build without the toolchain; the
 platform tag is measured from the binary; `poe smoke-wheel` proves it outside
-the tree). `packaging/m0/` is the `m0` wheel, the framework's source and the
+the tree). On Linux `bundle_artifact.py` also hides what the bundled Mojo
+runtime exports and nothing beside it imports (SPEC M32): its zstd and zlib
+otherwise answer for the application's, in every library opened after it.
+An unbundled binary still has them, so a library a Mojo module opens by
+name there wants `RTLD_DEEPBIND`, as `c/zstd.mojo` has it
+(docs/notes/the-pin-moves-to-1-3-0.md).
+`packaging/m0/` is the `m0` wheel, the framework's source and the
 CLI that builds an application against it (SPEC N23–N26, D39–D43;
 docs/notes/the-m0-wheel.md): read [packaging/m0/AGENTS.md](packaging/m0/AGENTS.md)
 before touching it, its templates, the three `scripts/` it ships

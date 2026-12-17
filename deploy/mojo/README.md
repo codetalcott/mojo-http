@@ -36,40 +36,42 @@ measurements, not prose, and the probe checks them again from outside.
 readable `libzstd.so.1`, and blobs, run with `M0_BLOBS_ZSTD=1`, must send a
 stream offered zstd that decodes frame by frame.
 
-## Measured, 2026-09-18
+## Measured, 2026-12-17
 
-On `linux/arm64` under colima on an Apple M4, with the Django demo's image
-built from the 1.4.0 wheel on the same machine. Image sizes are decimal MB;
+On `linux/arm64` under colima on an Apple M4, on Mojo 1.3.0, beside the
+Django demo's image as it was on 2026-09-18, built from the 1.4.0 wheel on
+the same machine. Image sizes are decimal MB;
 RSS is VmRSS in MiB, summed over the server's processes.
 
 | | blobs | hello | the Django demo |
 |---|---|---|---|
-| image, compressed | 29.3 MB | 29.2 MB | 60.3 MB |
-| image, unpacked | 102.1 MB | 101.6 MB | 184.6 MB |
-| the app's own bytes | 3.0 MB | 2.5 MB | — |
-| RSS idle | 13.6, one loop | 11.9 | 112.8: a 9.1 supervisor and two 52 workers |
-| RSS, 100 connections held | 16.4 (streams) | 13.2 (keep-alive) | — |
+| image, compressed | 31.3 MB | 31.1 MB | 60.3 MB |
+| image, unpacked | 106.8 MB | 105.7 MB | 184.6 MB |
+| the app's own bytes | 7.6 MB | 6.6 MB | — |
+| RSS idle | 13.6, one loop | 12.0 | 112.8: a 9.1 supervisor and two 52 workers |
+| RSS, 100 connections held | 16.3 (streams) | 13.0 (keep-alive) | — |
 
 On x86-64, the blobs image as CI's `pid1` job builds it on every pull
 request, on a GitHub runner whose docker store counts unpacked bytes (run
-35401394882): 80.1 MB unpacked, 3.4 MB of it the app, on a Debian base
+35401394882, 2026-09-18, before Mojo 1.3.0's larger runtime): 80.1 MB
+unpacked, 3.4 MB of it the app, on a Debian base
 that is smaller on amd64. RSS was 20.1 MiB idle and 24.2 MiB with 100
 streams held, more than on arm64. It built in 58 s from a cold cache, and
 the whole step, build and probe, took 66 s.
 
 **Compressed and unpacked are different numbers, and so is memory.** Until
-this date the page compared "29.2 MB" with "74 MiB". The first was the hello
+2026-09-18 the page compared "29.2 MB" with "74 MiB". The first was the hello
 image's COMPRESSED size: colima's containerd image store reports compressed
 layers from `docker image inspect`. The second was the Django demo
 CONTAINER's memory with three streams held, not an image size. The probe now
 records which size the daemon reports, and the table above gives both, for
 all three images, measured the same way.
 
-The app's own payload is four files: the binary (0.58 MB for hello, 1.07 MB
-for blobs) plus `libKGENCompilerRTShared`, `libAsyncRTRuntimeGlobals` and
-`libMSupportGlobals`. (The images above were built before Mojo 1.3.0, which
-adds a fifth, `libLLVMSupport`: the runtime goes from 2.0 MB to 6.0 MB
-unpacked, in the aarch64 wheels.) They sit on a `debian:12-slim` base of 99.1 MB
+The app's own payload is five files: the binary and the Mojo runtime, 6.0 MB
+of it, `libKGENCompilerRTShared`, `libAsyncRTRuntimeGlobals`,
+`libMSupportGlobals` and `libLLVMSupport`. (The last is new in Mojo 1.3.0;
+through 1.2.0 the runtime was three files and 2.0 MB, and the blobs image
+102.1 MB unpacked.) They sit on a `debian:12-slim` base of 99.1 MB
 unpacked. So a smaller base (distroless, or a static link) is where the next
 cut would come from, not the binary.
 

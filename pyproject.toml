@@ -9197,10 +9197,22 @@ want=$(python3 -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb')
 #    site-packages rather than some other Python's.
 mkdir -p "$work/app"
 cat > "$work/app/wheelapp.py" <<'PY'
+import os
+
+
 def application(environ, start_response):
     start_response("200 OK", [("Content-Type", "text/plain")])
+    if environ["PATH_INFO"] == "/scope":
+        import loader_scope_probe as probe
+        import m0serve
+        lib = os.path.join(os.path.dirname(m0serve.__file__), "_lib")
+        names = open("names.txt").read().split()
+        return ["\\n".join(probe.leaked([probe.CONTROL] + names, lib)).encode()]
     return [b"served from the wheel"]
 PY
+cp scripts/loader_scope_probe.py "$work/app/" || fail 'could not stage the scope probe'
+[ "$(uname)" = "Darwin" ] || python3 scripts/loader_scope_probe.py --names \
+  packaging/m0serve/src/m0serve/_lib > "$work/app/names.txt" || fail 'could not list the runtime exports'
 # From the application's directory, through `sh -c` because spawn runs a
 # command rather than a list, and `exec` so the server keeps the pid spawn
 # reported: a shell left between them was how a `kill $pid` of the wrapper
@@ -9211,6 +9223,20 @@ spawn wheel.log sh -c 'cd "$1" && exec env -u DYLD_LIBRARY_PATH -u DYLD_FALLBACK
   sh "$work/app" "$work/venv/bin/m0serve" $port
 wait_ready http://127.0.0.1:$port/ $pid
 curl -s --max-time 5 http://127.0.0.1:$port/ | grep -q 'served from the wheel' || fail 'wrong body'
+
+# 6b. The application's libraries are its own (SPEC M32). Linux only: macOS
+#     binds a call to the library it was linked against. The one name the
+#     loader must answer from the wheel's _lib is the control, which the
+#     binary imports; any other is a library the runtime carries for itself.
+if [ "$(uname)" != "Darwin" ]; then
+  curl -s --max-time 20 http://127.0.0.1:$port/scope > "$work/scope.txt" || fail 'no answer from /scope'
+  grep -qx KGEN_CompilerRT_AlignedAlloc "$work/scope.txt" \
+    || { cat "$work/scope.txt"; fail 'the scope probe did not find the runtime it looks for'; }
+  leaks=$(grep -vxc KGEN_CompilerRT_AlignedAlloc "$work/scope.txt")
+  [ "$leaks" = "0" ] || { grep -v KGEN_ "$work/scope.txt" | head -5
+    fail "$leaks of the runtime's own library names answer for the application's"; }
+  echo "loader scope OK: none of $(grep -c . "$work/app/names.txt") runtime library names reach the application"
+fi
 stop $pid
 
 # 7. The runtime the installed binary runs on is the wheel's own. The loader
@@ -9292,6 +9318,7 @@ esac
 echo "smoke-wheel OK ($base)"
 python3 scripts/emit.py --covers M7 --task smoke-wheel
 python3 scripts/emit.py --covers M8 --task smoke-wheel
+python3 scripts/emit.py --covers M32 --task smoke-wheel
 python3 scripts/emit.py --covers I22 --task smoke-wheel
 """
 

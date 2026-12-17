@@ -42,12 +42,16 @@ import sys
 
 from relocate import relocate_elf
 from binfmt import (
+    MAX_BINDINGS,
     SELF_RELATIVE,
+    STV_HIDDEN,
     SYSTEM_PREFIXES,
     InspectError,
     classify,
+    elf_symbols,
     inspect_elf,
     macho_info,
+    unshared_exports,
 )
 
 
@@ -113,6 +117,55 @@ def ensure_self_relative(path, required):
             f"bundle-artifact: {path} lacks the search paths it was to carry "
             f"after rewriting: {missing}"
         )
+
+
+def hide_unshared_exports(runtime, others, toolchain):
+    """Keep the runtime's private copies of other people's code private.
+
+    Mojo 1.3.0's `libLLVMSupport.so` carries zstd, zlib and liblzma and
+    exports all of them, and its neighbours export Abseil and xxHash. On
+    Linux a file the executable needs is in the loader's global scope, which
+    is searched FIRST for every library opened later, so the application's
+    own libraries ran on the runtime's copies: `import zlib` got LLVM's,
+    and a system libzstd 1.5.4 opened through `ctypes` failed every streamed
+    compression, half of it being 1.5.7
+    (docs/notes/the-pin-moves-to-1-3-0.md).
+
+    Setting a symbol's visibility to hidden is what the loader skips a
+    definition for, and a hidden definition still answers its own file. Only
+    the runtime copies in `runtime` are written to, never the artifact or an
+    `--also`, whose exports are its interface; `others` are read, since what
+    they import has to stay. Mach-O needs none of this: its references name
+    the library they were linked against.
+
+    A bundle with MAX in it may load a library that is not in it, so there
+    every file of the `toolchain` directory is read too. `libMGPRT` imports
+    488 names from these libraries that nothing in the bundle does.
+
+    Returns how many were hidden.
+    """
+    readers = list(others)
+    bundled = {os.path.basename(path) for path in runtime}
+    if MAX_BINDINGS in bundled:
+        readers += [
+            path
+            for path in glob.glob(os.path.join(toolchain, "*.so"))
+            if os.path.basename(path) not in bundled
+        ]
+    symbols = {path: elf_symbols(path) for path in runtime + readers}
+    private = unshared_exports(symbols)
+    count = 0
+    for path in runtime:
+        with open(path, "r+b") as fh:
+            for symbol in private[path]:
+                fh.seek(symbol.other_offset)
+                other = fh.read(1)[0]
+                fh.seek(symbol.other_offset)
+                # The low two bits are the visibility; the rest are the
+                # architecture's (aarch64 marks a vector call there).
+                fh.write(bytes([other & ~3 | STV_HIDDEN]))
+                count += 1
+    return count
 
 
 def main() -> int:
@@ -235,6 +288,16 @@ def main() -> int:
         relocate_elf(staged, art_rpaths)
         for name in copied + [os.path.basename(p) for p in roots[1:]]:
             relocate_elf(os.path.join(libdir, name), ["@loader_path"])
+        # After patchelf, which may move the tables the offsets point into.
+        try:
+            hidden = hide_unshared_exports(
+                [os.path.join(libdir, name) for name in copied], roots, modlib
+            )
+        except InspectError as exc:
+            print(f"bundle-artifact: {exc}", file=sys.stderr)
+            return 2
+        if hidden:
+            print(f"hid {hidden} exports no bundled file imports")
 
     total = os.path.getsize(staged) + sum(
         os.path.getsize(os.path.join(libdir, n))

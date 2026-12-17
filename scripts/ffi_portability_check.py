@@ -30,7 +30,12 @@ SELF-CONTAINED. The parse now lives in `binfmt.py`, which keys on the load
 command's presence and self-tests both cases. See
 docs/notes/the-c-abi-artifact.md.
 
-Exit 0 = portable. Exit 1 = depends on its build machine. Exit 2 = could not
+On Linux it also asks what the artifact does to the process it is loaded
+into: a library shipped beside it that still exports names nothing in the
+bundle imports (the Mojo runtime's own zlib and zstd) is reported, and
+refused under `--require-self-contained`.
+
+Exit 0 = portable. Exit 1 = depends on its build machine, or leaks. Exit 2 = could not
 inspect (missing tool, fat archive), which is reported rather than passed
 silently.
 
@@ -42,14 +47,17 @@ import os
 import sys
 
 from binfmt import (
+    MAX_BINDINGS,
     SELF_RELATIVE,
     SYSTEM_PREFIXES,
     InspectError,
     classify,
+    elf_symbols,
     inspect_elf,
     is_system_soname,
     macho_info,
     min_os,
+    unshared_exports,
 )
 
 
@@ -115,8 +123,8 @@ def main() -> int:
 
     here = os.path.dirname(os.path.abspath(path)) or "."
 
-    def resolves_locally(dep):
-        """Is `dep` present along one of the artifact's own search paths?
+    def beside(dep):
+        """Where `dep` is along the artifact's own search paths, or None.
 
         Not just beside the artifact: a self-relative path may point
         elsewhere, and the wheel layout depends on exactly that -- the binary
@@ -131,8 +139,8 @@ def main() -> int:
                 continue
             resolved = os.path.normpath(os.path.join(here, sp[len(prefix) :].lstrip("/")))
             if os.path.exists(os.path.join(resolved, base)):
-                return True
-        return False
+                return os.path.join(resolved, base)
+        return None
 
     unresolved, missing_beside = [], []
     for d in deps:
@@ -146,7 +154,7 @@ def main() -> int:
         if fmt == "elf" and is_system_soname(d):
             continue
         if d.startswith("@rpath/") or not os.path.isabs(d):
-            if resolves_locally(d):
+            if beside(d):
                 continue
             # Resolvable by the consumer only if the artifact looks beside
             # itself; otherwise it can only ever find it on the build box.
@@ -216,6 +224,40 @@ def main() -> int:
             print("--require-self-contained was given: this is not self-contained.")
             return 1
         return 0
+
+    if fmt == "elf":
+        # The other way an artifact reaches past itself: what its own
+        # libraries export is searched before any library the process opens
+        # later, so a private copy of zlib left visible becomes everybody's.
+        # bundle_artifact.py hides them; this reads the result.
+        shipped = {os.path.basename(d): beside(d) for d in deps if beside(d)}
+        queue = list(shipped.values())
+        while queue:
+            for d in inspect_elf(queue.pop())[1]:
+                if os.path.basename(d) not in shipped and beside(d):
+                    shipped[os.path.basename(d)] = beside(d)
+                    queue.append(beside(d))
+        try:
+            private = unshared_exports(
+                {p: elf_symbols(p) for p in [path, *shipped.values()]}
+            )
+        except InspectError as exc:
+            print(f"ffi-portability: {exc}", file=sys.stderr)
+            return 2
+        leaks = {p: private[p] for p in shipped.values() if private[p]}
+        # What a MAX bundle keeps for a library it may load later cannot be
+        # told from a leak without the toolchain it was built by.
+        if leaks and MAX_BINDINGS not in shipped:
+            print("LEAKS — a library shipped beside it exports names nothing here imports,")
+            print("which every library the process opens later would bind to:")
+            for p, symbols in leaks.items():
+                names = sorted(s.name for s in symbols)
+                # A C name is the one another project is likely to spell too.
+                names.sort(key=lambda n: n.startswith("_Z"))
+                print(f"  - {os.path.basename(p)}: {len(names)}, such as {', '.join(names[:4])}")
+            print("  bundle_artifact.py hides these; run it over the bundle again.")
+            if require_self_contained:
+                return 1
 
     if foreign_search:
         # Nothing resolves through it, so it cannot cause a load failure —

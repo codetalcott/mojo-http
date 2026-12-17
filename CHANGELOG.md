@@ -67,6 +67,12 @@ default is listed under **Behaviour changes**
     114 MB on Linux x86-64, where 1.2.0 was 203 and 223.
   - The Mojo runtime a build carries is four libraries and about 6 MB on
     Linux aarch64, where it was three and 2.
+  - On Linux that runtime exports its own zstd, zlib, liblzma and xxHash,
+    which would have answered for the libraries a served application loads.
+    The m0serve wheel and `m0 build --release` hide them (SPEC M32). A
+    binary run unbundled, from `mojo build` or `m0 dev`, still has them in
+    its process; the zstd binding here is proof against it, and another
+    library opened by name there wants `RTLD_DEEPBIND`.
   - Not fixed by it: an ASGI application on a free-threaded Python is still
     refused with 78 (modular/modular#5726), and the Linux wheels still need
     glibc 2.35 and GCC 12's libstdc++.

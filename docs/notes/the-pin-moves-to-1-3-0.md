@@ -79,6 +79,49 @@ three fixed arguments for `fcntl` and the program holding both does not
 build; three for `shm_open` and `test_the_shared_page_is_its_owners_alone`
 fails.
 
+## What the runtime brings into the process
+
+A fourth library, `libLLVMSupport`, joins the three every bundle carries. On
+Linux it and its neighbours export the code they were built from: zstd (187
+names), liblzma (60), zlib (80), xxHash (49), 952 of Abseil's and 3,260 in
+`llvm::`. 1.2.0's three libraries exported none of the first four
+and 17 names in `llvm::`. Whatever a binary is linked against is in the
+loader's global scope there, which every library opened later is resolved
+against first. So the runtime's copy answered for everyone's. macOS binds a
+call to the library it was linked to, and has none of this.
+
+It showed in CI as a compressed stream that went out plain. The demo's image
+is Debian 12, whose libzstd is 1.5.4: the binding opened it, and the calls
+it made inside itself went to LLVM's 1.5.7, which read a context laid out by
+the other. Under `m0serve`, in `python:3.11-slim-bookworm` on aarch64, with
+the released 1.19.0 wheel against this branch's before the fix:
+
+| in a served application | 1.19.0 | 1.3.0's runtime, as built | its exports hidden |
+|---|---|---|---|
+| `ctypes.CDLL("libzstd.so.1")`, streaming | works, 1.5.4 | every call fails | works, 1.5.4 |
+| `pyzstd` 0.15.9, which carries 1.5.5 | runs 1.5.5 | runs LLVM's 1.5.7 | runs 1.5.5 |
+| `zlib`, in `python:3.14-slim-bookworm` | the system's 1.2.13 | LLVM's `1.3.1.zlib-ng` | the system's 1.2.13 |
+
+`zstandard` 0.21.0, `pyarrow`, `lxml`, `xxhash`, `grpcio`, `numba` and `jax`
+gave the same answers in all three.
+
+Two changes, each failing without it:
+
+- **The bundler hides them** (SPEC M32). `bundle_artifact.py` marks hidden
+  every export in its copies of the runtime that no other bundled file
+  imports or defines too: 4,823 names in `m0serve`'s bundle. The loader
+  skips a hidden definition for everyone but the file it is in. Modular's
+  own C names stay. So do 169 `llvm::` names the runtime's files need of one
+  another, which a package exporting the same C++ names could still meet. A
+  bundle with MAX in it keeps more (3,453 hidden): MAX loads `libMGPRT` at
+  run time, whose 488 imports from these files no table in the bundle shows.
+- **The zstd binding opens its library `RTLD_DEEPBIND`** (SPEC I46), so it is
+  right in a binary that was never bundled, where the toolchain's copies are
+  as built.
+
+`scripts/loader_scope_probe.py --names` lists what a toolchain leaks. When
+it prints nothing, the hiding can go.
+
 ## What it fixes
 
 **Floats print as the number they are.** 522,729 doubles and 298,847
@@ -106,9 +149,9 @@ with `use of invalidated interior reference`.
   note](mut-arguments-and-raw-addresses.md)): `mut_copyback_matrix.py` reads
   the same verdicts.
 - **`List[-1]`** is still a bounds failure, under `mojo run` and built.
-- **The runtime grew.** A fourth library, `libLLVMSupport`, joins the three
-  every bundle carries. `bundle_artifact.py` walks the dependency graph, so it
-  picked it up with no change; the licence notices name it. One of the four is
+- **The runtime grew**, from 2.0 MB to 6.0 MB on Linux aarch64.
+  `bundle_artifact.py` walks the dependency graph, so it picked the fourth
+  library up with no change; the licence notices name it. One of the four is
   `libAsyncRTRuntimeGlobals.so` on macOS too, where the rest are `.dylib`:
   `smoke-child-publish` copied `*.dylib` and failed to load what it had.
 - **The licence** for the bundled runtime reads the same, under the same date
@@ -178,6 +221,9 @@ run there, `sabotage-host` (76 rules), `sabotage-tls` (56), `sabotage-blobs`
 (31) and `sabotage-sqlite-function` (29) the largest, with no rule missed;
 and every smoke that needs no container.
 
-The epoll backend, the variadic `syscall` and the Linux bundle are CI's:
-their bodies sit under a Linux-only `comptime if`, which no macOS build
-elaborates.
+On Linux aarch64, in a Debian 12 container: the zstd tests, `smoke-wheel`,
+`smoke-stream-zstd`, `smoke-parallel-runtime`, `smoke-blobs-image` and
+`smoke-scaffold-image`. The rest of the Linux side, the epoll backend and the
+variadic `syscall` among it, is CI's: those bodies sit under a Linux-only
+`comptime if`, which no macOS build elaborates. Nothing here ran on a GPU;
+that a bundle hides no name `libMGPRT` imports is read from the files.

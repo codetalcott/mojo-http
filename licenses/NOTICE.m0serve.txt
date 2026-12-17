@@ -53,8 +53,11 @@ has been changed. On macOS their Mach-O install name and rpath were rewritten
 so the set resolves beside itself rather than in the directory it was built
 in, and each was re-signed ad-hoc because arm64 macOS invalidates a code
 signature on any Mach-O edit. On Linux their DT_RUNPATH was rewritten to
-$ORIGIN for the same reason. No source was changed and no code was
-recompiled; the executable code is byte-for-byte as Modular built it.
+$ORIGIN for the same reason, and symbols that no file here imports (the
+copies of zstd, zlib, liblzma, LLVM and Abseil these libraries carry) were
+marked hidden in their dynamic symbol tables, so that they do not answer for
+the application's own. No source was changed and no code was recompiled; the
+executable code is byte-for-byte as Modular built it.
 
 WHY TWO LICENCE TEXTS. The sources of these libraries are licensed under
 Apache 2.0 with LLVM Exceptions in modular/modular, and this bundle

@@ -24,7 +24,9 @@ each one shape of the host:
                             unedited: `libAsyncRTMojoBindings` lands beside
                             the binary, which then answers `--doctor` and
                             serves /par from that directory with the build
-                            venv unreachable
+                            venv unreachable. On Linux the bundle exports none
+                            of the runtime's zstd, and hides no name a GPU's
+                            `libMGPRT`, loaded later, imports
 
 What is never done here: a request to /par under two forked workers. Before
 the refusal that request never answered, the worker's loop stayed wedged
@@ -50,6 +52,8 @@ import tempfile
 import threading
 
 import probelib
+from binfmt import STV_HIDDEN, elf_symbols
+from bundle_artifact import modular_lib_dir
 from probelib import NotServing, fail, phase, stamp, wait_healthy
 
 TIMEOUT = 15.0
@@ -139,6 +143,26 @@ def expect_route(port: int, path: str, prefix: str, thread: str | None) -> int:
     if not m:
         fail("%s body is not the route's shape: %r" % (path, body[:80]))
     return int(m.group(1)), int(m.group(2))
+
+
+def check_bundle_exports(dist: str) -> None:
+    """What the bundler hid, on Linux (SPEC M32): the runtime's zstd, and no
+    name `libMGPRT` imports. A GPU path loads that library at run time, so
+    no import table in the bundle names it and only this would notice."""
+    entries = [s for n in sorted(os.listdir(dist)) if n.endswith(".so")
+               for s in elf_symbols(os.path.join(dist, n)) if s.defined]
+    leaked = sorted(s.name for s in entries if s.exported and s.name.startswith("ZSTD_"))
+    if leaked:
+        fail("the bundle still exports the runtime's own zstd: %d names, such as %s"
+             % (len(leaked), leaked[0]))
+    hidden = {s.name for s in entries if s.visibility == STV_HIDDEN}
+    if not hidden:
+        fail("the bundler hid nothing, so this phase proves nothing")
+    later = {s.name for s in elf_symbols(os.path.join(modular_lib_dir(), "libMGPRT.so"))
+             if not s.defined}
+    broken = sorted(later & hidden)
+    if broken:
+        fail("the bundle hides %d names libMGPRT imports, such as %s" % (len(broken), broken[0]))
 
 
 def main() -> int:
@@ -269,6 +293,8 @@ def main() -> int:
         names = sorted(os.listdir(dist))
         if not any(n.startswith("libAsyncRTMojoBindings") for n in names):
             fail("the bundle lacks libAsyncRTMojoBindings, which the binary links: %r" % names)
+        if sys.platform != "darwin":
+            check_bundle_exports(dist)
         shipped = os.path.join(dist, "host_parallel")
         # From elsewhere, with nothing in the environment pointing back at
         # the venv: the search path is the bundle's own directory or nothing.

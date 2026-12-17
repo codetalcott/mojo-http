@@ -77,7 +77,7 @@ The image's last layer measures the image from inside and writes
 | `version` | the project's `pyproject.toml` |
 
 <!-- observed: docs/notes/dev-image-and-a-release.md, the views scaffold on Linux aarch64 in colima on an M4, cold; the JSON above is that measurement with the arch and cpu of an x86-64 build -->
-The `views` scaffold's `/app` is about 3 MB and the image about 102 MB
+The `views` scaffold's `/app` is about 7.5 MB and the image about 108 MB
 unpacked, nearly all of it the Debian base. A cold build spends about 10 s
 on apt, 5 s on the frozen sync and 13 s compiling.
 
