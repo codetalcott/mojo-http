@@ -321,7 +321,7 @@ def _parse_int(text: String) raises -> Int:
     `sum()` of an `int8` column is one — can exceed 64 bits, and wrapping
     would answer a plausible number with no error. Each digit is checked
     against the limit BEFORE it is taken, and the limit of a negative value
-    is one larger, so `-9223372036854775808` (`Int.MIN`) parses and
+    is one larger, so `-9223372036854775808` (`Int.min`) parses and
     `9223372036854775808` does not.
     """
     var b = text.as_bytes()
@@ -336,7 +336,7 @@ def _parse_int(text: String) raises -> Int:
         i = 1
     if i >= len(b):
         raise Error("`" + text + "` is not an integer")
-    var limit = UInt64(Int.MAX) + (UInt64(1) if negative else UInt64(0))
+    var limit = UInt64(Int.max) + (UInt64(1) if negative else UInt64(0))
     var n = UInt64(0)
     while i < len(b):
         if b[i] < UInt8(ord("0")) or b[i] > UInt8(ord("9")):
@@ -348,6 +348,6 @@ def _parse_int(text: String) raises -> Int:
         i += 1
     if not negative:
         return Int(n)
-    if n > UInt64(Int.MAX):
-        return Int.MIN
+    if n > UInt64(Int.max):
+        return Int.min
     return -Int(n)

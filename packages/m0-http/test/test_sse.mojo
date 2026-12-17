@@ -18,23 +18,23 @@ from src.sse.registry import SSERegistry, MAX_PENDING_BYTES
 def test_format_sse_event() raises:
     """SSE event should have id, event, data fields."""
     var s = format_sse_event(1, "update", '{"id":1}')
-    assert_true(s.find("id: 1") >= 0)
-    assert_true(s.find("event: update") >= 0)
-    assert_true(s.find('data: {"id":1}') >= 0)
+    assert_true("id: 1" in s)
+    assert_true("event: update" in s)
+    assert_true('data: {"id":1}' in s)
 
 
 def test_format_sse_heartbeat() raises:
     """Heartbeat should be a comment line."""
     var s = format_sse_heartbeat()
-    assert_true(s.find(": heartbeat") >= 0)
+    assert_true(": heartbeat" in s)
 
 
 def test_format_sse_multiline_data() raises:
     """Multi-line data should produce multiple data: fields."""
     var s = format_sse_event(1, "update", "line1\nline2\nline3")
-    assert_true(s.find("data: line1\n") >= 0)
-    assert_true(s.find("data: line2\n") >= 0)
-    assert_true(s.find("data: line3\n") >= 0)
+    assert_true("data: line1\n" in s)
+    assert_true("data: line2\n" in s)
+    assert_true("data: line3\n" in s)
     assert_true(s.endswith("\n\n"))
 
 
@@ -69,17 +69,17 @@ def test_bare_cr_does_not_escape_the_data_field() raises:
     a `data: a` field followed by a malformed `b` field.
     """
     var s = format_sse_event(1, "update", "a\rb")
-    assert_true(s.find("data: a\n") >= 0)
-    assert_true(s.find("data: b\n") >= 0)
-    assert_false(s.find("data: a\rb") >= 0)
+    assert_true("data: a\n" in s)
+    assert_true("data: b\n" in s)
+    assert_false("data: a\rb" in s)
 
 
 def test_crlf_payload_splits_cleanly() raises:
     """Windows-style payloads produce clean data fields with no stray CR."""
     var s = format_sse_event(1, "update", "<div>\r\n  <p>hi</p>\r\n</div>")
-    assert_true(s.find("data: <div>\n") >= 0)
-    assert_true(s.find("data:   <p>hi</p>\n") >= 0)
-    assert_false(s.find("\r") >= 0)
+    assert_true("data: <div>\n" in s)
+    assert_true("data:   <p>hi</p>\n" in s)
+    assert_false("\r" in s)
 
 
 def _raw_text(*bytes: Int) -> String:
@@ -147,7 +147,7 @@ def test_invalid_utf8_after_a_line_break_does_not_trap() raises:
 def test_no_event_id_omits_id_field() raises:
     """NO_EVENT_ID emits no id: line at all."""
     var s = format_sse_event(NO_EVENT_ID, "update", "x")
-    assert_false(s.find("id:") >= 0)
+    assert_false("id:" in s)
     assert_true(s.startswith("event: update\n"))
 
 
@@ -338,8 +338,8 @@ def test_notify_delegates_to_notify_frame() raises:
     reg.subscribe(0, "/x", 0)
     _ = reg.notify("/x", 1, "update", "hello")
     var out = _as_text(reg.drain(0))
-    assert_true(out.find("event: update") >= 0)
-    assert_true(out.find("data: hello") >= 0)
+    assert_true("event: update" in out)
+    assert_true("data: hello" in out)
 
 
 def test_subscriber_introspection() raises:

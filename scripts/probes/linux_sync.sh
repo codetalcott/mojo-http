@@ -30,7 +30,7 @@
 # all -- measured against a remote host whose /src lacked `bench`.
 set -euo pipefail
 cd /src
-tar --exclude=.venv --exclude=.git --exclude='packages/*/*.mojoc' --exclude='bin/m0serve*' --exclude='bin/*.dylib' --exclude='.claude' \
+tar --exclude=.venv --exclude=.git --exclude='packages/*/*.mojoc' --exclude='bin/m0serve*' --exclude='bin/lib*' --exclude='.claude' \
     --exclude='packaging/*/src/*/_bin' --exclude='packaging/*/src/*/_lib' --exclude='packaging/*/licenses' --exclude='packaging/*/src/*/licenses' --exclude='__pycache__' \
     -cf - packages packaging scripts apps pyproject.toml bench | (cd /work && tar -xf -)
 # A tar copy carries no deletion: a file moved or removed on the Mac

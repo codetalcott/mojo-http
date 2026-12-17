@@ -1,19 +1,17 @@
 #!/usr/bin/env python3
 """Three mechanical defects of the lightbug fork, refused by text.
 
-1. A variadic libc function called through `external_call` outside its
-   sanctioned wrapper. Darwin arm64 passes ALL variadic arguments on the
-   stack, so a fixed-argument declaration (`external_call["shm_open", c_int,
-   ptr, c_int, c_int]`) hands the callee stack garbage for its mode (review
-   record LF17: a shared page created with mode 0o0, 0o1 and 0o744). The
-   shape that works is `c/fcntl.mojo`'s `_fcntl`: dummies fill x0-x7 so the
-   variadic arguments land on the stack. The list of variadic symbols is
-   VARIADIC below, one place; SANCTIONED names the one file that may call
-   each (SANCTIONED_LINUX_ONLY: the `syscall` of `epoll_pwait2_ns`, never
-   compiled on Darwin). A new variadic call means a new SANCTIONED entry, which is a review
-   of the call's shape. `c/fcntl.mojo`'s docstring names the Darwin pair
-   (SANCTIONED), and this checks that it does; `syscall` is Linux-only and
-   documented at its own call, which is not checked.
+1. A variadic C function called through `external_call` without saying so,
+   or outside its one wrapper. Darwin arm64 passes ALL variadic arguments on
+   the stack, so a fixed-argument declaration (`external_call["shm_open",
+   c_int, ptr, c_int, c_int]`) hands the callee stack garbage for its mode
+   (review record LF17: a shared page created with mode 0o0, 0o1 and 0o744).
+   `num_fixed_args=` is how `external_call` is told, and every call to a
+   symbol in VARIADIC must pass it, by that name. SANCTIONED names the one
+   file that may call each, because a program holds one declaration of a
+   symbol: a second that differs, the stdlib's included, does not build. A
+   new variadic call means a new SANCTIONED entry, and `c/fcntl.mojo`'s
+   docstring names them all, which this checks.
    Scope: every `.mojo` under packages/, apps/, scripts/ and packaging/, since
    the ABI hazard is not the fork's alone. m0-sqlite and m0-postgres call C
    through `dlopen`, not `external_call`, and are outside what this reads.
@@ -67,18 +65,10 @@ VARIADIC = frozenset([
     "execlp",
 ])
 
-# variadic symbol -> the files (relative to ROOT) that may call it, each in
-# `_fcntl`'s shape (Darwin: dummies fill x0-x7, the variadic argument last).
+# variadic symbol -> the files (relative to ROOT) that may call it.
 SANCTIONED = {
     "fcntl": ["packages/m0-http/m0_server/c/fcntl.mojo"],
     "shm_open": ["packages/m0-http/m0_server/c/process.mojo"],
-}
-
-# Variadic symbols called on Linux only, where a variadic integer or pointer
-# argument travels as a fixed one does (x86-64 SysV, AAPCS64-Linux), so no
-# Darwin dummies are needed. Their files carry the argument for it, and the
-# call is never compiled on Darwin: `epoll_pwait2_ns` documents `syscall`.
-SANCTIONED_LINUX_ONLY = {
     "syscall": ["packages/m0-http/m0_server/c/epoll.mojo"],
 }
 
@@ -191,9 +181,22 @@ def first_argument(src, pos):
     return "expr", " ".join(m.group(0).split())
 
 
+_FIXED = re.compile(r"\bnum_fixed_args\s*=")
+
+
+def bracket(mask, pos):
+    """The text from `pos`, just past a `[`, to the `]` that closes it."""
+    depth = 1
+    for i in range(pos, len(mask)):
+        depth += (mask[i] == "[") - (mask[i] == "]")
+        if depth == 0:
+            return mask[pos:i]
+    return mask[pos:]
+
+
 def check_variadic(rel, src, dynamic_allowed=None):
-    """Findings for one file: variadic `external_call`s outside SANCTIONED,
-    and calls whose first argument is not a string literal (a name held in
+    """Findings for one file: variadic `external_call`s that do not pass
+    `num_fixed_args`, or sit outside SANCTIONED, and calls whose first argument is not a string literal (a name held in
     a `comptime` constant would hide the symbol), unless allowed."""
     dynamic_allowed = DYNAMIC_ALLOWED if dynamic_allowed is None else dynamic_allowed
     # Comments, docstrings and strings blanked to find real call sites; the
@@ -212,13 +215,19 @@ def check_variadic(rel, src, dynamic_allowed=None):
                     f"as a literal, or allow it in scripts/fork_lint.py DYNAMIC_ALLOWED "
                     f"with its reason"
                 )
-        elif val in VARIADIC and rel not in SANCTIONED.get(val, []) + SANCTIONED_LINUX_ONLY.get(val, []):
-            found.append(
-                f"{rel}:{line}: external_call[\"{val}\"] -- `{val}` is variadic and "
-                f"Darwin arm64 passes variadic arguments on the stack; declare it "
-                f"in the shape of c/fcntl.mojo's `_fcntl` and sanction it in "
-                f"scripts/fork_lint.py SANCTIONED"
-            )
+        elif val in VARIADIC:
+            if not _FIXED.search(bracket(mask, m.end())):
+                found.append(
+                    f"{rel}:{line}: external_call[\"{val}\"] -- `{val}` is variadic and "
+                    f"Darwin arm64 passes variadic arguments on the stack; say how many "
+                    f"are fixed, external_call[\"{val}\", ..., num_fixed_args=n]"
+                )
+            if rel not in SANCTIONED.get(val, []):
+                found.append(
+                    f"{rel}:{line}: external_call[\"{val}\"] -- a program holds one "
+                    f"declaration of a C symbol; call the wrapper that has it, or name "
+                    f"this file in scripts/fork_lint.py SANCTIONED"
+                )
     for m in _ALIAS.finditer(mask):
         line = mask.count("\n", 0, m.start()) + 1
         text = src.split("\n")[line - 1]
@@ -351,7 +360,7 @@ def lint(root):
     for f, _, _ in GUARDED:
         if not (root / f).is_file():
             problems.append(f"GUARDED names {f}, which does not exist")
-    for rels in [*SANCTIONED.values(), *SANCTIONED_LINUX_ONLY.values()]:
+    for rels in SANCTIONED.values():
         for rel in rels:
             if not (root / rel).is_file():
                 problems.append(f"SANCTIONED names {rel}, which does not exist")
@@ -377,16 +386,25 @@ def selftest():
     f = check_variadic("packages/m0-http/m0_server/c/socket.mojo", fixed_shm)
     expect("fixed-argument shm_open outside its wrapper", f, True)
     expect("... and it names the line", f and ":2:" in f[0], True)
-    expect("shm_open in its sanctioned file",
-           check_variadic("packages/m0-http/m0_server/c/process.mojo", fixed_shm), False)
+    process = "packages/m0-http/m0_server/c/process.mojo"
+    expect("fixed-argument shm_open in its own file", check_variadic(process, fixed_shm), True)
+    expect("shm_open declared variadic in its own file",
+           check_variadic(process, fixed_shm.replace("Int, c_int, c_int", "num_fixed_args=2")), False)
+    expect("shm_open declared variadic elsewhere",
+           check_variadic("apps/x/a.mojo", fixed_shm.replace("Int, c_int, c_int", "num_fixed_args=2")), True)
+    expect("num_fixed_args on another call of the same line",
+           check_variadic(process, 'external_call["shm_open", c_int, type_of(p[0])](f[num_fixed_args=2]())'), True)
+    expect("num_fixed_args only in a comment",
+           check_variadic(process, 'external_call["shm_open", c_int  # num_fixed_args=2\n]()'), True)
     expect("fcntl in the wrong file",
            check_variadic("apps/x/a.mojo", 'external_call["fcntl", c_int, c_int, c_int]()'), True)
     expect("open in an app",
            check_variadic("apps/x/a.mojo", 'external_call["open", c_int, Int]()'), True)
     expect("ioctl in a test",
            check_variadic("packages/m0-http/test/t.mojo", 'external_call["ioctl", c_int]()'), True)
-    expect("syscall in its Linux-only file",
-           check_variadic("packages/m0-http/m0_server/c/epoll.mojo", 'external_call["syscall", Int]()'), False)
+    expect("syscall in its own file",
+           check_variadic("packages/m0-http/m0_server/c/epoll.mojo",
+                          'external_call["syscall", Int, num_fixed_args=1]()'), False)
     expect("syscall elsewhere",
            check_variadic("packages/m0-http/m0_server/c/socket.mojo", 'external_call["syscall", Int]()'), True)
     for name, call in [
@@ -504,7 +522,7 @@ def main(argv):
         for p in problems:
             print("  " + p)
         return 1
-    print("fork_lint: no variadic libc symbol called outside its wrapper, no `[byte=` slice in the fork,"
+    print("fork_lint: no variadic C symbol called undeclared or outside its wrapper, no `[byte=` slice in the fork,"
           " no socket call in the event loop past its TLS layer")
     return 0
 

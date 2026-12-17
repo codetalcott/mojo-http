@@ -16,6 +16,7 @@ from std.ffi import ErrNo, c_int
 from std.sys.info import CompilationTarget
 from std.testing import assert_equal, assert_false, assert_true, TestSuite
 
+from m0_server.c.fd import Fd
 from m0_server.c.network import SocketAddress
 from m0_server.c.pipe import close_fd
 from m0_server.c.platform import MSG_DONTWAIT
@@ -96,7 +97,7 @@ def test_listen_raises_on_a_connected_socket() raises:
 def test_every_wrapper_raises_on_a_descriptor_that_is_not_open() raises:
     """EBADF from each call, each naming itself. The old ladders listed EBADF
     for most of them; the table holds the contract for every one."""
-    var bad = RawFileDescriptor(c_int(NOT_OPEN))
+    var bad = Fd(c_int(NOT_OPEN))
     var addr = SocketAddress()
     var buf = List[UInt8](length=16, fill=0)
     var err: Optional[SysError] = None
@@ -171,7 +172,7 @@ def test_an_empty_nonblocking_read_would_block() raises:
     var buf = List[UInt8](length=16, fill=0)
     var err: Optional[SysError] = None
     try:
-        _ = recv(RawFileDescriptor(c_int(pair[0])), Span(buf), MSG_DONTWAIT)
+        _ = recv(Fd(c_int(pair[0])), Span(buf), MSG_DONTWAIT)
     except e:
         err = e
     close_fd(pair[0])
@@ -239,7 +240,7 @@ def test_the_error_names_the_call_and_its_errno() raises:
     """The text m0serve prints for a listener it could not make."""
     var text = String(SysError("listen", ErrNo.EINVAL))
     assert_true(text.startswith("listen: "), text)
-    assert_true(text.find("Invalid argument") >= 0, text)
+    assert_true("Invalid argument" in text, text)
     assert_true(
         text.endswith("(errno " + String(Int(ErrNo.EINVAL.value)) + ")"), text
     )

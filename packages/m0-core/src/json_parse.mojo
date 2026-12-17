@@ -450,7 +450,7 @@ def parse_json_int(body: String, field: String) -> Optional[Int]:
         i += 1
     # Accumulate downwards, so Int's smallest value fits and its largest
     # negated does not; each step is checked before the multiply-add. The
-    # cutoff is Int.MIN truncated toward zero, whose last digit is 8.
+    # cutoff is Int.min truncated toward zero, whose last digit is 8.
     comptime CUTOFF = -922337203685477580
     var result = 0
     while i < end:

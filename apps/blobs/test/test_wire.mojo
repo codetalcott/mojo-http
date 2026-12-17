@@ -54,9 +54,9 @@ def test_every_slot_is_in_every_frame() raises:
     tracer.trace(world, shapes)
     var json = signals_json(shapes, 5, 1, world.count(), 100)
     for k in range(SLOTS):
-        assert_true(json.find(String('"_b', k, '":"')) >= 0)
-    assert_true(json.find('"_b15":""') >= 0)
-    assert_true(json.find('"_step_us":5,"_viewers":1,"_blobs":5,"_period_ms":100}') >= 0)
+        assert_true(String('"_b', k, '":"') in json)
+    assert_true('"_b15":""' in json)
+    assert_true('"_step_us":5,"_viewers":1,"_blobs":5,"_period_ms":100}' in json)
 
 
 def test_a_polygon_is_nvert_percent_pairs() raises:

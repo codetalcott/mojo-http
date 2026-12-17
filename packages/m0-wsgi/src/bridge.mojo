@@ -86,7 +86,7 @@ that is spelled as a UTF-8 encode here.
 """
 
 from std.ffi import c_char, c_long
-from std.memory import OptionalPointer, unsafe_memcpy
+from std.memory import unsafe_memcpy
 from std.python import Python, PythonObject
 from std.python._cpython import (
     CPython,
@@ -122,7 +122,7 @@ from .shim_source import SHIM_SOURCE
 comptime _PyBytes_AsString = ExternalFunction[
     "PyBytes_AsString",
     # char *PyBytes_AsString(PyObject *o)
-    def(PyObjectPtr) thin abi("C") -> OptionalPointer[c_char, ImmutAnyOrigin],
+    def(PyObjectPtr) thin abi("C") -> Optional[Pointer[c_char, ImmAnyOrigin]],
 ]
 """The response body's exit: a direct read of the `bytes` buffer.
 Measured at **1.0 ns**, against 1,095 ns for the `ctypes` round trip through
@@ -132,7 +132,7 @@ comptime _PyBytes_FromStringAndSize = ExternalFunction[
     "PyBytes_FromStringAndSize",
     # PyObject *PyBytes_FromStringAndSize(const char *v, Py_ssize_t len)
     def(
-        OptionalPointer[c_char, ImmutAnyOrigin], Py_ssize_t
+        Optional[Pointer[c_char, ImmAnyOrigin]], Py_ssize_t
     ) thin abi("C") -> PyObjectPtr,
 ]
 """The request body's entry: a real `bytes` built straight from the
@@ -152,7 +152,7 @@ request-invariant entries, against **214 ns** for storing them one
 comptime _PyInterpreterState_Get = ExternalFunction[
     "PyInterpreterState_Get",
     # PyInterpreterState *PyInterpreterState_Get(void)
-    def() thin abi("C") -> OptionalPointer[NoneType, MutAnyOrigin],
+    def() thin abi("C") -> Optional[Pointer[NoneType, MutAnyOrigin]],
 ]
 """The calling thread's interpreter, as an opaque pointer. Never NULL: it
 is a fatal error to call it from a thread with no thread state, and no
@@ -161,7 +161,7 @@ bridge is built on one."""
 comptime _PyInterpreterState_GetDict = ExternalFunction[
     "PyInterpreterState_GetDict",
     # PyObject *PyInterpreterState_GetDict(PyInterpreterState *interp)
-    def(OptionalPointer[NoneType, MutAnyOrigin]) thin abi("C") -> PyObjectPtr,
+    def(Optional[Pointer[NoneType, MutAnyOrigin]]) thin abi("C") -> PyObjectPtr,
 ]
 """The dict CPython keeps per interpreter for extensions to store their
 state in, which Python code cannot reach. A borrowed reference; NULL, with
@@ -294,9 +294,9 @@ struct PyBridge(Movable):
     var _k_s_state: PythonObject
     """The eight per-request scope keys, interned once like the environ's."""
 
-    var _bytes_as_string: _PyBytes_AsString.type
-    var _bytes_from: _PyBytes_FromStringAndSize.type
-    var _dict_copy: _PyDict_Copy.type
+    var _bytes_as_string: _PyBytes_AsString.T
+    var _bytes_from: _PyBytes_FromStringAndSize.T
+    var _dict_copy: _PyDict_Copy.T
     """The unbound C-API calls, resolved once from the interpreter's own
     handle. Loading is a `dlsym`; the calls it returns cost nanoseconds, so
     they are resolved here and never per request."""
@@ -1122,7 +1122,7 @@ struct PyBridge(Movable):
 
     def _head_span(
         self, ref cpy: CPython, obj: PyObjectPtr, is_bytes: Bool
-    ) raises -> Span[Byte, ImmutAnyOrigin]:
+    ) raises -> Span[Byte, ImmAnyOrigin]:
         """The bytes of one header name or value, borrowed from `obj`.
 
         A `str` answers through `PyUnicode_AsUTF8AndSize` (the object's
@@ -1138,7 +1138,7 @@ struct PyBridge(Movable):
             var maybe = self._bytes_as_string(obj)
             if not maybe:
                 raise cpy.get_error()
-            return Span[Byte, ImmutAnyOrigin](
+            return Span[Byte, ImmAnyOrigin](
                 unsafe_ptr=maybe.unsafe_value().unsafe_bitcast[UInt8](),
                 length=n,
             )

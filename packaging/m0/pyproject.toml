@@ -28,7 +28,7 @@ keywords = ["mojo", "http", "server", "htmx", "datastar", "sse"]
 license = "MIT"
 
 # Deliberately empty, and deliberately NOT `mojo==X`. The toolchain is
-# ~220 MB of wheels; a hard dependency would download it before `m0 new`
+# ~110 MB of wheels; a hard dependency would download it before `m0 new`
 # wrote a file, and would turn a version mismatch into a resolver's prose
 # instead of `m0 doctor`'s sentence naming the fix (docs/DECISIONS.md D39).
 # The pair is checked at run time against m0/_build_info.json.

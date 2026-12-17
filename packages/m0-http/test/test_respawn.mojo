@@ -38,6 +38,7 @@ from m0_server.accept_share import (
     ACCEPT_SHARE_FIRST_WORKER_SLOT, ACCEPT_SHARE_WORKER_STRIDE, AcceptShare,
     STATE_LEFT, STATE_PARKED, accept_share_slots,
 )
+from m0_server.c.fd import Fd
 from m0_server.c.fdpass import send_fd
 from m0_server.c.fcntl import set_nonblocking
 from m0_server.c.pipe import close_fd, create_shutdown_pipe
@@ -1193,7 +1194,7 @@ def _queue_to_a_worker_given_up_on(raced: Bool) raises -> List[Int]:
     # Made after the fork, so no process of the scenario holds either end.
     var ends = create_shutdown_pipe()
     var read_end = ends[0]
-    set_nonblocking(RawFileDescriptor(c_int(read_end)))
+    set_nonblocking(Fd(c_int(read_end)))
     var sent: Bool
     if raced:
         # `send_with`'s raise, and its second read of `state`, which finds

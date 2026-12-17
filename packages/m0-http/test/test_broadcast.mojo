@@ -17,11 +17,13 @@ from m0_server.broadcast import (
     publish_to_channels,
 )
 from std.ffi import c_int
+from std.io.file_descriptor import FileDescriptor
 from std.sys.info import CompilationTarget
 
 from m0_server.c.fcntl import (
     F_GETFL, F_SETFL, _fcntl, is_nonblocking, set_nonblocking,
 )
+from m0_server.c.fd import Fd
 from m0_server.c.pipe import close_fd
 from m0_server.c.platform import MSG_DONTWAIT
 from m0_server.c.socket import send
@@ -194,7 +196,7 @@ def test_a_long_channel_with_a_whole_frame_arrives_whole() raises:
 
 def _send_raw(fd: Int, datagram: List[UInt8]) raises:
     """One datagram onto a bus channel past every publisher's checks."""
-    var n = send(RawFileDescriptor(c_int(fd)), Span(datagram), MSG_DONTWAIT)
+    var n = send(Fd(c_int(fd)), Span(datagram), MSG_DONTWAIT)
     assert_equal(Int(n), len(datagram))
 
 
@@ -257,10 +259,10 @@ def test_the_loop_reports_a_refused_bus_datagram_on_its_metrics() raises:
     var bus = BroadcastBus(2)
     var config = ServerConfig()
     config.max_connections = 4
-    var st = LoopState(RawFileDescriptor(-1), config, String(""), True)
+    var st = LoopState(Fd(-1), config, String(""), True)
     var handler = _PeerFrames()
     assert_true(
-        st.metrics.to_text().find("\nhttp_bus_frames_refused_total 0\n") >= 0
+        "\nhttp_bus_frames_refused_total 0\n" in st.metrics.to_text()
     )
     var frame = _filled(BUS_MAX_FRAME, UInt8(ord("x")))
     assert_equal(bus.publish(0, _name(5000), 1, Span(frame)), 1)
@@ -273,7 +275,7 @@ def test_the_loop_reports_a_refused_bus_datagram_on_its_metrics() raises:
     assert_equal(handler.lengths[0], BUS_MAX_FRAME)
     assert_equal(st.metrics.bus_frames_refused, 1)
     assert_true(
-        st.metrics.to_text().find("\nhttp_bus_frames_refused_total 1\n") >= 0
+        "\nhttp_bus_frames_refused_total 1\n" in st.metrics.to_text()
     )
     # A drain that refuses nothing leaves the count where it was.
     assert_equal(bus.publish(0, "/ok", 2, Span(_bytes("f\n\n"))), 1)
@@ -408,18 +410,39 @@ def test_set_nonblocking_takes_effect() raises:
 
     On ARM64 macOS this was a silent no-op for the fork's whole life (the
     variadic third argument never reached fcntl), which is how the bus's
-    drain loop hung a CI runner. The padded-call fix in `_fcntl` is ABI
-    reasoning; this test is what holds it to account on the macOS runner —
-    and it probes via F_GETFL, which never had the bug, rather than by
+    drain loop hung a CI runner. `_fcntl` now declares the call variadic;
+    this test is what holds that to account on the macOS runner — and it
+    probes via F_GETFL, which never had the bug, rather than by
     recv-blocking, which would hang the suite instead of failing it.
     """
     var pair = socketpair_dgram()
-    var a = RawFileDescriptor(c_int(pair[0]))
+    var a = Fd(c_int(pair[0]))
     assert_false(is_nonblocking(a))
     set_nonblocking(a)
     assert_true(is_nonblocking(a))
     # The other end is untouched: the flag is per-fd, not per-pair.
-    assert_false(is_nonblocking(RawFileDescriptor(c_int(pair[1]))))
+    assert_false(is_nonblocking(Fd(c_int(pair[1]))))
+
+
+def test_fcntl_declared_as_the_stdlib_declares_it() raises:
+    """This program holds both declarations of `fcntl`, the fork's and the
+    stdlib's, which `FileDescriptor(copy_borrowed=)` calls.
+
+    A program holds one declaration per C symbol. Two that differ stop the
+    build, so this test passes by compiling: an application that copies a
+    descriptor through the stdlib beside this server is the program at
+    stake. What it asserts is that both work: the copy closes apart from the
+    handle it was made from, and the flag set through the fork's took.
+    """
+    var pair = socketpair_dgram()
+    set_nonblocking(Fd(c_int(pair[0])))
+    var f = open("/dev/null", "r")
+    var copy = FileDescriptor(copy_borrowed=f)
+    copy^.close()
+    f^.close()
+    assert_true(is_nonblocking(Fd(c_int(pair[0]))))
+    close_fd(pair[0])
+    close_fd(pair[1])
 
 
 def test_set_nonblocking_keeps_the_other_flags_and_refuses_a_closed_descriptor() raises:
@@ -430,7 +453,7 @@ def test_set_nonblocking_keeps_the_other_flags_and_refuses_a_closed_descriptor()
     looked set."""
     comptime O_APPEND = 0x8 if CompilationTarget.is_macos() else 0x400
     var pair = socketpair_dgram()
-    var a = RawFileDescriptor(c_int(pair[0]))
+    var a = Fd(c_int(pair[0]))
     assert_true(_fcntl(c_int(a.value), c_int(F_SETFL), c_int(O_APPEND)) == 0)
     set_nonblocking(a)
     set_nonblocking(a)
@@ -444,13 +467,13 @@ def test_set_nonblocking_keeps_the_other_flags_and_refuses_a_closed_descriptor()
     try:
         set_nonblocking(a)
     except e:
-        set_refused = String(e).find("F_GETFL failed") >= 0
+        set_refused = "F_GETFL failed" in String(e)
     assert_true(set_refused, "set_nonblocking on a closed descriptor did not raise")
     var probe_refused = False
     try:
         _ = is_nonblocking(a)
     except e:
-        probe_refused = String(e).find("F_GETFL failed") >= 0
+        probe_refused = "F_GETFL failed" in String(e)
     assert_true(probe_refused, "is_nonblocking on a closed descriptor did not raise")
 
 def test_bus_channels_are_nonblocking() raises:
@@ -461,8 +484,8 @@ def test_bus_channels_are_nonblocking() raises:
     """
     var bus = BroadcastBus(2)
     for w in range(2):
-        assert_true(is_nonblocking(RawFileDescriptor(c_int(bus.read_fds[w]))))
-        assert_true(is_nonblocking(RawFileDescriptor(c_int(bus.write_fds[w]))))
+        assert_true(is_nonblocking(Fd(c_int(bus.read_fds[w]))))
+        assert_true(is_nonblocking(Fd(c_int(bus.write_fds[w]))))
 
 
 # --- Shared atomics ----------------------------------------------------------

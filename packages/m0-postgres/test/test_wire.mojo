@@ -279,14 +279,14 @@ def test_a_text_integer_past_64_bits_raises_rather_than_wrapping() raises:
 
     The `sum()` of an `int8` column is `numeric`, so a total past 2^63 - 1
     arrives as digits, however many it has, and the parse wrapped it to a
-    plausible number: 2^64 read as 0, and one below `Int.MIN` as `Int.MAX`.
-    A negative value's limit is one larger, so `Int.MIN` parses although
-    its magnitude is one past `Int.MAX`.
+    plausible number: 2^64 read as 0, and one below `Int.min` as `Int.max`.
+    A negative value's limit is one larger, so `Int.min` parses although
+    its magnitude is one past `Int.max`.
 
     covers: O31
     """
-    assert_equal(_parse_int("9223372036854775807"), Int.MAX)
-    assert_equal(_parse_int("-9223372036854775808"), Int.MIN)
+    assert_equal(_parse_int("9223372036854775807"), Int.max)
+    assert_equal(_parse_int("-9223372036854775808"), Int.min)
     with assert_raises(contains="does not fit in a 64-bit integer"):
         _ = _parse_int("9223372036854775808")
     with assert_raises(contains="does not fit in a 64-bit integer"):

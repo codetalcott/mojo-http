@@ -66,18 +66,18 @@ def test_render_is_cumulative_and_inf_equals_count() raises:
     m.record_duration(1_000_000)
     m.record_duration(1_000_001)
     var text = m.histogram_text()
-    assert_true(text.find('http_request_duration_us_bucket{le="100"} 1\n') >= 0)
-    assert_true(text.find('http_request_duration_us_bucket{le="1000"} 2\n') >= 0)
-    assert_true(text.find('http_request_duration_us_bucket{le="10000"} 3\n') >= 0)
+    assert_true('http_request_duration_us_bucket{le="100"} 1\n' in text)
+    assert_true('http_request_duration_us_bucket{le="1000"} 2\n' in text)
+    assert_true('http_request_duration_us_bucket{le="10000"} 3\n' in text)
     assert_true(
-        text.find('http_request_duration_us_bucket{le="100000"} 4\n') >= 0
+        'http_request_duration_us_bucket{le="100000"} 4\n' in text
     )
     assert_true(
-        text.find('http_request_duration_us_bucket{le="1000000"} 5\n') >= 0
+        'http_request_duration_us_bucket{le="1000000"} 5\n' in text
     )
-    assert_true(text.find('http_request_duration_us_bucket{le="+Inf"} 6\n') >= 0)
-    assert_true(text.find("http_request_duration_us_sum 2111101\n") >= 0)
-    assert_true(text.find("http_request_duration_us_count 6\n") >= 0)
+    assert_true('http_request_duration_us_bucket{le="+Inf"} 6\n' in text)
+    assert_true("http_request_duration_us_sum 2111101\n" in text)
+    assert_true("http_request_duration_us_count 6\n" in text)
 
 
 def test_histogram_reaches_the_exposition() raises:
@@ -86,9 +86,9 @@ def test_histogram_reaches_the_exposition() raises:
     var m = ServerMetrics()
     m.record_duration(42)
     var text = m.to_text()
-    assert_true(text.find("# TYPE http_request_duration_us histogram\n") >= 0)
-    assert_true(text.find("# HELP http_request_duration_us ") >= 0)
-    assert_true(text.find('http_request_duration_us_bucket{le="+Inf"} 1\n') >= 0)
+    assert_true("# TYPE http_request_duration_us histogram\n" in text)
+    assert_true("# HELP http_request_duration_us " in text)
+    assert_true('http_request_duration_us_bucket{le="+Inf"} 1\n' in text)
 
 
 def test_every_answered_request_is_in_one_status_class() raises:
@@ -119,12 +119,12 @@ def test_every_answered_request_is_in_one_status_class() raises:
     )
     var text = m.to_text()
     assert_true(
-        text.find('http_responses_total{status="1xx"} 2\n') >= 0,
+        'http_responses_total{status="1xx"} 2\n' in text,
         "the 1xx class is not in the exposition",
     )
-    assert_true(text.find("http_requests_total 6\n") >= 0)
+    assert_true("http_requests_total 6\n" in text)
     assert_true(
-        text.find("# HELP http_requests_total Total HTTP requests answered\n") >= 0,
+        "# HELP http_requests_total Total HTTP requests answered\n" in text,
         "the total's help text does not say what it counts",
     )
 
@@ -132,8 +132,8 @@ def test_every_answered_request_is_in_one_status_class() raises:
 def test_empty_histogram_is_well_formed() raises:
     var m = ServerMetrics()
     var text = m.histogram_text()
-    assert_true(text.find('http_request_duration_us_bucket{le="+Inf"} 0\n') >= 0)
-    assert_true(text.find("http_request_duration_us_count 0\n") >= 0)
+    assert_true('http_request_duration_us_bucket{le="+Inf"} 0\n' in text)
+    assert_true("http_request_duration_us_count 0\n" in text)
 
 
 
@@ -204,19 +204,19 @@ def test_every_family_has_help_type_and_its_sample() raises:
     ]
     for f in families:
         var name = String(f[0])
-        assert_true(text.find("# HELP " + name + " ") >= 0, name)
+        assert_true("# HELP " + name + " " in text, name)
         assert_true(
-            text.find("# TYPE " + name + " " + String(f[1]) + "\n") >= 0, name
+            "# TYPE " + name + " " + String(f[1]) + "\n" in text, name
         )
-        assert_true(text.find("\n" + name + " " + String(f[2]) + "\n") >= 0, name)
-    assert_true(text.find("# HELP http_responses_total ") >= 0)
-    assert_true(text.find("# TYPE http_responses_total counter\n") >= 0)
+        assert_true("\n" + name + " " + String(f[2]) + "\n" in text, name)
+    assert_true("# HELP http_responses_total " in text)
+    assert_true("# TYPE http_responses_total counter\n" in text)
     var classes = [("1xx", "1"), ("2xx", "6"), ("3xx", "2"), ("4xx", "1"), ("5xx", "1")]
     for c in classes:
         var line = String(
             'http_responses_total{status="', String(c[0]), '"} ', String(c[1]), "\n"
         )
-        assert_true(text.find(line) >= 0, line)
+        assert_true(line in text, line)
     # Every line is a comment or a sample of a family above, and the text
     # ends a line.
     assert_true(text.endswith("\n"))

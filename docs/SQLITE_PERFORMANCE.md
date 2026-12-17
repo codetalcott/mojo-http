@@ -289,9 +289,19 @@ not see, which is exactly the class of bug `m0_array`'s borrow is enforced
 by *shape* to prevent (`stmt.mojo`, "Array parameters"). The package adds
 a variant the day something needs it, and nothing in this repo or the
 sibling SQLite projects scans large TEXT or BLOB columns through m0-sqlite.
-So there is no API. The day
-one of the four probes under "Reproducing" stops compiling, the API is
-shippable, with that probe as its negative compile gate.
+So there is no API.
+
+**On Mojo 1.3.0 the compiler can refuse it** (2026-12-17). A span whose
+type names an interior origin of the statement, `origin_of(stmt)
+._get_owned_interior["cell"]`, where the one above names `origin_of(stmt)`,
+is refused after a `step`, a `reset` or a `finalize` with `use of invalidated
+interior reference`, and still builds across another `column_` read, which
+does not move it. `Span(list)` held across an `append` is refused too. The
+`origin_of(stmt)` shape still builds and still prints the stale length. So
+what is missing now is a reader with the problem, and a public spelling: the
+name is underscored, and the stdlib is its only documented user. The API is
+shippable on the day both exist, with the `step` probe as its negative
+compile gate.
 
 ## Recommendations
 
@@ -336,6 +346,7 @@ _ = q.step()                        # mut self, while s is alive
 print(len(s))                       # builds; prints the stale length
 ```
 
-Swap the second `step` for `q.reset()` or `q.finalize()`, or reduce it to
-`var s = Span(xs); xs.append(4); print(len(s))` over a plain `List`, and
-each builds the same way. When one of them is refused, re-open the API.
+Swap the second `step` for `q.reset()` or `q.finalize()` and each builds the
+same way, on 1.3.0 too. The `List` form, `var s = Span(xs); xs.append(4);
+print(len(s))`, built through 1.2.0 and is refused on 1.3.0, as the three
+above are once `_column_bytes_span` names the interior origin.

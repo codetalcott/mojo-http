@@ -1,21 +1,20 @@
 """`fcntl(2)`: its one declaration in the program, and the descriptor and
 file-status flags built on it.
 
-One declaration because `fcntl` is variadic and Darwin arm64 passes a
-variadic argument on the stack (see `_fcntl`), and because a second
-`external_call["fcntl"]` with another signature does not compile. It lives
+One declaration because a second `external_call["fcntl"]` with another
+signature does not compile, the stdlib's included (see `_fcntl`). It lives
 here, importing nothing from this package, so the lowest layers (`socket`,
 `socketpair`, `pipe`, `fdpass`, `epoll`) can mark what they create
 close-on-exec, and anything can make a descriptor non-blocking, without
 an import cycle.
 
-The variadic libc functions the fork calls on Darwin are `fcntl` here and
-`shm_open` (`_shm_open` in `c/process.mojo`), and each takes `_fcntl`'s
-shape there, its variadic arguments declared after dummies that fill
-x0-x7 so that they land on the stack, as any variadic function added
-later must.
+The variadic C functions the fork calls are `fcntl` here, `shm_open`
+(`_shm_open` in `c/process.mojo`) and, on Linux, `syscall`
+(`epoll_pwait2_ns` in `c/epoll.mojo`). Each passes `num_fixed_args`, as any
+added later must: `poe fork-lint` refuses one that does not.
 """
 
+from m0_server.c.fd import Fd
 from std.ffi import c_int, external_call, get_errno
 from std.sys.info import CompilationTarget
 
@@ -40,34 +39,19 @@ descriptor with `F_SETFD` right after."""
 
 
 def _fcntl(fd: c_int, cmd: c_int, arg: c_int = 0) -> c_int:
-    """Raw fcntl(fd, cmd, arg) — single signature to avoid conflicting declarations.
+    """Raw fcntl(fd, cmd, arg), declared variadic as C declares it.
 
-    fcntl is variadic (int fcntl(int, int, ...)), and the two major ABIs
-    disagree about what that means for the third argument:
-
-    - x86-64 SysV and AAPCS64-Linux pass leading variadic args in the same
-      registers as fixed args, so a plain three-argument declaration works.
-    - Darwin ARM64 passes ALL variadic arguments on the stack; fixed
-      arguments fill x0–x7 first. A three-argument call puts `arg` in x2,
-      the callee's va_list never sees it, and F_SETFL silently reads
-      whatever the stack happened to hold — historically making
-      `set_nonblocking` a no-op there.
-
-    The Darwin branch therefore declares NINE fixed arguments: fd and cmd
-    land in x0/x1, six zero dummies burn x2–x7, and the ninth — the real
-    arg — is forced onto the stack at sp+0, exactly where a variadic
-    callee's va_list points after two named parameters. The dummies are
-    never read by fcntl; only the stack slot is. `test_broadcast.mojo`
-    asserts F_GETFL reflects O_NONBLOCK after `set_nonblocking`, which is
-    what holds this ABI claim to account on the macOS CI runner.
+    `int fcntl(int, int, ...)`: two fixed arguments, and `num_fixed_args`
+    says so. It matters on Darwin arm64, which passes every variadic
+    argument on the stack: declared as three fixed ones, `arg` goes in x2,
+    the callee never reads it, and F_SETFL takes whatever the stack holds,
+    which made `set_nonblocking` a no-op there. It is also the stdlib's own
+    declaration of `fcntl`, and it has to be: a program holding two that
+    differ does not build (`test_fcntl_declared_as_the_stdlib_declares_it`).
+    `test_broadcast.mojo` asserts F_GETFL reflects O_NONBLOCK after
+    `set_nonblocking`, which holds the call itself to account.
     """
-    comptime if CompilationTarget.is_macos():
-        return external_call[
-            "fcntl", c_int,
-            c_int, c_int, Int, Int, Int, Int, Int, Int, Int,
-        ](fd, cmd, 0, 0, 0, 0, 0, 0, Int(arg))
-    else:
-        return external_call["fcntl", c_int, c_int, c_int, c_int](fd, cmd, arg)
+    return external_call["fcntl", c_int, num_fixed_args=2](fd, cmd, arg)
 
 
 def set_cloexec(fd: Int) raises:
@@ -120,7 +104,7 @@ def dup_cloexec(fd: Int) raises -> Int:
     return Int(rc)
 
 
-def set_nonblocking(fd: RawFileDescriptor) raises:
+def set_nonblocking(fd: Fd) raises:
     """Set a file descriptor to non-blocking mode via fcntl().
 
     Works on both platforms — including ARM64 macOS, where this was a
@@ -141,7 +125,7 @@ def set_nonblocking(fd: RawFileDescriptor) raises:
         raise Error("fcntl F_SETFL failed, errno: ", errno)
 
 
-def is_nonblocking(fd: RawFileDescriptor) raises -> Bool:
+def is_nonblocking(fd: Fd) raises -> Bool:
     """Whether O_NONBLOCK is set — F_GETFL truth, not what a caller hoped.
 
     F_GETFL takes no variadic argument, so it has always been reliable on

@@ -77,9 +77,9 @@ def test_the_board_is_newest_first_and_keeps_the_newest_fifty() raises:
     assert_equal(len(board.messages), MAX_MESSAGES)
     var html = render_board(board.messages)
     assert_true(html.startswith('<section id="board"'))
-    var newest = html.find(String(">m", MAX_MESSAGES + 4, "</li>"))
-    var older = html.find(String(">m", MAX_MESSAGES + 3, "</li>"))
-    assert_true(newest >= 0 and older > newest)
+    var newest = html.find(String(">m", MAX_MESSAGES + 4, "</li>"))[]
+    var older = html.find(String(">m", MAX_MESSAGES + 3, "</li>"))[]
+    assert_true(older > newest)
     assert_false(">m4</li>" in html)
 
 

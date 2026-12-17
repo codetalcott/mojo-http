@@ -90,6 +90,22 @@ def test_empty_and_null_blobs_read_as_empty() raises:
     assert_true(q.is_null(0))
 
 
+def test_no_reader_builds_a_pointer_from_sqlites_null() raises:
+    """SQLite answers NULL for an SQL NULL and for a blob of no bytes, and a
+    Mojo `Pointer` built from 0 aborts the process. Each reader of a buffer
+    meets both, and an empty text, which has a pointer and no bytes."""
+    var db = open_memory()
+    var q = db.prepare("SELECT NULL, x'', ''")
+    assert_true(q.step())
+    var buf: List[UInt8] = [1, 2, 3]
+    for i in range(3):
+        assert_equal(q.column_text(i), "")
+        assert_equal(len(q.column_blob(i)), 0)
+        buf.resize(3, 1)
+        assert_equal(q.column_blob_into(i, buf), 0)
+        assert_equal(len(buf), 0)
+
+
 def test_large_blob_roundtrips() raises:
     """Past any plausible inline threshold, so the pointer is to spilled data."""
     var db = _with_blobs(1, 100_000)

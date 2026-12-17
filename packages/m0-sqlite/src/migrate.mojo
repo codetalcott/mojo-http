@@ -103,5 +103,5 @@ def _broken_references(db: Connection) raises -> Int:
     except e:
         if error_code(String(e)) != SQLITE_ERROR:
             raise e^
-        return Int.MAX
+        return Int.max
     return n

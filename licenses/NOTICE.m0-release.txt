@@ -34,9 +34,10 @@ was built with. On macOS these are always
 
     libKGENCompilerRTShared.dylib
     libMSupportGlobals.dylib
-    libAsyncRTRuntimeGlobals.dylib
+    libAsyncRTRuntimeGlobals.so
+    libLLVMSupport.dylib
 
-and on Linux the same three as .so files. Their sources are licensed under
+and on Linux the same four, every one a .so file. Their sources are licensed under
 the Apache License 2.0 with LLVM Exceptions in modular/modular; see
 LICENSE.mojo-runtime.txt. The wheel Modular distributes the built files in
 (mojo-compiler) carries no licence file, and its metadata names Modular's

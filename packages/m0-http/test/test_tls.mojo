@@ -15,6 +15,7 @@ from std.os import getenv
 from std.sys import CompilationTarget
 from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
+from m0_server.c.fd import Fd
 from m0_server.c.openssl import (
     OPENSSL_MIN_VERSION, c_string, check_floor, open_openssl, openssl_library,
     openssl_path,
@@ -188,12 +189,12 @@ def test_a_loop_without_a_context_reads_the_socket() raises:
     assert_true(tls.attach(0, pair[0]))
     assert_equal(tls.ssl[0], 0)
     var msg = String("plain")
-    _ = send(RawFileDescriptor(c_int(pair[1])), msg.as_bytes(), 0)
+    _ = send(Fd(c_int(pair[1])), msg.as_bytes(), 0)
     var buf = List[UInt8](length=16, fill=0)
     var n = conn_recv(tls, 0, pair[0], Span(buf))
     assert_equal(Int(n), 5)
-    close(RawFileDescriptor(c_int(pair[0])))
-    close(RawFileDescriptor(c_int(pair[1])))
+    close(Fd(c_int(pair[0])))
+    close(Fd(c_int(pair[1])))
 
 
 def test_a_plain_request_on_a_tls_port_is_answered_in_plain_http() raises:
@@ -210,7 +211,7 @@ def test_a_plain_request_on_a_tls_port_is_answered_in_plain_http() raises:
     var pair = _stream_pair()
     assert_true(tls.attach(1, pair[0]))
     var req = String("GET / HTTP/1.1\r\nHost: localhost\r\n\r\n")
-    _ = send(RawFileDescriptor(c_int(pair[1])), req.as_bytes(), 0)
+    _ = send(Fd(c_int(pair[1])), req.as_bytes(), 0)
     var buf = List[UInt8](length=256, fill=0)
     var refused = False
     try:
@@ -220,13 +221,13 @@ def test_a_plain_request_on_a_tls_port_is_answered_in_plain_http() raises:
     assert_true(refused, "a plain request was not refused")
     assert_equal(tls.plain_requests, 1)
     var back = List[UInt8](length=512, fill=0)
-    var n = Int(recv(RawFileDescriptor(c_int(pair[1])), Span(back), 0))
+    var n = Int(recv(Fd(c_int(pair[1])), Span(back), 0))
     var wire = String(unsafe_from_utf8=Span(back)[:n])
     assert_equal(wire, String(PLAIN_HTTP_ON_TLS_PORT))
     tls.detach(1)
     assert_equal(tls.ssl[1], 0)
-    close(RawFileDescriptor(c_int(pair[0])))
-    close(RawFileDescriptor(c_int(pair[1])))
+    close(Fd(c_int(pair[0])))
+    close(Fd(c_int(pair[1])))
     _drop(dir)
 
 
@@ -339,8 +340,8 @@ def test_an_error_another_caller_left_does_not_hide_the_peers_end() raises:
     assert_true(tls.peer_ended(0))
     tls.detach(0)
     client.close()
-    close(RawFileDescriptor(c_int(pair[0])))
-    close(RawFileDescriptor(c_int(pair[1])))
+    close(Fd(c_int(pair[0])))
+    close(Fd(c_int(pair[1])))
     _drop(dir)
 
 
@@ -366,17 +367,17 @@ def test_a_slot_owed_then_reused_is_not_read_for_its_successor() raises:
     assert_equal(len(owed), 1)
     assert_equal(owed[0], 3)
     tls.detach(3)
-    close(RawFileDescriptor(c_int(first[0])))
-    close(RawFileDescriptor(c_int(first[1])))
-    close(RawFileDescriptor(c_int(second[0])))
-    close(RawFileDescriptor(c_int(second[1])))
+    close(Fd(c_int(first[0])))
+    close(Fd(c_int(first[1])))
+    close(Fd(c_int(second[0])))
+    close(Fd(c_int(second[1])))
     _drop(dir)
 
 
 def test_the_plain_answer_states_its_own_length() raises:
     """`Content-Length` is the body's: a hand-counted constant."""
     var s = String(PLAIN_HTTP_ON_TLS_PORT)
-    var at = s.find("\r\n\r\n")
+    var at = s.find("\r\n\r\n")[]
     var body = s.as_bytes()[at + 4:]
     assert_true("Content-Length: " + String(len(body)) + "\r\n" in s, s)
 
@@ -391,7 +392,7 @@ def test_garbage_that_is_not_http_is_refused_without_an_answer() raises:
     var pair = _stream_pair()
     assert_true(tls.attach(0, pair[0]))
     var junk = String("\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a")
-    _ = send(RawFileDescriptor(c_int(pair[1])), junk.as_bytes(), 0)
+    _ = send(Fd(c_int(pair[1])), junk.as_bytes(), 0)
     var buf = List[UInt8](length=256, fill=0)
     var refused = False
     try:
@@ -404,14 +405,14 @@ def test_garbage_that_is_not_http_is_refused_without_an_answer() raises:
     var back = List[UInt8](length=512, fill=0)
     var n: Int
     try:
-        n = Int(recv(RawFileDescriptor(c_int(pair[1])), Span(back), 0))
+        n = Int(recv(Fd(c_int(pair[1])), Span(back), 0))
     except:
         n = 0
     # A TLS alert may be written; plain HTTP never is.
     var wire = String(unsafe_from_utf8=Span(back)[:n])
     assert_false("HTTP/1.1" in wire, wire)
-    close(RawFileDescriptor(c_int(pair[0])))
-    close(RawFileDescriptor(c_int(pair[1])))
+    close(Fd(c_int(pair[0])))
+    close(Fd(c_int(pair[1])))
     _drop(dir)
 
 

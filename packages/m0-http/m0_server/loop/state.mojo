@@ -14,6 +14,7 @@ The constants the loop's modules share are here too: the timer idents,
 
 from m0_server.accept_share import AcceptShare
 from m0_server.broadcast import BusReader
+from m0_server.c.fd import Fd
 from m0_server.c.zstd import ZstdCompressor
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.c.socket import close
@@ -263,7 +264,7 @@ struct LoopState(Movable):
     var log_clock: LogClock
     """The access log's wall clock, its second cached as `date_cache` is:
     a loop's own, because `--threads` puts loops in one process."""
-    var listen_fd: RawFileDescriptor
+    var listen_fd: Fd
     var config: ServerConfig
     var server_host: String
     var server_port: Optional[UInt16]
@@ -318,7 +319,7 @@ struct LoopState(Movable):
 
     def __init__(
         out self,
-        listen_fd: RawFileDescriptor,
+        listen_fd: Fd,
         config: ServerConfig,
         server_address: String,
         tcp_keep_alive: Bool,
@@ -1115,7 +1116,7 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
     st.tls.detach(slot)
 
     try:
-        close(RawFileDescriptor(c_int(fd_val)))
+        close(Fd(c_int(fd_val)))
     except:
         pass
 

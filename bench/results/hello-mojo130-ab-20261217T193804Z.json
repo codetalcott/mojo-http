@@ -1,0 +1,200 @@
+{
+  "bench": "hello_mojo130_ab",
+  "recorded_utc": "2026-12-17T19:38:04+00:00",
+  "environment": {
+    "version": "1.19.0",
+    "git_sha": "ed691d05",
+    "source_stamp": "",
+    "git_dirty": true,
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "python": "Python 3.14.7 (main, Aug 14 2026, 15:24:10) [Clang 22.1.3 ]",
+    "mojo": "Mojo 1.3.0 (421b1046)",
+    "granian": "",
+    "wrk": "wrk 4.2.0 [kqueue] Copyright (C) 2012 Will Glozer",
+    "numpy": "2.5.3",
+    "cpu": "Apple M4",
+    "cores_physical": "10",
+    "os_build": "macOS 27.2.1 (26B131)",
+    "memory_bytes": "17179869184",
+    "cores_performance": "4",
+    "cores_efficiency": "6",
+    "power_source": "AC Power",
+    "low_power_mode": "0",
+    "thermal": "No thermal warning level has been recorded; No performance warning level has been recorded; No CPU power status has been recorded"
+  },
+  "parameters": {
+    "before": "/private/tmp/claude-501/s/713187360490/scratchpad/ab/hello-120",
+    "after": "/private/tmp/claude-501/s/713187360490/scratchpad/ab/hello-130",
+    "subject": "apps/hello at ed691d05 on Mojo 1.2.0 (before) and on the 1.3.0 pin branch (after)",
+    "wrk": "-t2 -c16 -d10s after a 2s warm-up",
+    "rounds": "6",
+    "order": "ABBA: before first in odd rounds, after first in even"
+  },
+  "definitions": {
+    "medians.rps_per_core": "median rps across rounds / median cores across rounds; the figure docs/BENCHMARKS.md renders",
+    "medians.rps_per_core_rounds": "median across rounds of each round's own rps per core",
+    "cores": "process CPU seconds over wall seconds during the measured window",
+    "comparisons": "after / before, each round's own ratio, then the median and the range"
+  },
+  "rows": [
+    {
+      "round": 1,
+      "name": "hello before",
+      "rps": 249586.01,
+      "cores": 0.995,
+      "p50_us": 50.0,
+      "p99_us": 114.0,
+      "rps_per_core": 250840
+    },
+    {
+      "round": 1,
+      "name": "hello after",
+      "rps": 265021.28,
+      "cores": 0.993,
+      "p50_us": 46.0,
+      "p99_us": 104.0,
+      "rps_per_core": 266890
+    },
+    {
+      "round": 2,
+      "name": "hello after",
+      "rps": 265071.0,
+      "cores": 0.992,
+      "p50_us": 46.0,
+      "p99_us": 104.0,
+      "rps_per_core": 267209
+    },
+    {
+      "round": 2,
+      "name": "hello before",
+      "rps": 251809.79,
+      "cores": 0.992,
+      "p50_us": 49.0,
+      "p99_us": 112.0,
+      "rps_per_core": 253841
+    },
+    {
+      "round": 3,
+      "name": "hello before",
+      "rps": 252626.21,
+      "cores": 0.992,
+      "p50_us": 49.0,
+      "p99_us": 111.0,
+      "rps_per_core": 254664
+    },
+    {
+      "round": 3,
+      "name": "hello after",
+      "rps": 265411.93,
+      "cores": 0.991,
+      "p50_us": 46.0,
+      "p99_us": 106.0,
+      "rps_per_core": 267822
+    },
+    {
+      "round": 4,
+      "name": "hello after",
+      "rps": 265099.08,
+      "cores": 0.991,
+      "p50_us": 46.0,
+      "p99_us": 108.0,
+      "rps_per_core": 267507
+    },
+    {
+      "round": 4,
+      "name": "hello before",
+      "rps": 252587.48,
+      "cores": 0.992,
+      "p50_us": 49.0,
+      "p99_us": 111.0,
+      "rps_per_core": 254624
+    },
+    {
+      "round": 5,
+      "name": "hello before",
+      "rps": 250074.43,
+      "cores": 0.992,
+      "p50_us": 50.0,
+      "p99_us": 112.0,
+      "rps_per_core": 252091
+    },
+    {
+      "round": 5,
+      "name": "hello after",
+      "rps": 266191.89,
+      "cores": 0.992,
+      "p50_us": 46.0,
+      "p99_us": 104.0,
+      "rps_per_core": 268339
+    },
+    {
+      "round": 6,
+      "name": "hello after",
+      "rps": 266298.04,
+      "cores": 0.992,
+      "p50_us": 46.0,
+      "p99_us": 104.0,
+      "rps_per_core": 268446
+    },
+    {
+      "round": 6,
+      "name": "hello before",
+      "rps": 250782.97,
+      "cores": 0.991,
+      "p50_us": 49.0,
+      "p99_us": 125.0,
+      "rps_per_core": 253061
+    }
+  ],
+  "medians": {
+    "hello before": {
+      "rounds": 6,
+      "rps": 251296.38,
+      "cores": 0.992,
+      "rps_per_core": 253323,
+      "rps_per_core_rounds": 253451,
+      "p99_us": 112.0,
+      "p99_us_min": 111.0,
+      "p99_us_max": 125.0
+    },
+    "hello after": {
+      "rounds": 6,
+      "rps": 265255.505,
+      "cores": 0.992,
+      "rps_per_core": 267395,
+      "rps_per_core_rounds": 267664,
+      "p99_us": 104.0,
+      "p99_us_min": 104.0,
+      "p99_us_max": 108.0
+    }
+  },
+  "comparisons": {
+    "definition": "after / before, each round's own ratio, then the median and the range",
+    "rps": {
+      "median": 1.057,
+      "min": 1.05,
+      "max": 1.064
+    },
+    "cores": {
+      "median": 0.999,
+      "min": 0.998,
+      "max": 1.001
+    },
+    "rps_per_core": {
+      "median": 1.057,
+      "min": 1.051,
+      "max": 1.064
+    },
+    "p50_us": {
+      "median": 0.939,
+      "min": 0.92,
+      "max": 0.939
+    },
+    "p99_us": {
+      "median": 0.929,
+      "min": 0.832,
+      "max": 0.973
+    }
+  }
+}

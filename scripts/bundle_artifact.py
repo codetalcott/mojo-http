@@ -9,7 +9,8 @@ or installing a wheel, needs.
 itself needs `libMSupportGlobals` and `libAsyncRTRuntimeGlobals`; a first
 attempt that shipped only the library named in the error message failed on
 the second. Walking the dependency graph means a toolchain bump that adds a
-fourth library is picked up rather than silently producing a broken bundle.
+library is picked up rather than silently producing a broken bundle: Mojo
+1.3.0 added a fourth, `libLLVMSupport`, and no line here changed for it.
 
 **Executables bundle the same way as dylibs, and used not to.** This script
 had its own copy of the Mach-O parse which assumed `otool -L`'s first entry

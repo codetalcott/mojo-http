@@ -38,7 +38,7 @@ A fourth, the scope every handle is opened with, follows them below.
     came from is dead before the call: libpq parsed a freed buffer three
     times out of three and connected to the wrong socket as the wrong user,
     reporting a plausible authentication failure. Typed
-    `Pointer[UInt8, ImmutAnyOrigin]` and passed as
+    `Pointer[UInt8, ImmAnyOrigin]` and passed as
     `buf.unsafe_ptr().as_imm().as_unsafe_any_origin()` — bridge.mojo's own
     spelling — the buffer survived the call three times out of three.
 
@@ -112,7 +112,7 @@ from std.os import getenv
 from .sqlstate import CHARACTER_NOT_IN_REPERTOIRE
 
 
-comptime CStr = Pointer[UInt8, ImmutAnyOrigin]
+comptime CStr = Pointer[UInt8, ImmAnyOrigin]
 """A `const char *` argument: typed, so the buffer outlives the call."""
 
 comptime MIN_LIBPQ_VERSION: Int = 120000
@@ -332,10 +332,10 @@ def _pinned_images_slot() -> Pointer[Int, MutUntrackedOrigin]:
     back through `_pinned` to prove it is one.
     """
     return {
-        _mlir_value = __mlir_op.`pop.global_alloc`[
+        kgen_pointer = __mlir_op.`pop.global_alloc`[
             name = _get_kgen_string["m0_postgres_pinned_images"](),
             count = Int(1).__mlir_index__(),
-            _type = Pointer[Int, MutUntrackedOrigin]._mlir_type,
+            _type = Pointer[Int, MutUntrackedOrigin]._mlir_kgen_pointer_type,
             alignment = Int(8).__mlir_index__(),
         ]()
     }
@@ -518,7 +518,7 @@ def _checked[
 
     Parameters:
         name: The symbol, taken from the declaration as `_PQx.name`.
-        T: Its C signature, taken from the same declaration as `_PQx.type`.
+        T: Its C signature, taken from the same declaration as `_PQx.T`.
 
     Args:
         handle: The open library. Borrowed; `load` takes no borrow of it,
@@ -699,38 +699,38 @@ struct PgFns(ImplicitlyCopyable, Movable):
     none written.
     """
 
-    var _libversion: _PQlibVersion.type
-    var _isthreadsafe: _PQisthreadsafe.type
-    var _connectdb: _PQconnectdb.type
-    var _finish: _PQfinish.type
-    var _reset: _PQreset.type
-    var _status: _PQstatus.type
-    var _transaction_status: _PQtransactionStatus.type
-    var _errmsg: _PQerrorMessage.type
-    var _server_version: _PQserverVersion.type
-    var _backend_pid: _PQbackendPID.type
-    var _socket: _PQsocket.type
-    var _exec: _PQexec.type
-    var _exec_params: _PQexecParams.type
-    var _prepare: _PQprepare.type
-    var _exec_prepared: _PQexecPrepared.type
-    var _result_status: _PQresultStatus.type
-    var _result_errmsg: _PQresultErrorMessage.type
-    var _result_errfield: _PQresultErrorField.type
-    var _ntuples: _PQntuples.type
-    var _nfields: _PQnfields.type
-    var _fname: _PQfname.type
-    var _ftype: _PQftype.type
-    var _fformat: _PQfformat.type
-    var _getvalue: _PQgetvalue.type
-    var _getlength: _PQgetlength.type
-    var _getisnull: _PQgetisnull.type
-    var _cmd_tuples: _PQcmdTuples.type
-    var _clear: _PQclear.type
-    var _consume_input: _PQconsumeInput.type
-    var _notifies: _PQnotifies.type
-    var _freemem: _PQfreemem.type
-    var _escape_identifier: _PQescapeIdentifier.type
+    var _libversion: _PQlibVersion.T
+    var _isthreadsafe: _PQisthreadsafe.T
+    var _connectdb: _PQconnectdb.T
+    var _finish: _PQfinish.T
+    var _reset: _PQreset.T
+    var _status: _PQstatus.T
+    var _transaction_status: _PQtransactionStatus.T
+    var _errmsg: _PQerrorMessage.T
+    var _server_version: _PQserverVersion.T
+    var _backend_pid: _PQbackendPID.T
+    var _socket: _PQsocket.T
+    var _exec: _PQexec.T
+    var _exec_params: _PQexecParams.T
+    var _prepare: _PQprepare.T
+    var _exec_prepared: _PQexecPrepared.T
+    var _result_status: _PQresultStatus.T
+    var _result_errmsg: _PQresultErrorMessage.T
+    var _result_errfield: _PQresultErrorField.T
+    var _ntuples: _PQntuples.T
+    var _nfields: _PQnfields.T
+    var _fname: _PQfname.T
+    var _ftype: _PQftype.T
+    var _fformat: _PQfformat.T
+    var _getvalue: _PQgetvalue.T
+    var _getlength: _PQgetlength.T
+    var _getisnull: _PQgetisnull.T
+    var _cmd_tuples: _PQcmdTuples.T
+    var _clear: _PQclear.T
+    var _consume_input: _PQconsumeInput.T
+    var _notifies: _PQnotifies.T
+    var _freemem: _PQfreemem.T
+    var _escape_identifier: _PQescapeIdentifier.T
     """Every entry point, private.
 
     Private because a `thin` pointer FIELD cannot be called as
@@ -754,84 +754,84 @@ struct PgFns(ImplicitlyCopyable, Movable):
         be loaded without being checked.
         """
         self._libversion = _checked[
-            _PQlibVersion.name, _PQlibVersion.type
+            _PQlibVersion.name, _PQlibVersion.T
         ](handle, path)
         self._isthreadsafe = _checked[
-            _PQisthreadsafe.name, _PQisthreadsafe.type
+            _PQisthreadsafe.name, _PQisthreadsafe.T
         ](handle, path)
         self._connectdb = _checked[
-            _PQconnectdb.name, _PQconnectdb.type
+            _PQconnectdb.name, _PQconnectdb.T
         ](handle, path)
-        self._finish = _checked[_PQfinish.name, _PQfinish.type](handle, path)
-        self._reset = _checked[_PQreset.name, _PQreset.type](handle, path)
-        self._status = _checked[_PQstatus.name, _PQstatus.type](handle, path)
+        self._finish = _checked[_PQfinish.name, _PQfinish.T](handle, path)
+        self._reset = _checked[_PQreset.name, _PQreset.T](handle, path)
+        self._status = _checked[_PQstatus.name, _PQstatus.T](handle, path)
         self._transaction_status = _checked[
-            _PQtransactionStatus.name, _PQtransactionStatus.type
+            _PQtransactionStatus.name, _PQtransactionStatus.T
         ](handle, path)
         self._errmsg = _checked[
-            _PQerrorMessage.name, _PQerrorMessage.type
+            _PQerrorMessage.name, _PQerrorMessage.T
         ](handle, path)
         self._server_version = _checked[
-            _PQserverVersion.name, _PQserverVersion.type
+            _PQserverVersion.name, _PQserverVersion.T
         ](handle, path)
         self._backend_pid = _checked[
-            _PQbackendPID.name, _PQbackendPID.type
+            _PQbackendPID.name, _PQbackendPID.T
         ](handle, path)
-        self._socket = _checked[_PQsocket.name, _PQsocket.type](handle, path)
-        self._exec = _checked[_PQexec.name, _PQexec.type](handle, path)
+        self._socket = _checked[_PQsocket.name, _PQsocket.T](handle, path)
+        self._exec = _checked[_PQexec.name, _PQexec.T](handle, path)
         self._exec_params = _checked[
-            _PQexecParams.name, _PQexecParams.type
+            _PQexecParams.name, _PQexecParams.T
         ](handle, path)
         self._prepare = _checked[
-            _PQprepare.name, _PQprepare.type
+            _PQprepare.name, _PQprepare.T
         ](handle, path)
         self._exec_prepared = _checked[
-            _PQexecPrepared.name, _PQexecPrepared.type
+            _PQexecPrepared.name, _PQexecPrepared.T
         ](handle, path)
         self._result_status = _checked[
-            _PQresultStatus.name, _PQresultStatus.type
+            _PQresultStatus.name, _PQresultStatus.T
         ](handle, path)
         self._result_errmsg = _checked[
-            _PQresultErrorMessage.name, _PQresultErrorMessage.type
+            _PQresultErrorMessage.name, _PQresultErrorMessage.T
         ](handle, path)
         self._result_errfield = _checked[
-            _PQresultErrorField.name, _PQresultErrorField.type
+            _PQresultErrorField.name, _PQresultErrorField.T
         ](handle, path)
         self._ntuples = _checked[
-            _PQntuples.name, _PQntuples.type
+            _PQntuples.name, _PQntuples.T
         ](handle, path)
         self._nfields = _checked[
-            _PQnfields.name, _PQnfields.type
+            _PQnfields.name, _PQnfields.T
         ](handle, path)
-        self._fname = _checked[_PQfname.name, _PQfname.type](handle, path)
-        self._ftype = _checked[_PQftype.name, _PQftype.type](handle, path)
+        self._fname = _checked[_PQfname.name, _PQfname.T](handle, path)
+        self._ftype = _checked[_PQftype.name, _PQftype.T](handle, path)
         self._fformat = _checked[
-            _PQfformat.name, _PQfformat.type
+            _PQfformat.name, _PQfformat.T
         ](handle, path)
         self._getvalue = _checked[
-            _PQgetvalue.name, _PQgetvalue.type
+            _PQgetvalue.name, _PQgetvalue.T
         ](handle, path)
         self._getlength = _checked[
-            _PQgetlength.name, _PQgetlength.type
+            _PQgetlength.name, _PQgetlength.T
         ](handle, path)
         self._getisnull = _checked[
-            _PQgetisnull.name, _PQgetisnull.type
+            _PQgetisnull.name, _PQgetisnull.T
         ](handle, path)
         self._cmd_tuples = _checked[
-            _PQcmdTuples.name, _PQcmdTuples.type
+            _PQcmdTuples.name, _PQcmdTuples.T
         ](handle, path)
-        self._clear = _checked[_PQclear.name, _PQclear.type](handle, path)
+        self._clear = _checked[_PQclear.name, _PQclear.T](handle, path)
         self._consume_input = _checked[
-            _PQconsumeInput.name, _PQconsumeInput.type
+            _PQconsumeInput.name, _PQconsumeInput.T
         ](handle, path)
         self._notifies = _checked[
-            _PQnotifies.name, _PQnotifies.type
+            _PQnotifies.name, _PQnotifies.T
         ](handle, path)
         self._freemem = _checked[
-            _PQfreemem.name, _PQfreemem.type
+            _PQfreemem.name, _PQfreemem.T
         ](handle, path)
         self._escape_identifier = _checked[
-            _PQescapeIdentifier.name, _PQescapeIdentifier.type
+            _PQescapeIdentifier.name, _PQescapeIdentifier.T
         ](handle, path)
 
     def image(self) -> Int:

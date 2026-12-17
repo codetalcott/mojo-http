@@ -218,7 +218,7 @@ struct TableWitness(Movable):
     var _shm: Int
     """`-shm`'s descriptor, -1 until opened. Its handle lives in an allocation
     never freed, so it is never closed: see the module docstring."""
-    var _wal: FileHandle
+    var _wal: Optional[FileHandle]
     var _open: Bool
     var _pages: List[Bool]
     """By page number: whether it is one of the tables' pages."""
@@ -249,7 +249,7 @@ struct TableWitness(Movable):
         _ = self._conn.data_version()
         _ = self._conn.query_scalar("SELECT count(*) FROM sqlite_schema")
         self._shm = -1
-        self._wal = FileHandle()
+        self._wal = None
         self._open = False
         self._pages = List[Bool]()
         self._mapped = False
@@ -282,7 +282,7 @@ struct TableWitness(Movable):
                 var handle = FileHandle(self._db + "-shm", "r")
                 var kept = unsafe_alloc[FileHandle](count=1)
                 kept.unsafe_write(handle^)
-                self._shm = kept[].handle
+                self._shm = Int(kept[]._get_raw_fd()._raw())
             except:
                 self._why = String("no -shm (not WAL mode, or locking_mode=EXCLUSIVE)")
                 return False
@@ -343,9 +343,10 @@ struct TableWitness(Movable):
             self._why = String("the log was reset (a checkpoint finished and a writer restarted it)")
             return UNKNOWN
         var hit = False
+        var wal = Int(self._wal.value()._get_raw_fd()._raw())
         for i in range(self._covered.max_frame + 1, now.max_frame + 1):
             var at = _WAL_HEADER_BYTES + (i - 1) * (_FRAME_HEADER_BYTES + now.page_size)
-            if _pread(self._wal.handle, self._frame, _FRAME_HEADER_BYTES, at) < _FRAME_HEADER_BYTES:
+            if _pread(wal, self._frame, _FRAME_HEADER_BYTES, at) < _FRAME_HEADER_BYTES:
                 self._why = String("a frame read came up short")
                 return UNKNOWN
             self.frames_read += 1

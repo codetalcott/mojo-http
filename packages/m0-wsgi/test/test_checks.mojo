@@ -178,9 +178,9 @@ def test_a_journal_deeper_than_the_cap_is_refused_with_78() raises:
     ))
     assert_equal(c.name, "replay-frames")
     assert_equal(c.code, 78)
-    assert_true(c.detail.find("4097") >= 0, c.detail)
-    assert_true(c.detail.find("4096") >= 0, c.detail)
-    assert_true(c.detail.find("with or without --realtime") >= 0, c.detail)
+    assert_true("4097" in c.detail, c.detail)
+    assert_true("4096" in c.detail, c.detail)
+    assert_true("with or without --realtime" in c.detail, c.detail)
     var plain = flag_checks(_opts([String("app.wsgi")]), _facts())
     var quiet = plain[len(plain) - 2].copy()
     assert_equal(quiet.name, "replay-frames")
@@ -224,8 +224,8 @@ def test_more_connections_than_a_loop_holds_are_refused_with_78() raises:
     ))
     assert_equal(c.name, "max-connections")
     assert_equal(c.code, 78)
-    assert_true(c.detail.find("65537") >= 0, c.detail)
-    assert_true(c.fix.find("--workers or --threads") >= 0, c.fix)
+    assert_true("65537" in c.detail, c.detail)
+    assert_true("--workers or --threads" in c.fix, c.fix)
     var plain = flag_checks(_opts([String("app.wsgi")]), _facts())
     var rule = plain[len(plain) - 3].copy()
     assert_equal(rule.name, "max-connections")
@@ -248,7 +248,7 @@ def test_the_directories_refuse_with_1_and_name_what_is_missing() raises:
     assert_equal(c.name, "app-dir")
     assert_equal(c.code, EXIT_STARTUP)
     assert_equal(c.detail, "app dir does not exist: " + String(MISSING))
-    assert_true(c.fix.find("app.wsgi") >= 0, c.fix)
+    assert_true("app.wsgi" in c.fix, c.fix)
     assert_false(c.usage)
     assert_true(c.prefixed)
 
@@ -290,7 +290,7 @@ def test_the_usage_conflicts_refuse_with_2_after_printing_the_usage() raises:
     assert_equal(c.name, "threads-vs-workers")
     assert_equal(c.code, EXIT_USAGE)
     assert_true(c.usage)
-    assert_true(c.detail.find("mutually exclusive") >= 0, c.detail)
+    assert_true("mutually exclusive" in c.detail, c.detail)
 
     c = _first(flag_checks(
         _opts([String("app.wsgi"), String("--protocol"), String("asgi"), String("--realtime")]),
@@ -401,7 +401,7 @@ def test_the_mount_rules_refuse_with_2() raises:
     c = _first(flag_checks(_opts(two.copy()), _facts()))
     assert_equal(c.name, "compiled-mount-threads")
     assert_equal(c.code, EXIT_USAGE)
-    assert_true(c.detail.find("need 2") >= 0, c.detail)
+    assert_true("need 2" in c.detail, c.detail)
     assert_equal(c.fix, "add --blocking-threads 2 or more")
     # `--workers N` alone is not refused: the pool is the server's to size.
     var prefork = mojo.copy()
@@ -424,9 +424,9 @@ def test_more_mounts_than_a_pool_has_lanes_are_refused_with_78() raises:
     var c = _first(over)
     assert_equal(c.name, "mount-lanes")
     assert_equal(c.code, EXIT_CONFIG)
-    assert_true(c.detail.find("127 applications are mounted") >= 0, c.detail)
-    assert_true(c.detail.find("at most 126") >= 0, c.detail)
-    assert_true(c.fix.find("at most 126") >= 0, c.fix)
+    assert_true("127 applications are mounted" in c.detail, c.detail)
+    assert_true("at most 126" in c.detail, c.detail)
+    assert_true("at most 126" in c.fix, c.fix)
     # Whatever the pool: an explicit --blocking-threads 0 is refused too,
     # because one ASGI mount among them puts the set on the pool, and which
     # are ASGI is known only after the import.
@@ -450,7 +450,7 @@ def test_a_forked_worker_beside_the_parallel_runtime_is_refused_with_2() raises:
     ])
     var checks = flag_checks(spawned, _facts(parallel_runtime=True))
     assert_false(Bool(first_refusal(checks)))
-    assert_true(checks[len(checks) - 1].detail.find("exec") >= 0, checks[len(checks) - 1].detail)
+    assert_true("exec" in checks[len(checks) - 1].detail, checks[len(checks) - 1].detail)
 
 
 def test_a_port_out_of_range_is_one_failure_not_two() raises:
@@ -527,7 +527,7 @@ def test_the_threaded_guard_is_the_interpreters_one_rule() raises:
     assert_equal(c.code, EXIT_NOT_FREE_THREADED)
     assert_equal(c.detail, refusal_message(4, gil))
     assert_false(c.prefixed)
-    assert_true(c.fix.find("--workers") >= 0, c.fix)
+    assert_true("--workers" in c.fix, c.fix)
     var ft = interpreter_checks(threads, _report(True, False))
     assert_equal(_names(ft), "free-threading")
     assert_false(Bool(first_refusal(ft)))
@@ -564,10 +564,10 @@ def test_a_descriptor_limit_below_the_startup_is_refused_before_anything_starts(
     assert_equal(_failed(low), "descriptor-floor")
     var c = _first(low)
     assert_equal(c.code, EXIT_CONFIG)
-    assert_true(c.detail.find("the open-file limit is 40") >= 0, c.detail)
-    assert_true(c.detail.find("about 80 descriptors") >= 0, c.detail)
-    assert_true(c.detail.find("16 handler thread(s)") >= 0, c.detail)
-    assert_true(c.fix.find("lower --blocking-threads") >= 0, c.fix)
+    assert_true("the open-file limit is 40" in c.detail, c.detail)
+    assert_true("about 80 descriptors" in c.detail, c.detail)
+    assert_true("16 handler thread(s)" in c.detail, c.detail)
+    assert_true("lower --blocking-threads" in c.fix, c.fix)
     var enough = app_checks(pooled, None, False, None, descriptor_limit=80 + DESCRIPTOR_MARGIN)
     assert_equal(_failed(enough), "")
     assert_equal(_names(enough), "application,descriptor-floor")
@@ -599,10 +599,10 @@ def test_the_application_rules_are_in_the_order_the_server_applies_them() raises
     assert_equal(_failed(checks), "asgi-vs-free-threading,wsgi-mount-threads")
     var c = _first(checks)
     assert_equal(c.code, EXIT_NOT_FREE_THREADED)
-    assert_true(c.detail.find("modular/modular#5726") >= 0, c.detail)
+    assert_true("modular/modular#5726" in c.detail, c.detail)
     var last = checks[len(checks) - 1].copy()
     assert_equal(last.code, EXIT_CONFIG)
-    assert_true(last.detail.find("1 WSGI mount(s) would have no handler thread") >= 0, last.detail)
+    assert_true("1 WSGI mount(s) would have no handler thread" in last.detail, last.detail)
     assert_equal(last.fix, "add --blocking-threads 2 or more")
     # No report, no executor rule: a doctor whose probe failed invents none.
     assert_equal(

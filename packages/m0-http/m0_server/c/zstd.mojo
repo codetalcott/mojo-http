@@ -322,10 +322,10 @@ def _library_slot() -> Pointer[Int, MutUntrackedOrigin]:
     the library again.
     """
     return {
-        _mlir_value = __mlir_op.`pop.global_alloc`[
+        kgen_pointer = __mlir_op.`pop.global_alloc`[
             name = _get_kgen_string["m0_http_zstd_library"](),
             count = Int(1).__mlir_index__(),
-            _type = Pointer[Int, MutUntrackedOrigin]._mlir_type,
+            _type = Pointer[Int, MutUntrackedOrigin]._mlir_kgen_pointer_type,
             alignment = Int(8).__mlir_index__(),
         ]()
     }

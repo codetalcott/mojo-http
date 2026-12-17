@@ -751,7 +751,7 @@ def why(out: str) -> str:
     ]
     if errors:
         return "COMPILE ERROR (wrong reason): " + errors[0][-120:]
-    fails = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("FAIL [")]
+    fails = [ln.strip() for ln in out.splitlines() if ln.strip().startswith("fail [")]
     if fails:
         return ", ".join(f.split("] ", 1)[-1] for f in fails)[:140]
     lines = out.splitlines()

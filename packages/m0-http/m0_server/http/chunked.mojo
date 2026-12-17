@@ -125,7 +125,7 @@ struct HTTPChunkedDecoder(Defaultable):
                     if self._sig_hex_count == 16:
                         return (-1, dst)
 
-                    if self.bytes_left_in_chunk > (Int.MAX >> 4):
+                    if self.bytes_left_in_chunk > (Int.max >> 4):
                         return (-1, dst)  # Chunk size would overflow
                     self.bytes_left_in_chunk = self.bytes_left_in_chunk * 16 + v
                     self._hex_count += 1

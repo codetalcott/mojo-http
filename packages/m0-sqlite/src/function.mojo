@@ -264,10 +264,10 @@ def _fn_table_slot() -> Pointer[Int, MutUntrackedOrigin]:
     idiom, since this package imports nothing.
     """
     return {
-        _mlir_value = __mlir_op.`pop.global_alloc`[
+        kgen_pointer = __mlir_op.`pop.global_alloc`[
             name = _get_kgen_string["m0_sqlite_function_table"](),
             count = Int(1).__mlir_index__(),
-            _type = Pointer[Int, MutUntrackedOrigin]._mlir_type,
+            _type = Pointer[Int, MutUntrackedOrigin]._mlir_kgen_pointer_type,
             alignment = Int(8).__mlir_index__(),
         ]()
     }
@@ -424,7 +424,8 @@ struct Args(Sized):
                 "argument " + String(i + 1) + " is a blob, which text() does"
                 " not convert; read it with blob()"
             )
-        var p = fns.value_text(v)
+        guard case .some(p) = fns.value_text(v) else:
+            return String("")
         return cstr_to_string(p, fns.value_bytes(v))
 
     def blob(self, i: Int) raises -> Span[UInt8, origin_of(self)]:
@@ -458,15 +459,15 @@ struct Args(Sized):
         var v = self._value(i)
         if fns.value_type(v) != SQLITE_BLOB:
             raise Error("argument " + String(i + 1) + " is not a blob")
-        var p = Int(fns.value_blob(v))
-        var n = fns.value_bytes(v)
-        if n <= 0:
-            # SQLite's pointer for a zero-length blob is NULL, which a Mojo
-            # pointer is never meant to be: an empty span of its own.
+        guard case .some(p) = fns.value_blob(v) else:
+            # A zero-length blob: SQLite has no pointer for one, so the span
+            # is an empty one of its own.
             return Span[UInt8, origin_of(self)]()
         return Span[UInt8, origin_of(self)](
-            unsafe_ptr=Pointer[UInt8, origin_of(self)](unsafe_from_address=p),
-            length=n,
+            unsafe_ptr=Pointer[UInt8, origin_of(self)](
+                unsafe_from_address=Int(p)
+            ),
+            length=fns.value_bytes(v),
         )
 
 
@@ -640,8 +641,7 @@ def _register_function[
     var name_bytes = name.as_bytes()
     if len(name_bytes) == 0:
         raise Error("create_function: the name is empty")
-    var nul = first_nul(name)
-    if nul >= 0:
+    if case .some(nul) = first_nul(name):
         raise Error(
             "create_function: the name has an embedded null character"
             " (at byte " + String(nul) + ")"

@@ -82,8 +82,8 @@ PRIVATE_PAGE = (
 RULES = [
     # H6: plain HTTP on the TLS port is answered in plain HTTP.
     rule("the plain request's 400", TLS,
-         "                self._answer_plain(slot)\n            lib.clear_errors()",
-         "                pass\n            lib.clear_errors()",
+         "                self._answer_plain(slot)\n            self.lib.value().clear_errors()",
+         "                pass\n            self.lib.value().clear_errors()",
          gate=UNIT, expect="test_a_plain_request_on_a_tls_port_is_answered_in_plain_http"),
     # H1: a close the server makes sends close_notify.
     rule("close_notify on the server's close", TLS,
@@ -92,7 +92,7 @@ RULES = [
          gate=SMOKE, expect="closed with a bare FIN"),
     # H1: plaintext OpenSSL holds past a read is owed a read.
     rule("the owed read", TLS,
-         "        if lib.has_pending(ssl):\n            self._owe(slot)\n"
+         "        if self.lib.value().has_pending(ssl):\n            self._owe(slot)\n"
          "        else:\n            self.more[slot] = False\n        return UInt(got)",
          "        self.more[slot] = False\n        return UInt(got)",
          gate=SMOKE),
@@ -185,7 +185,7 @@ RULES = [
     # H1: the error queue is the thread's, shared with any other caller of
     # the same libssl; a read starts with it cleared.
     rule("the error queue cleared before a read", TLS,
-         "        lib.clear_errors()\n        var got = 0\n",
+         "        self.lib.value().clear_errors()\n        var got = 0\n",
          "        var got = 0\n",
          gate=UNIT, expect="test_an_error_another_caller_left_does_not_hide_the_peers_end"),
     # H1: a slot owed, closed and reused in one pass is not read for its

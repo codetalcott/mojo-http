@@ -169,7 +169,8 @@ struct StaticFiles(Copyable, Movable):
         if not prefix.endswith("/"):
             prefix += "/"
         if not prefix.startswith("/"):
-            prefix = "/" + prefix
+            var rooted = "/" + prefix
+            prefix = rooted^
         self.root = root^
         self.prefix = prefix^
         self.cache_control = cache_control^
@@ -395,7 +396,7 @@ def _open_read(path: String) -> Int:
     """
     try:
         with open(path, "r") as f:
-            return dup_fd(Int(f._get_raw_fd()))
+            return dup_fd(Int(f._get_raw_fd()._raw()))
     except:
         return -1
 
@@ -551,10 +552,9 @@ def content_type_for(name: String) -> String:
     Vendor types stay the caller's business, exactly as in content
     negotiation.
     """
-    var dot = name.rfind(".")
-    if not dot:
+    guard case .some(dot) = name.rfind(".") else:
         return "application/octet-stream"
-    var ext = String(unsafe_from_utf8=name.as_bytes()[dot.value() + 1 :]).lower()
+    var ext = String(unsafe_from_utf8=name.as_bytes()[dot + 1 :]).lower()
     # The page and what it loads: by far the most requested, so first.
     if ext == "html" or ext == "htm":
         return "text/html; charset=utf-8"

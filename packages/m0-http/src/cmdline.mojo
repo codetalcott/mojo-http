@@ -53,8 +53,7 @@ def read_long_flag(
     var name = args[i]
     var value = String("")
     var inline = False
-    var eq = name.find("=")
-    if eq >= 0:
+    if case .some(eq) = name.find("="):
         var arg = args[i].as_bytes()
         name = String(unsafe_from_utf8=arg[:eq])
         value = String(unsafe_from_utf8=arg[eq + 1 :])

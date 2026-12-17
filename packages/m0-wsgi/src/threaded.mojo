@@ -67,6 +67,7 @@ from std.python import Python, PythonObject
 from std.sys import stderr
 
 from m0_server import HTTPService
+from m0_server.c.fd import Fd
 from m0_server.c.process import process_exit
 from m0_server.event_loop import run_event_loop
 from m0_server.event_loop_backend import EventLoopBackend
@@ -420,7 +421,7 @@ def _serve_one[T: ThreadHandler](block: ThreadBlock) raises:
     var ctx = ThreadContext(block.get(BLK_INDEX), block.get(BLK_USER))
     var handler = T.make(ctx)
     print("thread[" + String(ctx.index) + "] serving", file=stderr)
-    var listen = RawFileDescriptor(c_int(block.get(BLK_LISTEN_FD)))
+    var listen = Fd(c_int(block.get(BLK_LISTEN_FD)))
 
     # `--blocking-threads` or the asyncio executor: this loop's own queue
     # and its own receiver thread(s). Built before the loop because the

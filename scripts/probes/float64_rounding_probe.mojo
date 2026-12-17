@@ -1,12 +1,12 @@
 """Whether this toolchain's `Float64` parsing and printing round correctly.
 
-Mojo 1.1's do not (docs/ROADMAP.md, Known issues): a shortest-form
-decimal can parse to the double one unit in the last place from the one
-it names, and a double between about 2e16 and 6e19 can print as text that
-names its neighbour. Mojo 1.2.0 fixed the parser, so its cases here now
-guard against a regression; the printer's still miss. This runs known
-misses of both kinds and exits 1
-while any still misses, 0 when none does, and 2 when a control fails,
+Mojo 1.1's did not: a shortest-form decimal could parse to the double one
+unit in the last place from the one it names, and a double between about
+2e16 and 6e19 could print as text that names its neighbour. Mojo 1.2.0
+fixed the parser and 1.3.0 the printer
+(docs/notes/the-pin-moves-to-1-3-0.md), so every case here now guards
+against a regression. This runs known misses of both kinds and exits 0
+when none misses, 1 when any does, and 2 when a control fails,
 which means the probe itself cannot judge. The misses came from sweeping
 60,000 random doubles' shortest forms and 73,656 doubles across every
 exponent against CPython's correctly rounded `float()` and `repr()`.
@@ -14,8 +14,8 @@ exponent against CPython's correctly rounded `float()` and `repr()`.
 The parser is judged by the bits each decimal names. The printer is
 judged by libc's `strtod`, which rounds correctly on macOS and glibc,
 reading back what Mojo printed, so a change of notation is not a miss. A
-clean exit after a toolchain bump is the cue to sweep again before
-retiring the issue, not proof on its own: these are a handful of cases.
+clean exit after a toolchain bump is not proof on its own: these are a
+handful of cases, and a change to the printer is the cue to sweep again.
 
 Not a CI gate:
 

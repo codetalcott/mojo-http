@@ -1,4 +1,5 @@
 from m0_server.address import NetworkType
+from m0_server.c.fd import Fd
 from m0_server.connection import (
     ConnectionState,
     ListenConfig,
@@ -268,7 +269,7 @@ struct ConnectionProvision(Movable):
         """
         if self.body_fd >= 0:
             try:
-                close_fd(RawFileDescriptor(c_int(self.body_fd)))
+                close_fd(Fd(c_int(self.body_fd)))
             except:
                 pass
             self.body_fd = -1

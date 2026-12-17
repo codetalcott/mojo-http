@@ -67,7 +67,9 @@ all three images, measured the same way.
 
 The app's own payload is four files: the binary (0.58 MB for hello, 1.07 MB
 for blobs) plus `libKGENCompilerRTShared`, `libAsyncRTRuntimeGlobals` and
-`libMSupportGlobals`. They sit on a `debian:12-slim` base of 99.1 MB
+`libMSupportGlobals`. (The images above were built before Mojo 1.3.0, which
+adds a fifth, `libLLVMSupport`: the runtime goes from 2.0 MB to 6.0 MB
+unpacked, in the aarch64 wheels.) They sit on a `debian:12-slim` base of 99.1 MB
 unpacked. So a smaller base (distroless, or a static link) is where the next
 cut would come from, not the binary.
 

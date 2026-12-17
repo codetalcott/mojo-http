@@ -52,6 +52,24 @@ default is listed under **Behaviour changes**
 
 ### Changed
 
+- **The pinned toolchain is Mojo 1.3.0** (was 1.2.0), with `max-core`
+  26.8.0 in the `max` group; the m0serve wheel bundles the 1.3.0 runtime.
+  The write-up is
+  [docs/notes/the-pin-moves-to-1-3-0.md](docs/notes/the-pin-moves-to-1-3-0.md).
+  - An application built with `m0` moves both pins together, and meets what
+    this tree met. `find()` and `rfind()` answer `Optional[Int]`, and the
+    old test still compiles while meaning something else: `s.find(x) != -1`
+    is now always true, so search for it before building. A `Pointer` built
+    from a zero address aborts, in a release build too. A span held across
+    a change to the list it points into no longer compiles. A `TestSuite`
+    prints `pass` and `fail` in lower case.
+  - The toolchain is half the download: 109 MB of wheels on macOS and
+    114 MB on Linux x86-64, where 1.2.0 was 203 and 223.
+  - The Mojo runtime a build carries is four libraries and about 6 MB on
+    Linux aarch64, where it was three and 2.
+  - Not fixed by it: an ASGI application on a free-threaded Python is still
+    refused with 78 (modular/modular#5726), and the Linux wheels still need
+    glibc 2.35 and GCC 12's libstdc++.
 - **A Mojo application's listening line names this server** (SPEC F25).
   It read `🔥🐝 Lightbug is listening on http://…`, the archived upstream's
   branding, on every application the Mojo host serves; it reads
@@ -64,6 +82,23 @@ default is listed under **Behaviour changes**
 
 ### Fixed
 
+- **A static file is typed by its extension, and only by that.** A file
+  whose whole name is `html` or `css` was served as a page or a stylesheet,
+  and `.html` as `application/octet-stream`: the name's missing dot was read
+  as a dot, and its leading one as none. The first two are
+  `application/octet-stream` now and the third `text/html`.
+- **A `Float64` or `Float32` prints as the number it is.** Text in the range
+  from about 2e16 to 6e19 could name the neighbouring double, wherever an
+  application writes one and in m0-postgres's binary `text()` of a
+  `float8`. The
+  toolchain's printer rounds correctly from Mojo 1.3.0: 522,729 doubles and
+  298,847 `Float32`s read back as themselves, where 1.2.0 missed 8,575 and
+  1,409 of them (Apple M4, 2026-12-17).
+- **The server links beside a program that copies a descriptor through the
+  stdlib.** `FileDescriptor(copy_borrowed=f)` in the same program as
+  `m0_server` failed to build with `existing function with conflicting
+  signature`: the fork declared `fcntl` one way and the stdlib another. Both
+  are the stdlib's now.
 - **The route registered first answers a path, on the loop and off it**
   (SPEC N63).
   - An `on_loop` `GET /items/:id` registered after `GET /items/new` answered

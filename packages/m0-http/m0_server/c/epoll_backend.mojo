@@ -23,6 +23,7 @@ from m0_server.c.epoll import (
     timerfd_create, set_timerfd_ms,
 )
 from m0_server.c.fcntl import O_CLOEXEC, O_NONBLOCK
+from m0_server.c.fd import Fd
 from m0_server.c.pipe import close_fd
 from m0_server.c.socket_error import SysError
 from m0_server.event_loop_backend import (
@@ -77,7 +78,7 @@ def _timer_slot(ident: UInt) -> Int:
 struct EpollBackend(ConstructibleBackend):
     """`epoll`-based IO backend for Linux."""
 
-    var epfd: RawFileDescriptor
+    var epfd: Fd
     # Flat word buffer of _MAX_EVENTS structs; stride is EPOLL_EVENT_WORDS,
     # which differs by architecture (see c/epoll.mojo).
     var _events: Pointer[UInt32, MutUntrackedOrigin]
@@ -92,7 +93,7 @@ struct EpollBackend(ConstructibleBackend):
         var epfd_raw = epoll_create1(c_int(O_CLOEXEC))
         if epfd_raw == -1:
             raise SysError("epoll_create1", get_errno())
-        self.epfd = RawFileDescriptor(epfd_raw)
+        self.epfd = Fd(epfd_raw)
         self._events = unsafe_alloc[UInt32](count=_MAX_EVENTS * EPOLL_EVENT_WORDS)
         for i in range(_MAX_EVENTS * EPOLL_EVENT_WORDS):
             self._events[unsafe_offset=i] = 0

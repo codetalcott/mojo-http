@@ -58,8 +58,7 @@ def split_status(status: String) -> Tuple[Int, String]:
     second copy of that rule with nothing left to protect. The code is
     kept either way: the client still gets the status the app chose.
     """
-    var space = status.find(" ")
-    if space < 0:
+    guard case .some(space) = status.find(" ") else:
         try:
             return (Int(status.strip()), String(""))
         except:

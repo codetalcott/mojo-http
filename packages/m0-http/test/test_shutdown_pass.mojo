@@ -25,6 +25,7 @@ from std.time import perf_counter_ns
 from m0_server import HTTPService, HTTPRequest, HTTPResponse, OK
 from m0_server.broadcast import encode_bus_frame
 from m0_server.c.fcntl import set_nonblocking
+from m0_server.c.fd import Fd
 from m0_server.c.kqueue import (
     EVFILT_READ, EVFILT_TIMER, EVFILT_WRITE,
 )
@@ -165,7 +166,7 @@ def _config() -> ServerConfig:
 
 def _send_text(fd: Int, text: String) raises:
     var b = List[UInt8](text.as_bytes())
-    assert_equal(Int(send(RawFileDescriptor(c_int(fd)), Span(b), 0)), len(b))
+    assert_equal(Int(send(Fd(c_int(fd)), Span(b), 0)), len(b))
 
 
 def _read_all(fd: Int) -> List[UInt8]:
@@ -175,7 +176,7 @@ def _read_all(fd: Int) -> List[UInt8]:
     while True:
         var n: UInt
         try:
-            n = recv(RawFileDescriptor(c_int(fd)), Span(buf), MSG_DONTWAIT)
+            n = recv(Fd(c_int(fd)), Span(buf), MSG_DONTWAIT)
         except:
             break
         if n == 0:
@@ -201,7 +202,7 @@ def test_a_request_behind_the_stop_is_answered() raises:
     """
     var pipe = create_shutdown_pipe()
     var st = LoopState(
-        RawFileDescriptor(-1), _config(), String(""), True, shutdown_read_fd=pipe[0]
+        Fd(-1), _config(), String(""), True, shutdown_read_fd=pipe[0]
     )
     var backend = BatchBackend()
     var handler = Recorder()
@@ -254,7 +255,7 @@ def test_a_completion_behind_the_stop_is_answered() raises:
     pool.enable_base_stream_ack()
     var pipe = create_shutdown_pipe()
     var st = LoopState(
-        RawFileDescriptor(-1), _config(), String(""), True,
+        Fd(-1), _config(), String(""), True,
         shutdown_read_fd=pipe[0], offload_addr=pool.addr(),
     )
     var backend = BatchBackend()
@@ -307,7 +308,7 @@ def test_a_response_behind_the_stop_goes_on_out() raises:
     """
     var pipe = create_shutdown_pipe()
     var st = LoopState(
-        RawFileDescriptor(-1), _config(), String(""), True, shutdown_read_fd=pipe[0]
+        Fd(-1), _config(), String(""), True, shutdown_read_fd=pipe[0]
     )
     var backend = BatchBackend()
     var handler = Recorder(String("x") * (4 * 1024 * 1024))
@@ -344,14 +345,14 @@ def test_a_bus_frame_behind_the_stop_is_delivered() raises:
     var bus = socketpair_dgram()
     var pipe = create_shutdown_pipe()
     var st = LoopState(
-        RawFileDescriptor(-1), _config(), String(""), True,
+        Fd(-1), _config(), String(""), True,
         shutdown_read_fd=pipe[0], bus_read_fd=bus[0],
     )
     var backend = BatchBackend()
     var handler = Recorder()
     var payload = List[UInt8](String("data: x\n\n").as_bytes())
     var dg = encode_bus_frame("/events", 7, Span(payload))
-    _ = send(RawFileDescriptor(c_int(bus[1])), Span(dg), 0)
+    _ = send(Fd(c_int(bus[1])), Span(dg), 0)
 
     backend.push(pipe[0], EVFILT_READ)
     backend.push(bus[0], EVFILT_READ)
@@ -367,7 +368,7 @@ def test_a_timer_behind_the_stop_fires() raises:
     this way never fired again, through the whole drain."""
     var pipe = create_shutdown_pipe()
     var st = LoopState(
-        RawFileDescriptor(-1), _config(), String(""), True, shutdown_read_fd=pipe[0]
+        Fd(-1), _config(), String(""), True, shutdown_read_fd=pipe[0]
     )
     var backend = BatchBackend()
     var handler = Recorder()

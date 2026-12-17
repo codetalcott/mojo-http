@@ -3,9 +3,10 @@ The MAX License (Modular Inc), Last Modified October 21, 2026, reproduced
 verbatim (reflowed to plain text) from
 https://www.modular.com/legal/max-license as retrieved on 2026-10-23.
 
-It governs Mojo 1.2.0 (released 2026-10-22), whose `mojo-compiler` wheel
+It governs Mojo 1.2.0 and 1.3.0 (the page read the same, under the same date,
+on 2026-12-17), whose `mojo-compiler` wheel
 declares `LicenseRef-MAX-Platform-Software-License`. m0serve redistributes
-three runtime libraries from that wheel; NOTICE.txt says which, why this copy
+four runtime libraries from that wheel; NOTICE.txt says which, why this copy
 ships beside LICENSE.mojo-runtime.txt, and what was changed in them.
 ==============================================================================
 

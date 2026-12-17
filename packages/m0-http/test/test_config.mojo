@@ -125,9 +125,9 @@ def test_threads_and_workers_conflict_only_when_both_exceed_one() raises:
     assert_false(threads_conflict(4, 1))
     assert_false(threads_conflict(1, 1))
     var msg = threads_conflict(2, 3)
-    assert_true(msg.value().find("mutually exclusive") >= 0)
-    assert_true(msg.value().find("workers=2") >= 0)
-    assert_true(msg.value().find("threads=3") >= 0)
+    assert_true("mutually exclusive" in msg.value())
+    assert_true("workers=2" in msg.value())
+    assert_true("threads=3" in msg.value())
 
 
 def test_base_url_overrides_the_derived_default() raises:

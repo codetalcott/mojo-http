@@ -53,9 +53,9 @@ def test_a_fragment_goes_out_verbatim_as_one_elements_line() raises:
     covers: N7
     """
     var fragment = _todos(["buy milk", "walk <the> dog"])
-    assert_true(fragment.find("\n") < 0, "a fragment must be one line")
+    assert_true("\n" not in fragment, "a fragment must be one line")
     assert_true(fragment.startswith('<section id="todos">'))
-    assert_true(fragment.find("walk &lt;the&gt; dog") >= 0)
+    assert_true("walk &lt;the&gt; dog" in fragment)
     var frame = patch_elements(fragment)
     assert_equal(
         frame,
@@ -70,7 +70,7 @@ def test_the_same_fragment_is_the_page_s_initial_list() raises:
     var a = _todos(["x"])
     var b = _todos(["x"])
     assert_equal(a, b)
-    assert_true(patch_elements(a).find(b) >= 0)
+    assert_true(b in patch_elements(a))
 
 
 def main() raises:

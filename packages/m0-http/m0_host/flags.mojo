@@ -341,8 +341,7 @@ def program_name() -> String:
     if len(raw) == 0:
         return "server"
     var full = String(raw[0])
-    var cut = full.rfind("/")
-    if cut < 0:
+    guard case .some(cut) = full.rfind("/") else:
         return full
     return String(unsafe_from_utf8=full.as_bytes()[cut + 1 :])
 

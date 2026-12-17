@@ -95,10 +95,10 @@ from std.os import getenv
 from std.python._cpython import ExternalFunction
 from std.sys import CompilationTarget
 
-from .ffi import SQLITE_TRANSIENT, CharPtr, cstr_len, cstr_to_string
+from .ffi import SQLITE_TRANSIENT, CharPtr, buffer_at, c_text
 
 
-comptime CStr = Pointer[UInt8, ImmutAnyOrigin]
+comptime CStr = Pointer[UInt8, ImmAnyOrigin]
 """A `const char *` argument: typed, so the buffer outlives the call."""
 
 comptime FreeFn = def (Int) thin abi("C") -> None
@@ -131,7 +131,8 @@ def str_cstr(ref s: String) -> CStr:
 #
 # Opaque handles (`sqlite3 *`, `sqlite3_stmt *`, `sqlite3_value *`,
 # `sqlite3_context *`) and out-parameters as Int; buffers as CStr; text that
-# SQLite owns comes back as an Int address and is read through `CharPtr`.
+# SQLite owns comes back as an Int address, 0 for its NULL, and is read
+# through `c_text` or `buffer_at`.
 # Each is the declaration sqlite3.h carries, transcribed.
 
 comptime _libversion = ExternalFunction[
@@ -361,10 +362,10 @@ def _pinned_image_slot() -> Pointer[Int, MutUntrackedOrigin]:
     the word back through `_pinned` to prove it is one.
     """
     return {
-        _mlir_value = __mlir_op.`pop.global_alloc`[
+        kgen_pointer = __mlir_op.`pop.global_alloc`[
             name = _get_kgen_string["m0_sqlite_pinned_image"](),
             count = Int(1).__mlir_index__(),
-            _type = Pointer[Int, MutUntrackedOrigin]._mlir_type,
+            _type = Pointer[Int, MutUntrackedOrigin]._mlir_kgen_pointer_type,
             alignment = Int(8).__mlir_index__(),
         ]()
     }
@@ -627,63 +628,63 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
     pointers needs none written.
     """
 
-    var _libversion: _libversion.type
-    var _libversion_number: _libversion_number.type
-    var _threadsafe: _threadsafe.type
-    var _errstr: _errstr.type
-    var _errmsg: _errmsg.type
-    var _errcode: _errcode.type
-    var _db_handle: _db_handle.type
-    var _open_v2: _open_v2.type
-    var _close_v2: _close_v2.type
-    var _exec: _exec.type
-    var _prepare_v2: _prepare_v2.type
-    var _finalize: _finalize.type
-    var _get_autocommit: _get_autocommit.type
-    var _last_insert_rowid: _last_insert_rowid.type
-    var _changes: _changes.type
-    var _total_changes: _total_changes.type
-    var _busy_timeout: _busy_timeout.type
-    var _bind_int64: _bind_int64.type
-    var _bind_double: _bind_double.type
-    var _bind_text: _bind_text.type
-    var _bind_blob: _bind_blob.type
-    var _bind_null: _bind_null.type
-    var _bind_pointer: _bind_pointer.type
-    var _step: _step.type
-    var _reset: _reset.type
-    var _clear_bindings: _clear_bindings.type
-    var _column_count: _column_count.type
-    var _column_type: _column_type.type
-    var _column_int64: _column_int64.type
-    var _column_double: _column_double.type
-    var _column_text: _column_text.type
-    var _column_blob: _column_blob.type
-    var _column_bytes: _column_bytes.type
-    var _column_name: _column_name.type
-    var _stmt_readonly: _stmt_readonly.type
-    var _bind_parameter_count: _bind_parameter_count.type
-    var _bind_parameter_index: _bind_parameter_index.type
-    var _bind_parameter_name: _bind_parameter_name.type
-    var _declare_vtab: _declare_vtab.type
-    var _malloc64: _malloc64.type
-    var _free: _free.type
-    var _value_pointer: _value_pointer.type
-    var _result_null: _result_null.type
-    var _result_double: _result_double.type
-    var _result_int64: _result_int64.type
-    var _create_module_v2: _create_module_v2.type
-    var _create_function_v2: _create_function_v2.type
-    var _user_data: _user_data.type
-    var _value_type: _value_type.type
-    var _value_int64: _value_int64.type
-    var _value_double: _value_double.type
-    var _value_text: _value_text.type
-    var _value_blob: _value_blob.type
-    var _value_bytes: _value_bytes.type
-    var _result_text: _result_text.type
-    var _result_blob: _result_blob.type
-    var _result_error: _result_error.type
+    var _libversion: _libversion.T
+    var _libversion_number: _libversion_number.T
+    var _threadsafe: _threadsafe.T
+    var _errstr: _errstr.T
+    var _errmsg: _errmsg.T
+    var _errcode: _errcode.T
+    var _db_handle: _db_handle.T
+    var _open_v2: _open_v2.T
+    var _close_v2: _close_v2.T
+    var _exec: _exec.T
+    var _prepare_v2: _prepare_v2.T
+    var _finalize: _finalize.T
+    var _get_autocommit: _get_autocommit.T
+    var _last_insert_rowid: _last_insert_rowid.T
+    var _changes: _changes.T
+    var _total_changes: _total_changes.T
+    var _busy_timeout: _busy_timeout.T
+    var _bind_int64: _bind_int64.T
+    var _bind_double: _bind_double.T
+    var _bind_text: _bind_text.T
+    var _bind_blob: _bind_blob.T
+    var _bind_null: _bind_null.T
+    var _bind_pointer: _bind_pointer.T
+    var _step: _step.T
+    var _reset: _reset.T
+    var _clear_bindings: _clear_bindings.T
+    var _column_count: _column_count.T
+    var _column_type: _column_type.T
+    var _column_int64: _column_int64.T
+    var _column_double: _column_double.T
+    var _column_text: _column_text.T
+    var _column_blob: _column_blob.T
+    var _column_bytes: _column_bytes.T
+    var _column_name: _column_name.T
+    var _stmt_readonly: _stmt_readonly.T
+    var _bind_parameter_count: _bind_parameter_count.T
+    var _bind_parameter_index: _bind_parameter_index.T
+    var _bind_parameter_name: _bind_parameter_name.T
+    var _declare_vtab: _declare_vtab.T
+    var _malloc64: _malloc64.T
+    var _free: _free.T
+    var _value_pointer: _value_pointer.T
+    var _result_null: _result_null.T
+    var _result_double: _result_double.T
+    var _result_int64: _result_int64.T
+    var _create_module_v2: _create_module_v2.T
+    var _create_function_v2: _create_function_v2.T
+    var _user_data: _user_data.T
+    var _value_type: _value_type.T
+    var _value_int64: _value_int64.T
+    var _value_double: _value_double.T
+    var _value_text: _value_text.T
+    var _value_blob: _value_blob.T
+    var _value_bytes: _value_bytes.T
+    var _result_text: _result_text.T
+    var _result_blob: _result_blob.T
+    var _result_error: _result_error.T
     """Every entry point, private: the module docstring's second rule."""
 
     def __init__(out self, ref handle: OwnedDLHandle, path: String) raises:
@@ -695,94 +696,93 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
         the declaration it loads, so an entry point cannot be loaded without
         being checked.
         """
-        self._libversion = _checked[_libversion.name, _libversion.type](handle, path)
+        self._libversion = _checked[_libversion.name, _libversion.T](handle, path)
         self._libversion_number = _checked[
-            _libversion_number.name, _libversion_number.type
+            _libversion_number.name, _libversion_number.T
         ](handle, path)
-        self._threadsafe = _checked[_threadsafe.name, _threadsafe.type](handle, path)
-        self._errstr = _checked[_errstr.name, _errstr.type](handle, path)
-        self._errmsg = _checked[_errmsg.name, _errmsg.type](handle, path)
-        self._errcode = _checked[_errcode.name, _errcode.type](handle, path)
-        self._db_handle = _checked[_db_handle.name, _db_handle.type](handle, path)
-        self._open_v2 = _checked[_open_v2.name, _open_v2.type](handle, path)
-        self._close_v2 = _checked[_close_v2.name, _close_v2.type](handle, path)
-        self._exec = _checked[_exec.name, _exec.type](handle, path)
-        self._prepare_v2 = _checked[_prepare_v2.name, _prepare_v2.type](handle, path)
-        self._finalize = _checked[_finalize.name, _finalize.type](handle, path)
+        self._threadsafe = _checked[_threadsafe.name, _threadsafe.T](handle, path)
+        self._errstr = _checked[_errstr.name, _errstr.T](handle, path)
+        self._errmsg = _checked[_errmsg.name, _errmsg.T](handle, path)
+        self._errcode = _checked[_errcode.name, _errcode.T](handle, path)
+        self._db_handle = _checked[_db_handle.name, _db_handle.T](handle, path)
+        self._open_v2 = _checked[_open_v2.name, _open_v2.T](handle, path)
+        self._close_v2 = _checked[_close_v2.name, _close_v2.T](handle, path)
+        self._exec = _checked[_exec.name, _exec.T](handle, path)
+        self._prepare_v2 = _checked[_prepare_v2.name, _prepare_v2.T](handle, path)
+        self._finalize = _checked[_finalize.name, _finalize.T](handle, path)
         self._get_autocommit = _checked[
-            _get_autocommit.name, _get_autocommit.type
+            _get_autocommit.name, _get_autocommit.T
         ](handle, path)
         self._last_insert_rowid = _checked[
-            _last_insert_rowid.name, _last_insert_rowid.type
+            _last_insert_rowid.name, _last_insert_rowid.T
         ](handle, path)
-        self._changes = _checked[_changes.name, _changes.type](handle, path)
+        self._changes = _checked[_changes.name, _changes.T](handle, path)
         self._total_changes = _checked[
-            _total_changes.name, _total_changes.type
+            _total_changes.name, _total_changes.T
         ](handle, path)
-        self._busy_timeout = _checked[_busy_timeout.name, _busy_timeout.type](handle, path)
-        self._bind_int64 = _checked[_bind_int64.name, _bind_int64.type](handle, path)
-        self._bind_double = _checked[_bind_double.name, _bind_double.type](handle, path)
-        self._bind_text = _checked[_bind_text.name, _bind_text.type](handle, path)
-        self._bind_blob = _checked[_bind_blob.name, _bind_blob.type](handle, path)
-        self._bind_null = _checked[_bind_null.name, _bind_null.type](handle, path)
-        self._bind_pointer = _checked[_bind_pointer.name, _bind_pointer.type](handle, path)
-        self._step = _checked[_step.name, _step.type](handle, path)
-        self._reset = _checked[_reset.name, _reset.type](handle, path)
+        self._busy_timeout = _checked[_busy_timeout.name, _busy_timeout.T](handle, path)
+        self._bind_int64 = _checked[_bind_int64.name, _bind_int64.T](handle, path)
+        self._bind_double = _checked[_bind_double.name, _bind_double.T](handle, path)
+        self._bind_text = _checked[_bind_text.name, _bind_text.T](handle, path)
+        self._bind_blob = _checked[_bind_blob.name, _bind_blob.T](handle, path)
+        self._bind_null = _checked[_bind_null.name, _bind_null.T](handle, path)
+        self._bind_pointer = _checked[_bind_pointer.name, _bind_pointer.T](handle, path)
+        self._step = _checked[_step.name, _step.T](handle, path)
+        self._reset = _checked[_reset.name, _reset.T](handle, path)
         self._clear_bindings = _checked[
-            _clear_bindings.name, _clear_bindings.type
+            _clear_bindings.name, _clear_bindings.T
         ](handle, path)
-        self._column_count = _checked[_column_count.name, _column_count.type](handle, path)
-        self._column_type = _checked[_column_type.name, _column_type.type](handle, path)
-        self._column_int64 = _checked[_column_int64.name, _column_int64.type](handle, path)
+        self._column_count = _checked[_column_count.name, _column_count.T](handle, path)
+        self._column_type = _checked[_column_type.name, _column_type.T](handle, path)
+        self._column_int64 = _checked[_column_int64.name, _column_int64.T](handle, path)
         self._column_double = _checked[
-            _column_double.name, _column_double.type
+            _column_double.name, _column_double.T
         ](handle, path)
-        self._column_text = _checked[_column_text.name, _column_text.type](handle, path)
-        self._column_blob = _checked[_column_blob.name, _column_blob.type](handle, path)
-        self._column_bytes = _checked[_column_bytes.name, _column_bytes.type](handle, path)
-        self._column_name = _checked[_column_name.name, _column_name.type](handle, path)
-        self._stmt_readonly = _checked[_stmt_readonly.name, _stmt_readonly.type](handle, path)
-        self._bind_parameter_count = _checked[_bind_parameter_count.name, _bind_parameter_count.type](handle, path)
-        self._bind_parameter_index = _checked[_bind_parameter_index.name, _bind_parameter_index.type](handle, path)
-        self._bind_parameter_name = _checked[_bind_parameter_name.name, _bind_parameter_name.type](handle, path)
-        self._declare_vtab = _checked[_declare_vtab.name, _declare_vtab.type](handle, path)
-        self._malloc64 = _checked[_malloc64.name, _malloc64.type](handle, path)
-        self._free = _checked[_free.name, _free.type](handle, path)
+        self._column_text = _checked[_column_text.name, _column_text.T](handle, path)
+        self._column_blob = _checked[_column_blob.name, _column_blob.T](handle, path)
+        self._column_bytes = _checked[_column_bytes.name, _column_bytes.T](handle, path)
+        self._column_name = _checked[_column_name.name, _column_name.T](handle, path)
+        self._stmt_readonly = _checked[_stmt_readonly.name, _stmt_readonly.T](handle, path)
+        self._bind_parameter_count = _checked[_bind_parameter_count.name, _bind_parameter_count.T](handle, path)
+        self._bind_parameter_index = _checked[_bind_parameter_index.name, _bind_parameter_index.T](handle, path)
+        self._bind_parameter_name = _checked[_bind_parameter_name.name, _bind_parameter_name.T](handle, path)
+        self._declare_vtab = _checked[_declare_vtab.name, _declare_vtab.T](handle, path)
+        self._malloc64 = _checked[_malloc64.name, _malloc64.T](handle, path)
+        self._free = _checked[_free.name, _free.T](handle, path)
         self._value_pointer = _checked[
-            _value_pointer.name, _value_pointer.type
+            _value_pointer.name, _value_pointer.T
         ](handle, path)
-        self._result_null = _checked[_result_null.name, _result_null.type](handle, path)
+        self._result_null = _checked[_result_null.name, _result_null.T](handle, path)
         self._result_double = _checked[
-            _result_double.name, _result_double.type
+            _result_double.name, _result_double.T
         ](handle, path)
-        self._result_int64 = _checked[_result_int64.name, _result_int64.type](handle, path)
+        self._result_int64 = _checked[_result_int64.name, _result_int64.T](handle, path)
         self._create_module_v2 = _checked[
-            _create_module_v2.name, _create_module_v2.type
+            _create_module_v2.name, _create_module_v2.T
         ](handle, path)
         self._create_function_v2 = _checked[
-            _create_function_v2.name, _create_function_v2.type
+            _create_function_v2.name, _create_function_v2.T
         ](handle, path)
-        self._user_data = _checked[_user_data.name, _user_data.type](handle, path)
-        self._value_type = _checked[_value_type.name, _value_type.type](handle, path)
-        self._value_int64 = _checked[_value_int64.name, _value_int64.type](handle, path)
+        self._user_data = _checked[_user_data.name, _user_data.T](handle, path)
+        self._value_type = _checked[_value_type.name, _value_type.T](handle, path)
+        self._value_int64 = _checked[_value_int64.name, _value_int64.T](handle, path)
         self._value_double = _checked[
-            _value_double.name, _value_double.type
+            _value_double.name, _value_double.T
         ](handle, path)
-        self._value_text = _checked[_value_text.name, _value_text.type](handle, path)
-        self._value_blob = _checked[_value_blob.name, _value_blob.type](handle, path)
-        self._value_bytes = _checked[_value_bytes.name, _value_bytes.type](handle, path)
-        self._result_text = _checked[_result_text.name, _result_text.type](handle, path)
-        self._result_blob = _checked[_result_blob.name, _result_blob.type](handle, path)
+        self._value_text = _checked[_value_text.name, _value_text.T](handle, path)
+        self._value_blob = _checked[_value_blob.name, _value_blob.T](handle, path)
+        self._value_bytes = _checked[_value_bytes.name, _value_bytes.T](handle, path)
+        self._result_text = _checked[_result_text.name, _result_text.T](handle, path)
+        self._result_blob = _checked[_result_blob.name, _result_blob.T](handle, path)
         self._result_error = _checked[
-            _result_error.name, _result_error.type
+            _result_error.name, _result_error.T
         ](handle, path)
 
     # --- Library ----------------------------------------------------------
 
     def libversion(self) -> String:
         """`sqlite3_libversion`, e.g. "3.45.1"."""
-        var p = CharPtr(unsafe_from_address=Int(self._libversion()))
-        return cstr_to_string(p, cstr_len(p))
+        return c_text(self._libversion())
 
     def libversion_number(self) -> Int:
         """`sqlite3_libversion_number`: major*1000000 + minor*1000 + patch."""
@@ -806,15 +806,13 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
 
     def errstr(self, code: Int) -> String:
         """`sqlite3_errstr`: English text for a primary result code."""
-        var p = CharPtr(unsafe_from_address=Int(self._errstr(c_int(code))))
-        return cstr_to_string(p, cstr_len(p))
+        return c_text(self._errstr(c_int(code)))
 
     def errmsg(self, db: Int) -> String:
         """`sqlite3_errmsg`: the most recent error on a connection; "" for NULL."""
         if db == 0:
             return String("")
-        var p = CharPtr(unsafe_from_address=Int(self._errmsg(db)))
-        return cstr_to_string(p, cstr_len(p))
+        return c_text(self._errmsg(db))
 
     def errcode(self, db: Int) -> Int:
         """`sqlite3_errcode`; SQLITE_OK for NULL."""
@@ -932,13 +930,15 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
         """`sqlite3_column_double`."""
         return self._column_double(stmt, c_int(index))
 
-    def column_text(self, stmt: Int, index: Int) -> CharPtr:
-        """`sqlite3_column_text`: SQLite's own buffer, valid until the next step."""
-        return CharPtr(unsafe_from_address=Int(self._column_text(stmt, c_int(index))))
+    def column_text(self, stmt: Int, index: Int) -> Optional[CharPtr]:
+        """`sqlite3_column_text`: SQLite's own buffer, valid until the next
+        step; none for NULL."""
+        return buffer_at(self._column_text(stmt, c_int(index)))
 
-    def column_blob(self, stmt: Int, index: Int) -> CharPtr:
-        """`sqlite3_column_blob`: SQLite's own buffer, valid until the next step."""
-        return CharPtr(unsafe_from_address=Int(self._column_blob(stmt, c_int(index))))
+    def column_blob(self, stmt: Int, index: Int) -> Optional[CharPtr]:
+        """`sqlite3_column_blob`: SQLite's own buffer, valid until the next
+        step; none for NULL and for a blob of no bytes."""
+        return buffer_at(self._column_blob(stmt, c_int(index)))
 
     def column_bytes(self, stmt: Int, index: Int) -> Int:
         """`sqlite3_column_bytes`."""
@@ -960,9 +960,9 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
         """`sqlite3_bind_parameter_name`: an address, or 0 without a name."""
         return self._bind_parameter_name(stmt, c_int(index))
 
-    def column_name(self, stmt: Int, index: Int) -> CharPtr:
-        """`sqlite3_column_name`; NULL for an index out of range."""
-        return CharPtr(unsafe_from_address=Int(self._column_name(stmt, c_int(index))))
+    def column_name(self, stmt: Int, index: Int) -> String:
+        """`sqlite3_column_name`; "" for an index out of range."""
+        return c_text(self._column_name(stmt, c_int(index)))
 
     def stmt_errmsg(self, stmt: Int, rc: Int) -> String:
         """Message for `rc` from the connection owning `stmt`, or "" if unsure.
@@ -990,8 +990,7 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
         var db = Int(self._db_handle(stmt))
         if db == 0 or Int(self._errcode(db)) != rc:
             return String("")
-        var p = CharPtr(unsafe_from_address=Int(self._errmsg(db)))
-        return cstr_to_string(p, cstr_len(p))
+        return c_text(self._errmsg(db))
 
     # --- Memory and the virtual table -------------------------------------
 
@@ -1050,13 +1049,15 @@ struct SqliteFns(ImplicitlyCopyable, Movable):
         """`sqlite3_value_double`."""
         return self._value_double(value)
 
-    def value_text(self, value: Int) -> CharPtr:
-        """`sqlite3_value_text`: SQLite's own buffer, valid for the call."""
-        return CharPtr(unsafe_from_address=Int(self._value_text(value)))
+    def value_text(self, value: Int) -> Optional[CharPtr]:
+        """`sqlite3_value_text`: SQLite's own buffer, valid for the call;
+        none for NULL."""
+        return buffer_at(self._value_text(value))
 
-    def value_blob(self, value: Int) -> CharPtr:
-        """`sqlite3_value_blob`: SQLite's own buffer, valid for the call."""
-        return CharPtr(unsafe_from_address=Int(self._value_blob(value)))
+    def value_blob(self, value: Int) -> Optional[CharPtr]:
+        """`sqlite3_value_blob`: SQLite's own buffer, valid for the call;
+        none for NULL and for a blob of no bytes."""
+        return buffer_at(self._value_blob(value))
 
     def value_bytes(self, value: Int) -> Int:
         """`sqlite3_value_bytes`: called AFTER `value_text` or `value_blob`, so
@@ -1136,23 +1137,23 @@ struct VtabLib(ImplicitlyCopyable, Movable):
     without a global. Copies, sound for the third rule.
     """
 
-    var _declare_vtab: _declare_vtab.type
-    var _malloc64: _malloc64.type
-    var _free: _free.type
-    var _value_pointer: _value_pointer.type
-    var _result_null: _result_null.type
-    var _result_double: _result_double.type
-    var _result_int64: _result_int64.type
+    var _declare_vtab: _declare_vtab.T
+    var _malloc64: _malloc64.T
+    var _free: _free.T
+    var _value_pointer: _value_pointer.T
+    var _result_null: _result_null.T
+    var _result_double: _result_double.T
+    var _result_int64: _result_int64.T
 
     def __init__(
         out self,
-        declare_vtab: _declare_vtab.type,
-        malloc64: _malloc64.type,
-        free: _free.type,
-        value_pointer: _value_pointer.type,
-        result_null: _result_null.type,
-        result_double: _result_double.type,
-        result_int64: _result_int64.type,
+        declare_vtab: _declare_vtab.T,
+        malloc64: _malloc64.T,
+        free: _free.T,
+        value_pointer: _value_pointer.T,
+        result_null: _result_null.T,
+        result_double: _result_double.T,
+        result_int64: _result_int64.T,
     ):
         self._declare_vtab = declare_vtab
         self._malloc64 = malloc64
@@ -1164,25 +1165,25 @@ struct VtabLib(ImplicitlyCopyable, Movable):
 
     def store(self, addr: Int):
         """Write the seven pointers as consecutive words at `addr`."""
-        Pointer[_declare_vtab.type, MutAnyOrigin](unsafe_from_address=addr)[
+        Pointer[_declare_vtab.T, MutAnyOrigin](unsafe_from_address=addr)[
             unsafe_offset=0
         ] = self._declare_vtab
-        Pointer[_malloc64.type, MutAnyOrigin](unsafe_from_address=addr + 8)[
+        Pointer[_malloc64.T, MutAnyOrigin](unsafe_from_address=addr + 8)[
             unsafe_offset=0
         ] = self._malloc64
-        Pointer[_free.type, MutAnyOrigin](unsafe_from_address=addr + 16)[
+        Pointer[_free.T, MutAnyOrigin](unsafe_from_address=addr + 16)[
             unsafe_offset=0
         ] = self._free
-        Pointer[_value_pointer.type, MutAnyOrigin](unsafe_from_address=addr + 24)[
+        Pointer[_value_pointer.T, MutAnyOrigin](unsafe_from_address=addr + 24)[
             unsafe_offset=0
         ] = self._value_pointer
-        Pointer[_result_null.type, MutAnyOrigin](unsafe_from_address=addr + 32)[
+        Pointer[_result_null.T, MutAnyOrigin](unsafe_from_address=addr + 32)[
             unsafe_offset=0
         ] = self._result_null
-        Pointer[_result_double.type, MutAnyOrigin](unsafe_from_address=addr + 40)[
+        Pointer[_result_double.T, MutAnyOrigin](unsafe_from_address=addr + 40)[
             unsafe_offset=0
         ] = self._result_double
-        Pointer[_result_int64.type, MutAnyOrigin](unsafe_from_address=addr + 48)[
+        Pointer[_result_int64.T, MutAnyOrigin](unsafe_from_address=addr + 48)[
             unsafe_offset=0
         ] = self._result_int64
 
@@ -1190,25 +1191,25 @@ struct VtabLib(ImplicitlyCopyable, Movable):
     def load(addr: Int) -> VtabLib:
         """The seven pointers `store` wrote at `addr`."""
         return VtabLib(
-            Pointer[_declare_vtab.type, MutAnyOrigin](unsafe_from_address=addr)[
+            Pointer[_declare_vtab.T, MutAnyOrigin](unsafe_from_address=addr)[
                 unsafe_offset=0
             ],
-            Pointer[_malloc64.type, MutAnyOrigin](unsafe_from_address=addr + 8)[
+            Pointer[_malloc64.T, MutAnyOrigin](unsafe_from_address=addr + 8)[
                 unsafe_offset=0
             ],
-            Pointer[_free.type, MutAnyOrigin](unsafe_from_address=addr + 16)[
+            Pointer[_free.T, MutAnyOrigin](unsafe_from_address=addr + 16)[
                 unsafe_offset=0
             ],
-            Pointer[_value_pointer.type, MutAnyOrigin](unsafe_from_address=addr + 24)[
+            Pointer[_value_pointer.T, MutAnyOrigin](unsafe_from_address=addr + 24)[
                 unsafe_offset=0
             ],
-            Pointer[_result_null.type, MutAnyOrigin](unsafe_from_address=addr + 32)[
+            Pointer[_result_null.T, MutAnyOrigin](unsafe_from_address=addr + 32)[
                 unsafe_offset=0
             ],
-            Pointer[_result_double.type, MutAnyOrigin](unsafe_from_address=addr + 40)[
+            Pointer[_result_double.T, MutAnyOrigin](unsafe_from_address=addr + 40)[
                 unsafe_offset=0
             ],
-            Pointer[_result_int64.type, MutAnyOrigin](unsafe_from_address=addr + 48)[
+            Pointer[_result_int64.T, MutAnyOrigin](unsafe_from_address=addr + 48)[
                 unsafe_offset=0
             ],
         )

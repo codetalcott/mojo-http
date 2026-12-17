@@ -127,7 +127,7 @@ def test_a_delta_is_taken_whole_or_not_at_all() raises:
     assert_true(f.send(0, 12, _frame(12, "small too")))
     assert_equal(f.at(0), 12)
     var out = _text(f.drain(0))
-    assert_true(out.find("id: 11") >= 0 and out.find("id: 12") >= 0)
+    assert_true("id: 11" in out and "id: 12" in out)
     # Drained, the refused subscriber takes the merged delta from where it stood.
     _ = f.open(_open("/e?since=0", 1), "a")
     assert_true(f.send(1, 10, big))

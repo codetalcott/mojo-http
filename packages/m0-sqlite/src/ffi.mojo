@@ -106,22 +106,33 @@ def cstr_to_string(p: CharPtr, length: Int) -> String:
     return String(unsafe_from_utf8=Span(unsafe_ptr=p, length=length))
 
 
-def cstr_len(p: CharPtr) -> Int:
-    """Length of a NUL-terminated C string, for APIs that report no length.
+def c_text(at: Int) -> String:
+    """The NUL-terminated string SQLite holds at `at`, copied; "" for NULL.
 
-    Answers 0 for a NULL pointer instead of dereferencing it. Several SQLite
-    accessors that report no length can return NULL — `sqlite3_column_name`
-    for an out-of-range index, any of them under OOM — and a Mojo 1.0 pointer
-    carries no nullability, so nothing upstream of here would notice. Since
-    `cstr_to_string` already maps a length of 0 to "", the whole chain degrades
-    to the empty string rather than segfaulting inside this loop.
+    For the entry points that report no length. An address rather than a
+    `CharPtr`, because several of them can answer NULL — `sqlite3_column_name`
+    for an out-of-range index, any of them under OOM — and building a
+    `Pointer` from 0 aborts the process. So the check is here, once, ahead
+    of the pointer.
     """
-    if Int(p) == 0:
-        return 0
+    if at == 0:
+        return String("")
+    var p = CharPtr(unsafe_from_address=at)
     var n = 0
     while p[unsafe_offset=n] != 0:
         n += 1
-    return n
+    return cstr_to_string(p, n)
+
+
+def buffer_at(at: Int) -> Optional[CharPtr]:
+    """The buffer SQLite holds at `at`, or none for its NULL.
+
+    NULL is an ordinary answer from the `column_` and `value_` readers: it is
+    what an SQL NULL reads as, and a zero-length blob.
+    """
+    if at == 0:
+        return None
+    return CharPtr(unsafe_from_address=at)
 
 
 def c_string(s: String) -> List[UInt8]:
@@ -150,13 +161,13 @@ def c_string(s: String) -> List[UInt8]:
     return out^
 
 
-def first_nul(s: String) -> Int:
-    """The byte offset of the first NUL in `s`, or -1 when it holds none.
+def first_nul(s: String) -> Optional[Int]:
+    """The byte offset of the first NUL in `s`, or None when it holds none.
 
     `c_string` keeps an interior NUL, and an entry point that reads a C
     string stops at it: SQLite sees only what comes before, and says
     nothing. So a string bound for one is refused before the call when this
-    answers 0 or more: a function's name (`function.mojo`, SPEC O21), and the
+    answers one: a function's name (`function.mojo`, SPEC O21), and the
     SQL `execute` runs and the path a connection opens (`conn.mojo`, O30).
     `find`, not a loop over the bytes, which measured 36x slower at 4 MB.
     """

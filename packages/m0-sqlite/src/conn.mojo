@@ -120,8 +120,7 @@ struct Connection(Movable):
         self._handle = 0
         self._lib = open_library()
         self._db = None
-        var nul = first_nul(path)
-        if nul >= 0:
+        if case .some(nul) = first_nul(path):
             raise Error(
                 "open: the path has an embedded null character (at byte "
                 + String(nul) + "), and SQLite would open only what comes"
@@ -166,8 +165,7 @@ struct Connection(Movable):
         and ` WHERE id = 5` would empty the table (SPEC O30). `prepare` takes
         a length, and refuses what follows a NUL as text left uncompiled.
         """
-        var nul = first_nul(sql)
-        if nul >= 0:
+        if case .some(nul) = first_nul(sql):
             raise Error(
                 "execute: the SQL has an embedded null character (at byte "
                 + String(nul) + "), and SQLite would run only what comes"

@@ -262,7 +262,7 @@ def parse_env_int(raw: StringSpan) -> Optional[Int]:
         if c < ord("0") or c > ord("9"):
             return None
         var digit = c - ord("0")
-        if result > (Int.MAX - digit) // 10:
+        if result > (Int.max - digit) // 10:
             return None
         result = result * 10 + digit
     return result

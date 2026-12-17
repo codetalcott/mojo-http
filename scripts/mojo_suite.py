@@ -95,7 +95,7 @@ SUMMARY_RE = re.compile(
     r"^Summary \[[^\]]*\] (\d+) tests? run: (\d+) passed , (\d+) failed , (\d+) skipped",
     re.M,
 )
-FAIL_RE = re.compile(r"^\s+FAIL \[[^\]]*\] (\S+)", re.M)
+FAIL_RE = re.compile(r"^\s+fail \[[^\]]*\] (\S+)", re.M)
 
 
 def scan(text: str) -> tuple[list[str], list[str]]:
@@ -347,14 +347,14 @@ def run(pkg: Path, includes: list[str], mojo: str, farm: Path | None = None) -> 
 
 def selftest() -> int:
     ok_out = (
-        "Running 2 tests for /x/test_a.mojo \n    PASS [ 0.001 ] test_one\n"
-        "    PASS [ 0.001 ] test_two\n--------\n"
+        "Running 2 tests for /x/test_a.mojo \n    pass [ 0.001 ] test_one\n"
+        "    pass [ 0.001 ] test_two\n--------\n"
         "Summary [ 0.001 ] 2 tests run: 2 passed , 0 failed , 0 skipped \n"
     )
     fail_out = (
         "Unhandled exception caught during execution: \nRunning 2 tests for /x/test_a.mojo \n"
-        "    FAIL [ 0.012 ] test_one\n      At /x/test_a.mojo:5:17: AssertionError\n"
-        "    PASS [ 0.001 ] test_two\n--------\n"
+        "    fail [ 0.012 ] test_one\n      At /x/test_a.mojo:5:17: AssertionError\n"
+        "    pass [ 0.001 ] test_two\n--------\n"
         "Summary [ 0.012 ] 2 tests run: 1 passed , 1 failed , 0 skipped \n"
     )
     cases = [

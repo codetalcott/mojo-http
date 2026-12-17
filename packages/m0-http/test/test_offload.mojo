@@ -15,6 +15,7 @@ from std.sys.info import CompilationTarget
 from std.testing import assert_equal, assert_false, assert_true, TestSuite
 from std.time import perf_counter_ns, sleep
 
+from m0_server.c.fd import Fd
 from m0_server.http import HTTPResponse, OK
 from m0_server.http.request import HTTPRequest
 from m0_server.c.platform import MSG_DONTWAIT, PlatformBackend
@@ -51,7 +52,7 @@ def _read_ack(fd: Int) raises -> Tuple[Int, Int]:
     var buf = List[UInt8](capacity=ACK_BYTES)
     for _ in range(ACK_BYTES):
         buf.append(0)
-    var n = recv(RawFileDescriptor(c_int(fd)), Span(buf), 0)
+    var n = recv(Fd(c_int(fd)), Span(buf), 0)
     assert_equal(Int(n), ACK_BYTES)
     return decode_ack(Span(buf))
 
@@ -664,7 +665,7 @@ def _read_datagram(fd: Int) raises -> List[UInt8]:
     var buf = List[UInt8](capacity=4096)
     for _ in range(4096):
         buf.append(0)
-    var n = recv(RawFileDescriptor(c_int(fd)), Span(buf), 0)
+    var n = recv(Fd(c_int(fd)), Span(buf), 0)
     var out = List[UInt8](capacity=Int(n))
     for i in range(Int(n)):
         out.append(buf[i])
@@ -827,7 +828,7 @@ def test_a_websocket_message_fills_its_datagram_and_not_a_byte_more() raises:
     var big = List[UInt8](capacity=WS_DATAGRAM_MAX + 64)
     for _ in range(WS_DATAGRAM_MAX + 64):
         big.append(0)
-    var n = recv(RawFileDescriptor(c_int(pool.submit_read)), Span(big), 0)
+    var n = recv(Fd(c_int(pool.submit_read)), Span(big), 0)
     assert_equal(Int(n), WS_DATAGRAM_MAX)
     assert_equal(Int(big[WS_DATAGRAM_MAX - 1]), (room - 1) & 0xFF)
 
@@ -966,7 +967,7 @@ def _try_read(fd: Int) -> Int:
     for _ in range(64):
         buf.append(0)
     try:
-        var n = recv(RawFileDescriptor(c_int(fd)), Span(buf), MSG_DONTWAIT)
+        var n = recv(Fd(c_int(fd)), Span(buf), MSG_DONTWAIT)
         return Int(n)
     except:
         return -1
@@ -1556,7 +1557,7 @@ def test_an_idle_loop_waits_for_a_pending_heads_deadline() raises:
     var config = ServerConfig()
     config.max_connections = 8
     var st = LoopState(
-        RawFileDescriptor(-1), config, String(""), True, offload_addr=pool.addr()
+        Fd(-1), config, String(""), True, offload_addr=pool.addr()
     )
     var backend = WaitRecordingBackend()
     _ = _wait_for_events(backend, st, 1000)
@@ -1781,7 +1782,7 @@ def test_a_refused_batch_waits_ahead_of_what_already_waits() raises:
     var config = ServerConfig()
     config.max_connections = 8
     var st = LoopState(
-        RawFileDescriptor(-1), config, String(""), True, offload_addr=pool.addr()
+        Fd(-1), config, String(""), True, offload_addr=pool.addr()
     )
     var free_before = len(pool.free_entries)
     var late = st.provision_pool.borrow()
@@ -1830,7 +1831,7 @@ def test_a_backlog_that_never_empties_keeps_its_queue_compact() raises:
     var config = ServerConfig()
     config.max_connections = 8
     var st = LoopState(
-        RawFileDescriptor(-1), config, String(""), True, offload_addr=pool.addr()
+        Fd(-1), config, String(""), True, offload_addr=pool.addr()
     )
     comptime DEPTH = 16
     for i in range(DEPTH):
@@ -1870,7 +1871,7 @@ def test_waiting_requests_are_admitted_oldest_first_as_room_appears() raises:
     var config = ServerConfig()
     config.max_connections = 8
     var st = LoopState(
-        RawFileDescriptor(-1), config, String(""), True, offload_addr=pool.addr()
+        Fd(-1), config, String(""), True, offload_addr=pool.addr()
     )
     var backend = PlatformBackend()
     var app = _InlineApp()
@@ -1903,8 +1904,8 @@ def test_waiting_requests_are_admitted_oldest_first_as_room_appears() raises:
     assert_equal(pool.unpark_request(slots[0]).uri.path, "/w0")
     assert_equal(pool.unpark_request(slots[2]).uri.path, "/w2")
     assert_equal(app.calls, 0, "a waiting request was run on the loop")
-    close(RawFileDescriptor(c_int(pair[0])))
-    close(RawFileDescriptor(c_int(pair[1])))
+    close(Fd(c_int(pair[0])))
+    close(Fd(c_int(pair[1])))
     # `pool` must outlive the loop state that holds its address.
     _ = pool.capacity
 
@@ -1921,7 +1922,7 @@ def test_a_refused_batch_moves_what_waits_once() raises:
     var config = ServerConfig()
     config.max_connections = 1024
     var st = LoopState(
-        RawFileDescriptor(-1), config, String(""), True, offload_addr=pool.addr()
+        Fd(-1), config, String(""), True, offload_addr=pool.addr()
     )
     comptime WAITING = 500
     for i in range(WAITING):
@@ -1964,7 +1965,7 @@ def test_a_refusal_waits_until_a_job_comes_back_or_its_wait_ends() raises:
     var config = ServerConfig()
     config.max_connections = 8
     var st = LoopState(
-        RawFileDescriptor(-1), config, String(""), True, offload_addr=pool.addr()
+        Fd(-1), config, String(""), True, offload_addr=pool.addr()
     )
     var backend = WaitRecordingBackend()
     var app = _InlineApp()
@@ -2029,8 +2030,8 @@ def test_a_refusal_waits_until_a_job_comes_back_or_its_wait_ends() raises:
     assert_equal(st.offload.pending_submit_count, 1)
     assert_equal(pool.unpark_request(slot).uri.path, "/w")
     assert_equal(app.calls, 0, "a waiting request was run on the loop")
-    close(RawFileDescriptor(c_int(pair[0])))
-    close(RawFileDescriptor(c_int(pair[1])))
+    close(Fd(c_int(pair[0])))
+    close(Fd(c_int(pair[1])))
     # `pool` must outlive the loop state that holds its address.
     _ = pool.capacity
 
@@ -2809,7 +2810,7 @@ def test_a_lane_past_the_wake_block_is_refused() raises:
     except e:
         refused = True
         assert_true(
-            String(e).find(String(_WAKE_MAX_LANES)) >= 0,
+            String(_WAKE_MAX_LANES) in String(e),
             "the refusal does not name the cap: " + String(e),
         )
     assert_true(refused, "a lane past the wake block was accepted")

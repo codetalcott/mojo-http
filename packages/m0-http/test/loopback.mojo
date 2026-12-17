@@ -16,6 +16,7 @@ from std.ffi import c_int, external_call, get_errno
 
 from m0_server.address import NetworkType, TCPAddr
 from m0_server.c.address import AddressFamily
+from m0_server.c.fd import Fd
 from m0_server.c.network import SocketAddress, inet_pton, sockaddr, socklen_t
 from m0_server.c.pipe import close_fd
 from m0_server.c.socket import SocketType, getsockname, socket
@@ -33,7 +34,7 @@ def _connect[
     ](fd, address, length)
 
 
-def connect(fd: RawFileDescriptor, mut address: SocketAddress) raises SysError:
+def connect(fd: Fd, mut address: SocketAddress) raises SysError:
     """Libc POSIX `connect`, blocking on a blocking descriptor.
 
     Raises:
@@ -58,7 +59,7 @@ def create_connection(
     var remote = SocketAddress(
         AddressFamily.AF_INET, port, inet_pton[AddressFamily.AF_INET](host)
     )
-    var fd = RawFileDescriptor(c_int(
+    var fd = Fd(c_int(
         Int(socket(AddressFamily.AF_INET.value, SocketType.SOCK_STREAM.value, c_int(0)))
     ))
     var near: Tuple[String, Int]

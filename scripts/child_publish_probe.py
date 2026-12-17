@@ -66,10 +66,12 @@ def core_lib(tmp):
     """A libm0core a plain Python child can load, and its path."""
     if sys.platform == "darwin":
         src = os.path.join(REPO, "packages", "m0-core", "libm0core.dylib")
-        runtime = glob.glob(os.path.join(REPO, "bin", "*.dylib"))
+        # `lib*`, not `*.dylib`: the macOS wheel of Mojo 1.3.0 names one of
+        # its runtime libraries libAsyncRTRuntimeGlobals.so.
+        runtime = glob.glob(os.path.join(REPO, "bin", "lib*"))
         if not os.path.exists(src) or not runtime:
             sys.exit("need packages/m0-core/libm0core.dylib (poe build-ffi) and "
-                     "bin/*.dylib (poe build-serve)")
+                     "the runtime libraries in bin/ (poe build-serve)")
         for path in [src] + runtime:
             shutil.copy(path, tmp)
         lib = os.path.join(tmp, "libm0core.dylib")

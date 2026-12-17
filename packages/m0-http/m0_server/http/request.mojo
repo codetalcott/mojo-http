@@ -291,7 +291,7 @@ struct HTTPRequest(Copyable, Encodable, Writable):
             else:
                 self.headers[HeaderKey.HOST] = self.uri.host
 
-    def get_body(self) -> StringSpan[origin_of(self.body_raw)]:
+    def get_body(self) -> StringSpan[origin_of(Span(self.body_raw).origin)]:
         """Get the request body as a string slice."""
         return StringSpan(unsafe_from_utf8=Span(self.body_raw))
 

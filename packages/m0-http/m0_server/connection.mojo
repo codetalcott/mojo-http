@@ -9,6 +9,7 @@ from m0_server.address import (
     parse_address,
 )
 from m0_server.c.address import AddressFamily
+from m0_server.c.fd import Fd
 from m0_server.c.process import ignore_sigpipe
 from m0_server.c.socket import SOMAXCONN
 from m0_server.c.socket_error import SysError
@@ -115,7 +116,7 @@ struct NoTLSListener[network: NetworkType = NetworkType.tcp](Movable):
         """
         return self.socket.close()
 
-    def into_fd(deinit self) -> RawFileDescriptor:
+    def into_fd(deinit self) -> Fd:
         """Hand the listener's descriptor over without closing it.
 
         `run_event_loop` owns the listener it is given and closes it once,

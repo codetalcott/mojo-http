@@ -124,10 +124,10 @@ def test_a_long_value_crossing_the_simd_boundary_is_escaped_correctly() raises:
     # must be escaped rather than terminating the field.
     assert_true(line.startswith('{"time":"' + T + '",'))
     assert_true(line.endswith("}"))
-    assert_true(line.find('tail\\"quote') > 0)
+    assert_true('tail\\"quote' in line)
     assert_equal(line.count("\n"), 0)
     # Exactly the quotes we expect: no stray terminator from the long value.
-    assert_true(line.find(String(value[byte=0:20])) > 0)
+    assert_true(String(value[byte=0:20]) in line)
 
 
 # --- the access line ----------------------------------------------------------
