@@ -109,7 +109,7 @@ Two changes, each failing without it:
 
 - **The bundler hides them** (SPEC M32). `bundle_artifact.py` marks hidden
   every export in its copies of the runtime that no other bundled file
-  imports or defines too: 4,823 names in `m0serve`'s bundle. The loader
+  imports or defines too: 4,818 names in `m0serve`'s bundle. The loader
   skips a hidden definition for everyone but the file it is in. Modular's
   own C names stay. So do 169 `llvm::` names the runtime's files need of one
   another, which a package exporting the same C++ names could still meet. A
