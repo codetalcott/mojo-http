@@ -1,0 +1,943 @@
+{
+  "bench": "host_modes",
+  "recorded_utc": "2026-12-18T04:19:55+00:00",
+  "environment": {
+    "version": "1.20.0",
+    "git_sha": "9efd6026",
+    "source_stamp": "",
+    "git_dirty": false,
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "python": "Python 3.14.7 (main, Aug 14 2026, 15:24:10) [Clang 22.1.3 ]",
+    "mojo": "Mojo 1.3.0 (421b1046)",
+    "granian": "",
+    "wrk": "wrk 4.2.0 [kqueue] Copyright (C) 2012 Will Glozer",
+    "numpy": "2.5.3",
+    "cpu": "Apple M4",
+    "cores_physical": "10",
+    "os_build": "macOS 27.2.1 (26B131)",
+    "memory_bytes": "17179869184",
+    "cores_performance": "4",
+    "cores_efficiency": "6",
+    "power_source": "AC Power",
+    "low_power_mode": "0",
+    "thermal": "No thermal warning level has been recorded; No performance warning level has been recorded; No CPU power status has been recorded"
+  },
+  "parameters": {
+    "duration": "8s",
+    "connections": "16,256",
+    "rounds": "3",
+    "n": "4",
+    "wrk_threads": "4",
+    "subject": "apps/ramp under m0_host.serve; /x/now on the loop, /x/search?sel=25 in func",
+    "keepalive_cap": "off (M0_MAX_KEEPALIVE_REQUESTS=0)"
+  },
+  "definitions": {
+    "medians.rps_per_core": "median rps across rounds / median cores across rounds; the figure docs/BENCHMARKS.md renders",
+    "medians.rps_per_core_rounds": "median across rounds of each round's own rps per core",
+    "cores": "process CPU seconds over wall seconds during the measured window",
+    "comparisons": "by_case[case]: threads=4 over workers=4, the median across rounds of the ratio within each round; throughput and per_core above 1 favour threads, p99 and rss below 1 favour threads"
+  },
+  "rows": [
+    {
+      "rps": 259431.2,
+      "cores": 1.0,
+      "rps_per_core": 259663,
+      "p50_us": 49.0,
+      "p99_us": 104.0,
+      "rss_kb_summed": 18464,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 1,
+      "name": "workers=1 now c16"
+    },
+    {
+      "rps": 200871.0,
+      "cores": 2.4,
+      "rps_per_core": 83612,
+      "p50_us": 68.0,
+      "p99_us": 112.0,
+      "rss_kb_summed": 46224,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        12,
+        0,
+        2,
+        2
+      ],
+      "handoffs_in": [
+        1,
+        8,
+        4,
+        3
+      ],
+      "round": 1,
+      "name": "workers=N now c16"
+    },
+    {
+      "rps": 58329.4,
+      "cores": 1.97,
+      "rps_per_core": 29600,
+      "p50_us": 262.0,
+      "p99_us": 324.0,
+      "rss_kb_summed": 35472,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        4,
+        2,
+        10,
+        2
+      ],
+      "handoffs_in": [
+        6,
+        5,
+        0,
+        7
+      ],
+      "round": 1,
+      "name": "threads=N now c16"
+    },
+    {
+      "rps": 262144.5,
+      "cores": 1.0,
+      "rps_per_core": 262809,
+      "p50_us": 970.0,
+      "p99_us": 1200.0,
+      "rss_kb_summed": 21344,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 1,
+      "name": "workers=1 now c256"
+    },
+    {
+      "rps": 216292.6,
+      "cores": 2.61,
+      "rps_per_core": 83025,
+      "p50_us": 1150.0,
+      "p99_us": 1300.0,
+      "rss_kb_summed": 48960,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        10,
+        35,
+        238,
+        15
+      ],
+      "handoffs_in": [
+        117,
+        66,
+        9,
+        106
+      ],
+      "round": 1,
+      "name": "workers=N now c256"
+    },
+    {
+      "rps": 215083.0,
+      "cores": 2.66,
+      "rps_per_core": 80758,
+      "p50_us": 1160.0,
+      "p99_us": 1310.0,
+      "rss_kb_summed": 38400,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        246,
+        9,
+        16,
+        44
+      ],
+      "handoffs_in": [
+        9,
+        106,
+        108,
+        92
+      ],
+      "round": 1,
+      "name": "threads=N now c256"
+    },
+    {
+      "rps": 31349.8,
+      "cores": 1.0,
+      "rps_per_core": 31378,
+      "p50_us": 479.0,
+      "p99_us": 980.0,
+      "rss_kb_summed": 18480,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 1,
+      "name": "workers=1 search c16"
+    },
+    {
+      "rps": 107615.5,
+      "cores": 3.95,
+      "rps_per_core": 27260,
+      "p50_us": 126.0,
+      "p99_us": 469.0,
+      "rss_kb_summed": 46304,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        2,
+        4,
+        8,
+        3
+      ],
+      "handoffs_in": [
+        5,
+        6,
+        3,
+        3
+      ],
+      "round": 1,
+      "name": "workers=N search c16"
+    },
+    {
+      "rps": 107513.1,
+      "cores": 3.95,
+      "rps_per_core": 27200,
+      "p50_us": 127.0,
+      "p99_us": 468.0,
+      "rss_kb_summed": 35552,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        8,
+        3,
+        4,
+        2
+      ],
+      "handoffs_in": [
+        3,
+        6,
+        5,
+        3
+      ],
+      "round": 1,
+      "name": "threads=N search c16"
+    },
+    {
+      "rps": 31375.5,
+      "cores": 1.0,
+      "rps_per_core": 31418,
+      "p50_us": 8150.0,
+      "p99_us": 8410.0,
+      "rss_kb_summed": 21360,
+      "processes": 1,
+      "errors": 429,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 1,
+      "name": "workers=1 search c256"
+    },
+    {
+      "rps": 109067.3,
+      "cores": 3.96,
+      "rps_per_core": 27563,
+      "p50_us": 1940.0,
+      "p99_us": 5180.0,
+      "rss_kb_summed": 49200,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        35,
+        146,
+        92,
+        89
+      ],
+      "handoffs_in": [
+        92,
+        66,
+        101,
+        103
+      ],
+      "round": 1,
+      "name": "workers=N search c256"
+    },
+    {
+      "rps": 108539.1,
+      "cores": 3.96,
+      "rps_per_core": 27391,
+      "p50_us": 1950.0,
+      "p99_us": 5220.0,
+      "rss_kb_summed": 38416,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        114,
+        36,
+        75,
+        74
+      ],
+      "handoffs_in": [
+        55,
+        86,
+        90,
+        68
+      ],
+      "round": 1,
+      "name": "threads=N search c256"
+    },
+    {
+      "rps": 257915.5,
+      "cores": 1.0,
+      "rps_per_core": 258484,
+      "p50_us": 49.0,
+      "p99_us": 106.0,
+      "rss_kb_summed": 18464,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 2,
+      "name": "workers=1 now c16"
+    },
+    {
+      "rps": 200963.9,
+      "cores": 2.4,
+      "rps_per_core": 83567,
+      "p50_us": 68.0,
+      "p99_us": 113.0,
+      "rss_kb_summed": 46032,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        1,
+        11,
+        0,
+        5
+      ],
+      "handoffs_in": [
+        6,
+        2,
+        8,
+        1
+      ],
+      "round": 2,
+      "name": "workers=N now c16"
+    },
+    {
+      "rps": 200333.2,
+      "cores": 2.47,
+      "rps_per_core": 81098,
+      "p50_us": 68.0,
+      "p99_us": 116.0,
+      "rss_kb_summed": 35536,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        8,
+        3,
+        2,
+        1
+      ],
+      "handoffs_in": [
+        2,
+        2,
+        4,
+        6
+      ],
+      "round": 2,
+      "name": "threads=N now c16"
+    },
+    {
+      "rps": 261971.0,
+      "cores": 1.0,
+      "rps_per_core": 262655,
+      "p50_us": 970.0,
+      "p99_us": 1100.0,
+      "rss_kb_summed": 21344,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 2,
+      "name": "workers=1 now c256"
+    },
+    {
+      "rps": 216739.8,
+      "cores": 2.6,
+      "rps_per_core": 83248,
+      "p50_us": 1150.0,
+      "p99_us": 1310.0,
+      "rss_kb_summed": 48848,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        14,
+        29,
+        22,
+        240
+      ],
+      "handoffs_in": [
+        114,
+        79,
+        106,
+        6
+      ],
+      "round": 2,
+      "name": "workers=N now c256"
+    },
+    {
+      "rps": 215782.1,
+      "cores": 2.68,
+      "rps_per_core": 80647,
+      "p50_us": 1150.0,
+      "p99_us": 1320.0,
+      "rss_kb_summed": 38400,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        5,
+        242,
+        24,
+        30
+      ],
+      "handoffs_in": [
+        111,
+        2,
+        98,
+        90
+      ],
+      "round": 2,
+      "name": "threads=N now c256"
+    },
+    {
+      "rps": 31459.5,
+      "cores": 1.0,
+      "rps_per_core": 31491,
+      "p50_us": 476.0,
+      "p99_us": 980.0,
+      "rss_kb_summed": 18480,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 2,
+      "name": "workers=1 search c16"
+    },
+    {
+      "rps": 108557.9,
+      "cores": 3.96,
+      "rps_per_core": 27435,
+      "p50_us": 122.0,
+      "p99_us": 482.0,
+      "rss_kb_summed": 46304,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        5,
+        4,
+        0,
+        9
+      ],
+      "handoffs_in": [
+        3,
+        5,
+        6,
+        4
+      ],
+      "round": 2,
+      "name": "workers=N search c16"
+    },
+    {
+      "rps": 107379.1,
+      "cores": 3.95,
+      "rps_per_core": 27173,
+      "p50_us": 125.0,
+      "p99_us": 474.0,
+      "rss_kb_summed": 35536,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        12,
+        5,
+        2,
+        2
+      ],
+      "handoffs_in": [
+        4,
+        5,
+        7,
+        5
+      ],
+      "round": 2,
+      "name": "threads=N search c16"
+    },
+    {
+      "rps": 31385.9,
+      "cores": 1.0,
+      "rps_per_core": 31424,
+      "p50_us": 8110.0,
+      "p99_us": 8420.0,
+      "rss_kb_summed": 21360,
+      "processes": 1,
+      "errors": 398,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 2,
+      "name": "workers=1 search c256"
+    },
+    {
+      "rps": 109021.2,
+      "cores": 3.96,
+      "rps_per_core": 27552,
+      "p50_us": 1940.0,
+      "p99_us": 5210.0,
+      "rss_kb_summed": 49232,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        84,
+        92,
+        70,
+        120
+      ],
+      "handoffs_in": [
+        99,
+        84,
+        101,
+        82
+      ],
+      "round": 2,
+      "name": "workers=N search c256"
+    },
+    {
+      "rps": 108545.4,
+      "cores": 3.96,
+      "rps_per_core": 27403,
+      "p50_us": 1950.0,
+      "p99_us": 5220.0,
+      "rss_kb_summed": 38368,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        54,
+        133,
+        71,
+        121
+      ],
+      "handoffs_in": [
+        105,
+        83,
+        108,
+        83
+      ],
+      "round": 2,
+      "name": "threads=N search c256"
+    },
+    {
+      "rps": 257008.6,
+      "cores": 1.0,
+      "rps_per_core": 257592,
+      "p50_us": 49.0,
+      "p99_us": 106.0,
+      "rss_kb_summed": 18464,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 3,
+      "name": "workers=1 now c16"
+    },
+    {
+      "rps": 200542.1,
+      "cores": 2.41,
+      "rps_per_core": 83134,
+      "p50_us": 68.0,
+      "p99_us": 113.0,
+      "rss_kb_summed": 46160,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        1,
+        2,
+        10,
+        2
+      ],
+      "handoffs_in": [
+        8,
+        2,
+        1,
+        4
+      ],
+      "round": 3,
+      "name": "workers=N now c16"
+    },
+    {
+      "rps": 198580.2,
+      "cores": 2.47,
+      "rps_per_core": 80263,
+      "p50_us": 69.0,
+      "p99_us": 115.0,
+      "rss_kb_summed": 35536,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        5,
+        12,
+        0,
+        0
+      ],
+      "handoffs_in": [
+        3,
+        1,
+        7,
+        6
+      ],
+      "round": 3,
+      "name": "threads=N now c16"
+    },
+    {
+      "rps": 262234.9,
+      "cores": 1.0,
+      "rps_per_core": 262909,
+      "p50_us": 970.0,
+      "p99_us": 1120.0,
+      "rss_kb_summed": 21344,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 3,
+      "name": "workers=1 now c256"
+    },
+    {
+      "rps": 215688.0,
+      "cores": 2.62,
+      "rps_per_core": 82444,
+      "p50_us": 1150.0,
+      "p99_us": 1310.0,
+      "rss_kb_summed": 49040,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        28,
+        15,
+        22,
+        240
+      ],
+      "handoffs_in": [
+        70,
+        119,
+        107,
+        9
+      ],
+      "round": 3,
+      "name": "workers=N now c256"
+    },
+    {
+      "rps": 214663.9,
+      "cores": 2.68,
+      "rps_per_core": 80049,
+      "p50_us": 1160.0,
+      "p99_us": 1330.0,
+      "rss_kb_summed": 38448,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        54,
+        19,
+        9,
+        231
+      ],
+      "handoffs_in": [
+        87,
+        102,
+        112,
+        12
+      ],
+      "round": 3,
+      "name": "threads=N now c256"
+    },
+    {
+      "rps": 31406.5,
+      "cores": 1.0,
+      "rps_per_core": 31440,
+      "p50_us": 477.0,
+      "p99_us": 980.0,
+      "rss_kb_summed": 18480,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 3,
+      "name": "workers=1 search c16"
+    },
+    {
+      "rps": 107904.5,
+      "cores": 3.95,
+      "rps_per_core": 27339,
+      "p50_us": 126.0,
+      "p99_us": 467.0,
+      "rss_kb_summed": 46240,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        4,
+        4,
+        8,
+        4
+      ],
+      "handoffs_in": [
+        4,
+        6,
+        6,
+        4
+      ],
+      "round": 3,
+      "name": "workers=N search c16"
+    },
+    {
+      "rps": 106444.0,
+      "cores": 3.93,
+      "rps_per_core": 27088,
+      "p50_us": 125.0,
+      "p99_us": 407.0,
+      "rss_kb_summed": 35488,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        7,
+        4,
+        6,
+        0
+      ],
+      "handoffs_in": [
+        4,
+        3,
+        4,
+        6
+      ],
+      "round": 3,
+      "name": "threads=N search c16"
+    },
+    {
+      "rps": 31421.0,
+      "cores": 1.0,
+      "rps_per_core": 31469,
+      "p50_us": 8090.0,
+      "p99_us": 8420.0,
+      "rss_kb_summed": 21360,
+      "processes": 1,
+      "errors": 506,
+      "handoffs_out": [],
+      "handoffs_in": [],
+      "round": 3,
+      "name": "workers=1 search c256"
+    },
+    {
+      "rps": 108930.8,
+      "cores": 3.96,
+      "rps_per_core": 27511,
+      "p50_us": 1950.0,
+      "p99_us": 5160.0,
+      "rss_kb_summed": 48976,
+      "processes": 5,
+      "errors": 0,
+      "handoffs_out": [
+        99,
+        86,
+        120,
+        78
+      ],
+      "handoffs_in": [
+        98,
+        96,
+        84,
+        105
+      ],
+      "round": 3,
+      "name": "workers=N search c256"
+    },
+    {
+      "rps": 108353.4,
+      "cores": 3.96,
+      "rps_per_core": 27346,
+      "p50_us": 1950.0,
+      "p99_us": 5200.0,
+      "rss_kb_summed": 38400,
+      "processes": 1,
+      "errors": 0,
+      "handoffs_out": [
+        66,
+        61,
+        84,
+        129
+      ],
+      "handoffs_in": [
+        91,
+        93,
+        91,
+        65
+      ],
+      "round": 3,
+      "name": "threads=N search c256"
+    }
+  ],
+  "medians": {
+    "workers=1 now c16": {
+      "rounds": 3,
+      "rps": 257915.5,
+      "cores": 1.0,
+      "rps_per_core": 257916,
+      "rps_per_core_rounds": 258484,
+      "p99_us": 106.0,
+      "p99_us_min": 104.0,
+      "p99_us_max": 106.0
+    },
+    "workers=N now c16": {
+      "rounds": 3,
+      "rps": 200871.0,
+      "cores": 2.4,
+      "rps_per_core": 83696,
+      "rps_per_core_rounds": 83567,
+      "p99_us": 113.0,
+      "p99_us_min": 112.0,
+      "p99_us_max": 113.0
+    },
+    "threads=N now c16": {
+      "rounds": 3,
+      "rps": 198580.2,
+      "cores": 2.47,
+      "rps_per_core": 80397,
+      "rps_per_core_rounds": 80263,
+      "p99_us": 116.0,
+      "p99_us_min": 115.0,
+      "p99_us_max": 324.0
+    },
+    "workers=1 now c256": {
+      "rounds": 3,
+      "rps": 262144.5,
+      "cores": 1.0,
+      "rps_per_core": 262144,
+      "rps_per_core_rounds": 262809,
+      "p99_us": 1120.0,
+      "p99_us_min": 1100.0,
+      "p99_us_max": 1200.0
+    },
+    "workers=N now c256": {
+      "rounds": 3,
+      "rps": 216292.6,
+      "cores": 2.61,
+      "rps_per_core": 82871,
+      "rps_per_core_rounds": 83025,
+      "p99_us": 1310.0,
+      "p99_us_min": 1300.0,
+      "p99_us_max": 1310.0
+    },
+    "threads=N now c256": {
+      "rounds": 3,
+      "rps": 215083.0,
+      "cores": 2.68,
+      "rps_per_core": 80255,
+      "rps_per_core_rounds": 80647,
+      "p99_us": 1320.0,
+      "p99_us_min": 1310.0,
+      "p99_us_max": 1330.0
+    },
+    "workers=1 search c16": {
+      "rounds": 3,
+      "rps": 31406.5,
+      "cores": 1.0,
+      "rps_per_core": 31406,
+      "rps_per_core_rounds": 31440,
+      "p99_us": 980.0,
+      "p99_us_min": 980.0,
+      "p99_us_max": 980.0
+    },
+    "workers=N search c16": {
+      "rounds": 3,
+      "rps": 107904.5,
+      "cores": 3.95,
+      "rps_per_core": 27318,
+      "rps_per_core_rounds": 27339,
+      "p99_us": 469.0,
+      "p99_us_min": 467.0,
+      "p99_us_max": 482.0
+    },
+    "threads=N search c16": {
+      "rounds": 3,
+      "rps": 107379.1,
+      "cores": 3.95,
+      "rps_per_core": 27185,
+      "rps_per_core_rounds": 27173,
+      "p99_us": 468.0,
+      "p99_us_min": 407.0,
+      "p99_us_max": 474.0
+    },
+    "workers=1 search c256": {
+      "rounds": 3,
+      "rps": 31385.9,
+      "cores": 1.0,
+      "rps_per_core": 31386,
+      "rps_per_core_rounds": 31424,
+      "p99_us": 8420.0,
+      "p99_us_min": 8410.0,
+      "p99_us_max": 8420.0
+    },
+    "workers=N search c256": {
+      "rounds": 3,
+      "rps": 109021.2,
+      "cores": 3.96,
+      "rps_per_core": 27531,
+      "rps_per_core_rounds": 27552,
+      "p99_us": 5180.0,
+      "p99_us_min": 5160.0,
+      "p99_us_max": 5210.0
+    },
+    "threads=N search c256": {
+      "rounds": 3,
+      "rps": 108539.1,
+      "cores": 3.96,
+      "rps_per_core": 27409,
+      "rps_per_core_rounds": 27391,
+      "p99_us": 5220.0,
+      "p99_us_min": 5200.0,
+      "p99_us_max": 5220.0
+    }
+  },
+  "comparisons": {
+    "definition": "by_case[case]: threads=4 over workers=4, the median across rounds of the ratio within each round; throughput and per_core above 1 favour threads, p99 and rss below 1 favour threads",
+    "n": 4,
+    "by_case": {
+      "now c16": {
+        "throughput": 0.99,
+        "per_core": 0.965,
+        "p99": 1.027,
+        "rss": 0.77,
+        "rounds": 3
+      },
+      "now c256": {
+        "throughput": 0.995,
+        "per_core": 0.971,
+        "p99": 1.008,
+        "rss": 0.784,
+        "rounds": 3
+      },
+      "search c16": {
+        "throughput": 0.989,
+        "per_core": 0.991,
+        "p99": 0.983,
+        "rss": 0.767,
+        "rounds": 3
+      },
+      "search c256": {
+        "throughput": 0.995,
+        "per_core": 0.994,
+        "p99": 1.008,
+        "rss": 0.781,
+        "rounds": 3
+      }
+    }
+  }
+}
