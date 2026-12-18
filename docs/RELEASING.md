@@ -46,7 +46,11 @@ and on the reference Mac that cost four prefork workers half a core in
 1.18.0's run: host-modes' `workers=N` rows read 14 % low and the mixed
 workload's `--workers 4` rows 30 % low, while every one-process row held.
 Start a detached stage after `unsetopt BG_NICE`, and read
-`ps -o nice= -p PID` before trusting it. The
+`ps -o nice= -p PID` before trusting it. Detached means in a session of
+its own: a stage an agent starts as a background task of its session
+is killed when that session ends, as 1.20.0's first attempt was three
+minutes into `test-all`. macOS has no `setsid` command; fork, call
+Python's `os.setsid()`, fork again and exec the driver. The
 deterministic gates and the sabotages after. The container gates
 (`stress-pool`, `bench-linux-conclusions`, `autobahn`, `probe-mojo-image`,
 `sabotage-mojo-image` and `sabotage-scaffold`'s `image:` rules) each run
