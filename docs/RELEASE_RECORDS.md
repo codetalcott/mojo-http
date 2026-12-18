@@ -7,6 +7,114 @@ of both packages together. The rules these runs taught are in Releasing
 itself; a release before `m0` 0.1.0 is recorded in the
 [changelog](../CHANGELOG.md) alone.
 
+## m0 0.17.0 and m0serve 1.20.0 — 2026-12-18
+
+The fourth train ([Releases](RELEASES.md)), due Thursday 2026-12-17 and
+run a day late: its gates ran from 22:54 on 2026-12-17 to 02:14 local on
+2026-12-18, and its tags went out at 10:46 and 10:50 local. `m0 0.17.0`:
+tag `m0-v0.17.0` at `84bcb541`, cut beside m0serve 1.20.0. A minor
+release because the pin moved: an application built with it builds on
+Mojo 1.3.0 and `max-core` 26.8.0 and on no other (D39), and the host it
+bundles serves TLS with `--tls-cert` and `--tls-key` (SPEC H10). `--template
+live`, the old name of `--template producer`, is gone. m0serve terminates
+TLS in its own loop (SPEC H1–H11), and on Linux keeps the Mojo 1.3.0
+runtime's zstd and zlib out of the application (SPEC M32, I46). The release
+branch was first prepared on Mojo 1.2.0. The owner moved the release onto
+1.3.0 before its tag, so the pin (#756) merged first, the branch was
+rebuilt on it, and every gate below ran on 1.3.0.
+
+- Step 1: `sabotage-m0-wheel` 30 of 30 (855 s). `sabotage-scaffold` 83 of
+  83: the 71 rules outside `image:` in one run (1461 s), then the twelve
+  `image:` rules together in one `--only image:` run (465 s), not each
+  alone as this page asks, with a builder prune and `fstrim -a` before
+  and after it. The VM's docker disk read 44 GB free (24 % used) before,
+  between and after, and none was MISSED. Before the run, every anchor of
+  the harnesses on `sabotage_lib` was applied to the tree in memory: 448
+  rules, none stale.
+- Step 3: the local wheel, built on the merge commit, was
+  `m0-0.17.0-py3-none-any.whl`, 835,434 bytes (`cf05a09a…`), its
+  `_build_info.json` naming framework 1.20.0, `84bcb541`, a clean tree,
+  mojo 1.3.0 and max-core 26.8.0; a scaffold from it pinned `mojo==1.3.0`
+  and `m0==0.17.0`.
+- Step 4: the release pull request (#757), carrying the `automerge`
+  label, merged itself once its 19 checks were green: 18 `Tests` jobs and
+  `check-docs`. The merge commit's tree is the tested head's.
+- The tags went out one at a time at `84bcb541`, each on the owner's word.
+  `m0-v0.17.0` first: `build` printed `m0 0.17.0, cut from 84bcb541…` and
+  `Tests passed on 5b81fb57` (the pull request head it merges). The owner
+  approved `pypi-m0`, and the wheel reached the index at 10:47 local. The
+  wheel the job uploaded, the local wheel and the file on the index share
+  one SHA-256 (`cf05a09a…`). Steps 5 and 6 ran against it before
+  `v1.20.0` was pushed.
+- Step 5 on macOS arm64: `uvx --refresh-package m0 m0 new probe` pinned
+  `m0==0.17.0` and `mojo==1.3.0`, and `uv.lock` named both from pypi.org.
+  Its `uv sync` came from the cache, the first build took 12 s and
+  `smoke.sh` 3 s, with no warning. `m0 test` (6 of 6) passed, and every
+  `m0 doctor` check passed, reading framework 1.20.0 and `84bcb541`. `m0
+  image` built in 27 s, colima started for it: 108.1 MB, 7.49 MB of it the
+  app, `libsqlite3-0` installed and no interpreter. The builder's `uv sync
+  --frozen` installed `m0==0.17.0` and `mojo-compiler==1.3.0` from the
+  index. The app is 4.1 MB larger than 1.19.0's: the Mojo 1.3.0 runtime
+  grew from 2.0 MB to 6.0 MB ([the pin's note](notes/the-pin-moves-to-1-3-0.md)).
+- Step 6: 8 blocks passed against the published package (32 s). `uvx m0
+  --version` read `m0 0.17.0`, and `uvx --from m0serve==1.20.0 m0serve
+  --version` read `m0serve 1.20.0`.
+- m0serve 1.20.0: `v1.20.0` at `84bcb541`. The Release run built the
+  three wheels, inspected them, consumed each on a machine that did not
+  build it, published the GitHub release, and uploaded after the owner's
+  approval, at 10:54 local. The floors did not move (`macosx_13_0_arm64`,
+  `manylinux_2_35` on both Linux arches). Each file on the index has the
+  SHA-256 the release's `SHA256SUMS.txt` names, and the site deployed
+  from `84bcb541` after it (`deploy`, `deploy-demo` and `deploy-blobs`
+  green). The 1.20.0 milestone closed with nothing left in it, and 1.22.0
+  opened for Thursday 2027-01-14.
+- The pre-release run, for the record: every gate in this page, from a
+  release worktree with its own venv, on the bumped tree, at nice 0, the
+  quiet stage first and alone, with `mediaanalysisd` stopped for it and
+  resumed after. `probe-pool-fairness` (32 s) kept job order, its
+  barrier-off arm convoying and its keep-off arm starving; `probe-pool`
+  (896 s) held the pooled p99 at 0.2 ms at slow 0, 1 and 2, where the
+  loop alone read 0.1, 405.9 and 405.6 ms; the benches (`mojo-mount` 133
+  s, `host-modes` 459 s, `asgi-wrk` 147 s, `asgi` 34 s, the mixed workload
+  under free-threaded CPython against Granian 2.8.10, 1150 s) left nine
+  artifacts, rendered in 7586dc49; `stress-asgi` 30 of 30 in both modes
+  (196 s). Then `test-all` (812 s): 2,020 tests in 133 suites, none
+  failing. `stress-pool` held 20 of 20 rounds and 40 of 40 holds in all
+  three wake modes (132 s), `autobahn` held its baseline (40 s),
+  `probe-mojo-image` read 11,984 kB idle and 13,316 kB with 100
+  connections held, its drain taking 0.1 s, `sabotage-mojo-image` caught
+  12 of 12, `sabotage-host` caught 77 of 77 (`--skip parallel` 2039 s,
+  `--only parallel` 23 s with `max-core` 26.8.0 installed), `sabotage-tls`
+  56 of 56 (1155 s), and the other sabotages caught every rule
+  (`notes-login` 15, `blobs` 31, `outbox-cap` 4, `differential` 9).
+  `test-postgres-server` passed. No pool A/B: the pool's records and its
+  park path changed only in the descriptor's type (`Fd` for the stdlib's
+  `RawFileDescriptor`), and `mojo_pool.mojo` in the refusal of a pool
+  whose threads cannot all start (E46). The soaks were not re-run: `poe
+  milestones` counts 1.19.0's as current.
+- **The first attempt died with the session that started it.** Launched
+  at 17:42 on 2026-12-17 as background tasks of an agent's session, it was
+  killed at 17:45 when that session ended, inside `test-all`; the
+  worktree was clean afterwards. The whole run
+  was started again at 22:54 as one driver in a session of its own, and
+  [Releasing](RELEASING.md) now says to start it that way.
+- **`bench-linux-conclusions` (670 s) held three of five.** Two printed
+  INVERTS: WSGI against Granian at one worker and one blocking thread in
+  requests per second, 0.98 on macOS and 1.27 on Linux, and the ASGI
+  default against uvloop per core, 1.05 on macOS and 0.96 on Linux. The
+  pages call both rows level. The comparators held their 2026-12-08
+  figures in the container (Granian 262k and then 264k requests per
+  second, uvloop 88.7k and then 89.8k), while every m0serve arm rose 8–17
+  %. BENCHMARKS' Linux sentences were moved to this run's figures.
+- **The browser gates no longer borrow Playwright**, 1.19.0's trap: they
+  pin 1.66.0 in `scripts/browser-requirements.txt` and launch through
+  `probelib.launch_browser` (9efd6026). All five passed (4–19 s).
+- **`ld` warns on every macOS link** that `build-ffi` and `build-serve`
+  make: an object file "was built for newer 'macOS' version (27.2)" than
+  the 13.0 being linked. It predates the pin, in main's CI on 2026-12-09
+  and after #756 alike. The wheel's floor is `macosx_13_0_arm64`, and no
+  gate runs a binary on a macOS older than the one that built it.
+
 ## m0 0.16.0 and m0serve 1.19.0 — 2026-12-08
 
 The third train ([Releases](RELEASES.md)), due Thursday 2026-12-03 and run
