@@ -13,7 +13,7 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
-## [1.20.0] — 2026-12-17
+## [1.20.0] — 2026-12-18
 
 The fourth release on the two-weekly train ([Releases](docs/RELEASES.md)),
 with `m0 0.17.0` beside it. It is built on Mojo 1.3.0, and an application
