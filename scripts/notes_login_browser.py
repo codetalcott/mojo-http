@@ -45,7 +45,7 @@ import time
 import urllib.parse
 import urllib.request
 
-from probelib import free_port
+from probelib import free_port, launch_browser
 
 KEY ="browser-check-key-0123456789abcdef"
 PASSWORD = "hunter2-correct-horse"
@@ -70,7 +70,7 @@ def run(url: str) -> list[str]:
     seen: list[dict] = []
 
     with sync_playwright() as p:
-        browser = p.chromium.launch()
+        browser = launch_browser(p.chromium)
         context = browser.new_context()
         page = context.new_page()
 

@@ -13,6 +13,18 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
+## [1.20.0] — 2026-12-18
+
+The fourth release on the two-weekly train ([Releases](docs/RELEASES.md)),
+with `m0 0.17.0` beside it. It is built on Mojo 1.3.0, and an application
+built with `m0` moves both pins with it. Both servers, m0serve and the Mojo host, serve
+TLS themselves when they are given a certificate and its key. m0serve's
+listen backlog is a setting. A pool whose threads the system will not start
+is refused with 78, where a supervisor respawned it into the same limit. In
+a Mojo application the route registered first answers a path, on the loop
+and off it. One name is gone: `m0 new --template live`, renamed in
+`m0 0.16.0`, is `--template producer`.
+
 ### Added
 
 - **m0serve serves TLS itself.** `--tls-cert FILE --tls-key FILE`
@@ -86,6 +98,13 @@ default is listed under **Behaviour changes**
   to [flare](https://github.com/ehsanmok/flare); it names mojo-http for a
   Python application and for live pages whose streams reach every worker.
 
+### Removed
+
+- **`m0 new --template live`**, the old name of `--template producer`
+  ([DECISIONS](docs/DECISIONS.md) D74). `m0 0.16.0` took it and named this
+  release. It is refused now, with exit 2 and the four templates listed. An
+  application already written is unchanged.
+
 ### Fixed
 
 - **A static file is typed by its extension, and only by that.** A file
@@ -142,14 +161,14 @@ default is listed under **Behaviour changes**
     that started are not joined; the exit ends them.
   - Under `--threads`, a loop whose pool is refused ends the process with
     78. That loop used to end alone while the others served.
+  - `PoolThreads.refused`, and `refused()` on `MojoPool` and m0-wsgi's
+    `BlockingPool`, say that a start raised for this reason.
 - **`poe sabotage-spec`'s weekly and monthly arms break a row's leading
   citation.** They took the sheet's first `` `gate` (weekly) `` wherever it
   stood, and one in a row's note, which no rule reads, made the weekly arm
   report MISSED for a working rule (#747). They now pick the first
   `verified` row that leads with that cadence, and plant a mention in prose
   where the old choice would land, so a regression shows as MISSED at once.
-  - `PoolThreads.refused`, and `refused()` on `MojoPool` and m0-wsgi's
-    `BlockingPool`, say that a start raised for this reason.
 
 ## [1.19.0] — 2026-12-08
 
@@ -9831,6 +9850,7 @@ First release. Everything below is new.
   persistence, and SSE replay across restarts.
 - `django_wsgi` — a real Django project served by the WSGI host.
 
+[1.20.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.20.0
 [1.19.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.19.0
 [1.18.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.18.0
 [1.17.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.17.0

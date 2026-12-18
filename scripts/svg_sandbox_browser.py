@@ -38,7 +38,7 @@ import sys
 import tempfile
 import time
 
-from probelib import free_port
+from probelib import free_port, launch_browser
 
 W = 'xmlns="http://www.w3.org/2000/svg"'
 ASSETS = {
@@ -142,7 +142,7 @@ def main() -> int:
     try:
         with sync_playwright() as p:
             for name in args.browsers.split(","):
-                browser = getattr(p, name).launch()
+                browser = launch_browser(getattr(p, name))
                 for arm, extra in arms:
                     proc, base, _ = start(args.bin, root, extra)
                     try:

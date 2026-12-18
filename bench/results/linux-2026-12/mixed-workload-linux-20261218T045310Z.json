@@ -1,0 +1,257 @@
+{
+  "bench": "mixed_workload",
+  "recorded_utc": "2026-12-18T04:53:10+00:00",
+  "environment": {
+    "version": "1.20.0",
+    "git_sha": "9efd6026",
+    "source_stamp": "202717657f8798ec",
+    "git_dirty": null,
+    "os": "Linux 6.8.0-117-generic",
+    "machine": "aarch64",
+    "python": "Python 3.13.11 (main, Feb  3 2026, 05:52:03) [GCC 12.2.0]",
+    "mojo": "Mojo 1.3.0 (421b1046)",
+    "granian": "granian 2.8.10",
+    "wrk": "wrk debian/4.1.0-3+b2 [epoll] Copyright (C) 2012 Will Glozer",
+    "numpy": "2.5.3",
+    "cpu": "aarch64 impl 0x61 part 0x000",
+    "cores_physical": "8",
+    "memory_bytes": "6197739520"
+  },
+  "parameters": {
+    "client": "wrk -t2 -c16 -d10s, browser headers",
+    "hold_ms": "200",
+    "rounds": "3",
+    "note": "Linux arm of the conclusions pass, recorded in the m0lin container. NOT the benchmark page's row and not comparable to it in absolute terms -- a VM on a Mac, and server and client share its cpus. The RATIOS are the signal; every comparator was re-measured in every round and the per-arm spread is in the rows."
+  },
+  "definitions": {
+    "medians.rps_per_core": "median rps across rounds / median cores across rounds; the figure docs/BENCHMARKS.md renders",
+    "medians.rps_per_core_rounds": "median across rounds of each round's own rps per core",
+    "cores": "process CPU seconds over wall seconds during the measured window"
+  },
+  "rows": [
+    {
+      "name": "--workers 4 slow=0",
+      "rps": 347921.78,
+      "p50_us": 33.0,
+      "p99_us": 124.0,
+      "cores": 3.187,
+      "rps_per_core": 109162,
+      "round": 1
+    },
+    {
+      "name": "--workers 4 slow=1",
+      "rps": 345633.67,
+      "p50_us": 29.0,
+      "p99_us": 1410000.0,
+      "cores": 2.492,
+      "rps_per_core": 138718,
+      "round": 1
+    },
+    {
+      "name": "--workers 4 slow=2",
+      "rps": 322630.15,
+      "p50_us": 31.0,
+      "p99_us": 1440000.0,
+      "cores": 2.016,
+      "rps_per_core": 160052,
+      "round": 1
+    },
+    {
+      "name": "--workers 4 +bt=4 slow=0",
+      "rps": 153574.95,
+      "p50_us": 93.0,
+      "p99_us": 198.0,
+      "cores": 3.63,
+      "rps_per_core": 42313,
+      "round": 1
+    },
+    {
+      "name": "--workers 4 +bt=4 slow=1",
+      "rps": 141884.17,
+      "p50_us": 91.0,
+      "p99_us": 402.0,
+      "cores": 3.249,
+      "rps_per_core": 43666,
+      "round": 1
+    },
+    {
+      "name": "--workers 4 +bt=4 slow=2",
+      "rps": 125324.41,
+      "p50_us": 83.0,
+      "p99_us": 474.0,
+      "cores": 2.534,
+      "rps_per_core": 49456,
+      "round": 1
+    },
+    {
+      "name": "--workers 4 slow=0",
+      "rps": 356044.48,
+      "p50_us": 31.0,
+      "p99_us": 124.0,
+      "cores": 3.211,
+      "rps_per_core": 110892,
+      "round": 2
+    },
+    {
+      "name": "--workers 4 slow=1",
+      "rps": 356997.13,
+      "p50_us": 30.0,
+      "p99_us": 1380000.0,
+      "cores": 2.559,
+      "rps_per_core": 139509,
+      "round": 2
+    },
+    {
+      "name": "--workers 4 slow=2",
+      "rps": 330081.02,
+      "p50_us": 36.0,
+      "p99_us": 1430000.0,
+      "cores": 2.029,
+      "rps_per_core": 162665,
+      "round": 2
+    },
+    {
+      "name": "--workers 4 +bt=4 slow=0",
+      "rps": 151833.38,
+      "p50_us": 93.0,
+      "p99_us": 206.0,
+      "cores": 3.614,
+      "rps_per_core": 42008,
+      "round": 2
+    },
+    {
+      "name": "--workers 4 +bt=4 slow=1",
+      "rps": 140645.9,
+      "p50_us": 91.0,
+      "p99_us": 404.0,
+      "cores": 3.246,
+      "rps_per_core": 43328,
+      "round": 2
+    },
+    {
+      "name": "--workers 4 +bt=4 slow=2",
+      "rps": 125746.28,
+      "p50_us": 83.0,
+      "p99_us": 474.0,
+      "cores": 2.519,
+      "rps_per_core": 49913,
+      "round": 2
+    },
+    {
+      "name": "--workers 4 slow=0",
+      "rps": 347242.64,
+      "p50_us": 33.0,
+      "p99_us": 124.0,
+      "cores": 3.194,
+      "rps_per_core": 108714,
+      "round": 3
+    },
+    {
+      "name": "--workers 4 slow=1",
+      "rps": 364680.05,
+      "p50_us": 26.0,
+      "p99_us": 1410000.0,
+      "cores": 2.551,
+      "rps_per_core": 142944,
+      "round": 3
+    },
+    {
+      "name": "--workers 4 slow=2",
+      "rps": 334940.16,
+      "p50_us": 30.0,
+      "p99_us": 1420000.0,
+      "cores": 2.171,
+      "rps_per_core": 154298,
+      "round": 3
+    },
+    {
+      "name": "--workers 4 +bt=4 slow=0",
+      "rps": 153803.16,
+      "p50_us": 92.0,
+      "p99_us": 198.0,
+      "cores": 3.623,
+      "rps_per_core": 42457,
+      "round": 3
+    },
+    {
+      "name": "--workers 4 +bt=4 slow=1",
+      "rps": 142072.52,
+      "p50_us": 91.0,
+      "p99_us": 402.0,
+      "cores": 3.234,
+      "rps_per_core": 43924,
+      "round": 3
+    },
+    {
+      "name": "--workers 4 +bt=4 slow=2",
+      "rps": 128440.84,
+      "p50_us": 85.0,
+      "p99_us": 469.0,
+      "cores": 2.641,
+      "rps_per_core": 48625,
+      "round": 3
+    }
+  ],
+  "medians": {
+    "--workers 4 slow=0": {
+      "rounds": 3,
+      "rps": 347921.78,
+      "cores": 3.194,
+      "rps_per_core": 108930,
+      "rps_per_core_rounds": 109162,
+      "p99_us": 124.0,
+      "p99_us_min": 124.0,
+      "p99_us_max": 124.0
+    },
+    "--workers 4 slow=1": {
+      "rounds": 3,
+      "rps": 356997.13,
+      "cores": 2.551,
+      "rps_per_core": 139944,
+      "rps_per_core_rounds": 139509,
+      "p99_us": 1410000.0,
+      "p99_us_min": 1380000.0,
+      "p99_us_max": 1410000.0
+    },
+    "--workers 4 slow=2": {
+      "rounds": 3,
+      "rps": 330081.02,
+      "cores": 2.029,
+      "rps_per_core": 162682,
+      "rps_per_core_rounds": 160052,
+      "p99_us": 1430000.0,
+      "p99_us_min": 1420000.0,
+      "p99_us_max": 1440000.0
+    },
+    "--workers 4 +bt=4 slow=0": {
+      "rounds": 3,
+      "rps": 153574.95,
+      "cores": 3.623,
+      "rps_per_core": 42389,
+      "rps_per_core_rounds": 42313,
+      "p99_us": 198.0,
+      "p99_us_min": 198.0,
+      "p99_us_max": 206.0
+    },
+    "--workers 4 +bt=4 slow=1": {
+      "rounds": 3,
+      "rps": 141884.17,
+      "cores": 3.246,
+      "rps_per_core": 43710,
+      "rps_per_core_rounds": 43666,
+      "p99_us": 402.0,
+      "p99_us_min": 402.0,
+      "p99_us_max": 404.0
+    },
+    "--workers 4 +bt=4 slow=2": {
+      "rounds": 3,
+      "rps": 125746.28,
+      "cores": 2.534,
+      "rps_per_core": 49624,
+      "rps_per_core_rounds": 49456,
+      "p99_us": 474.0,
+      "p99_us_min": 469.0,
+      "p99_us_max": 474.0
+    }
+  }
+}

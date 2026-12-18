@@ -1,0 +1,291 @@
+{
+  "bench": "mojo_mount",
+  "recorded_utc": "2026-12-18T04:12:16+00:00",
+  "environment": {
+    "version": "1.20.0",
+    "git_sha": "9efd6026",
+    "source_stamp": "",
+    "git_dirty": false,
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "python": "Python 3.14.7 (main, Aug 14 2026, 15:24:10) [Clang 22.1.3 ]",
+    "mojo": "Mojo 1.3.0 (421b1046)",
+    "granian": "",
+    "wrk": "wrk 4.2.0 [kqueue] Copyright (C) 2012 Will Glozer",
+    "numpy": "2.5.3",
+    "cpu": "Apple M4",
+    "cores_physical": "10",
+    "os_build": "macOS 27.2.1 (26B131)",
+    "memory_bytes": "17179869184",
+    "cores_performance": "4",
+    "cores_efficiency": "6",
+    "power_source": "AC Power",
+    "low_power_mode": "0",
+    "thermal": "No thermal warning level has been recorded; No performance warning level has been recorded; No CPU power status has been recorded"
+  },
+  "parameters": {
+    "duration": "5s",
+    "connections": "8",
+    "rounds": "3",
+    "blocking_threads": "4",
+    "corpus": "4096x256 f32, LCG seed 20260910"
+  },
+  "definitions": {
+    "medians.rps_per_core": "median rps across rounds / median cores across rounds; the figure docs/BENCHMARKS.md renders",
+    "medians.rps_per_core_rounds": "median across rounds of each round's own rps per core",
+    "cores": "process CPU seconds over wall seconds during the measured window",
+    "comparisons": "by_sel[sel].throughput and .per_core: median across rounds of mojo / python within the round (the headline); .throughput_of_medians and .per_core_of_medians: mojo's median rps (over its median cores) against python's, the ratios the medians block gives"
+  },
+  "rows": [
+    {
+      "rps": 35855.1,
+      "cores": 1.4,
+      "rps_per_core": 25580,
+      "p50_us": 222.0,
+      "p99_us": 233.0,
+      "round": 1,
+      "name": "python(sel=100)"
+    },
+    {
+      "rps": 44735.4,
+      "cores": 4.17,
+      "rps_per_core": 10718,
+      "p50_us": 168.0,
+      "p99_us": 310.0,
+      "round": 1,
+      "name": "mojo(sel=100)"
+    },
+    {
+      "rps": 16392.4,
+      "cores": 1.18,
+      "rps_per_core": 13908,
+      "p50_us": 487.0,
+      "p99_us": 507.0,
+      "round": 1,
+      "name": "python(sel=25)"
+    },
+    {
+      "rps": 76345.0,
+      "cores": 3.09,
+      "rps_per_core": 24697,
+      "p50_us": 100.0,
+      "p99_us": 165.0,
+      "round": 1,
+      "name": "mojo(sel=25)"
+    },
+    {
+      "rps": 44362.4,
+      "cores": 1.43,
+      "rps_per_core": 31041,
+      "p50_us": 179.0,
+      "p99_us": 193.0,
+      "round": 1,
+      "name": "python(sel=5)"
+    },
+    {
+      "rps": 110042.7,
+      "cores": 2.41,
+      "rps_per_core": 45623,
+      "p50_us": 67.0,
+      "p99_us": 111.0,
+      "round": 1,
+      "name": "mojo(sel=5)"
+    },
+    {
+      "rps": 36171.1,
+      "cores": 1.42,
+      "rps_per_core": 25483,
+      "p50_us": 221.0,
+      "p99_us": 233.0,
+      "round": 2,
+      "name": "python(sel=100)"
+    },
+    {
+      "rps": 44712.8,
+      "cores": 4.19,
+      "rps_per_core": 10682,
+      "p50_us": 168.0,
+      "p99_us": 310.0,
+      "round": 2,
+      "name": "mojo(sel=100)"
+    },
+    {
+      "rps": 16390.9,
+      "cores": 1.19,
+      "rps_per_core": 13817,
+      "p50_us": 487.0,
+      "p99_us": 511.0,
+      "round": 2,
+      "name": "python(sel=25)"
+    },
+    {
+      "rps": 77974.7,
+      "cores": 3.08,
+      "rps_per_core": 25336,
+      "p50_us": 98.0,
+      "p99_us": 160.0,
+      "round": 2,
+      "name": "mojo(sel=25)"
+    },
+    {
+      "rps": 44637.9,
+      "cores": 1.43,
+      "rps_per_core": 31234,
+      "p50_us": 178.0,
+      "p99_us": 194.0,
+      "round": 2,
+      "name": "python(sel=5)"
+    },
+    {
+      "rps": 113705.6,
+      "cores": 2.39,
+      "rps_per_core": 47611,
+      "p50_us": 66.0,
+      "p99_us": 105.0,
+      "round": 2,
+      "name": "mojo(sel=5)"
+    },
+    {
+      "rps": 35819.8,
+      "cores": 1.4,
+      "rps_per_core": 25520,
+      "p50_us": 222.0,
+      "p99_us": 238.0,
+      "round": 3,
+      "name": "python(sel=100)"
+    },
+    {
+      "rps": 44572.1,
+      "cores": 4.19,
+      "rps_per_core": 10634,
+      "p50_us": 169.0,
+      "p99_us": 313.0,
+      "round": 3,
+      "name": "mojo(sel=100)"
+    },
+    {
+      "rps": 16567.8,
+      "cores": 1.19,
+      "rps_per_core": 13965,
+      "p50_us": 482.0,
+      "p99_us": 503.0,
+      "round": 3,
+      "name": "python(sel=25)"
+    },
+    {
+      "rps": 77930.9,
+      "cores": 3.08,
+      "rps_per_core": 25322,
+      "p50_us": 98.0,
+      "p99_us": 160.0,
+      "round": 3,
+      "name": "mojo(sel=25)"
+    },
+    {
+      "rps": 44808.1,
+      "cores": 1.43,
+      "rps_per_core": 31397,
+      "p50_us": 177.0,
+      "p99_us": 193.0,
+      "round": 3,
+      "name": "python(sel=5)"
+    },
+    {
+      "rps": 113931.7,
+      "cores": 2.39,
+      "rps_per_core": 47702,
+      "p50_us": 66.0,
+      "p99_us": 105.0,
+      "round": 3,
+      "name": "mojo(sel=5)"
+    }
+  ],
+  "medians": {
+    "python(sel=100)": {
+      "rounds": 3,
+      "rps": 35855.1,
+      "cores": 1.4,
+      "rps_per_core": 25611,
+      "rps_per_core_rounds": 25520,
+      "p99_us": 233.0,
+      "p99_us_min": 233.0,
+      "p99_us_max": 238.0
+    },
+    "mojo(sel=100)": {
+      "rounds": 3,
+      "rps": 44712.8,
+      "cores": 4.19,
+      "rps_per_core": 10671,
+      "rps_per_core_rounds": 10682,
+      "p99_us": 310.0,
+      "p99_us_min": 310.0,
+      "p99_us_max": 313.0
+    },
+    "python(sel=25)": {
+      "rounds": 3,
+      "rps": 16392.4,
+      "cores": 1.19,
+      "rps_per_core": 13775,
+      "rps_per_core_rounds": 13908,
+      "p99_us": 507.0,
+      "p99_us_min": 503.0,
+      "p99_us_max": 511.0
+    },
+    "mojo(sel=25)": {
+      "rounds": 3,
+      "rps": 77930.9,
+      "cores": 3.08,
+      "rps_per_core": 25302,
+      "rps_per_core_rounds": 25322,
+      "p99_us": 160.0,
+      "p99_us_min": 160.0,
+      "p99_us_max": 165.0
+    },
+    "python(sel=5)": {
+      "rounds": 3,
+      "rps": 44637.9,
+      "cores": 1.43,
+      "rps_per_core": 31215,
+      "rps_per_core_rounds": 31234,
+      "p99_us": 193.0,
+      "p99_us_min": 193.0,
+      "p99_us_max": 194.0
+    },
+    "mojo(sel=5)": {
+      "rounds": 3,
+      "rps": 113705.6,
+      "cores": 2.39,
+      "rps_per_core": 47576,
+      "rps_per_core_rounds": 47611,
+      "p99_us": 105.0,
+      "p99_us_min": 105.0,
+      "p99_us_max": 111.0
+    }
+  },
+  "comparisons": {
+    "definition": "by_sel[sel].throughput and .per_core: median across rounds of mojo / python within the round (the headline); .throughput_of_medians and .per_core_of_medians: mojo's median rps (over its median cores) against python's, the ratios the medians block gives",
+    "by_sel": {
+      "100": {
+        "throughput": 1.244,
+        "throughput_of_medians": 1.247,
+        "per_core": 0.419,
+        "per_core_of_medians": 0.417,
+        "rounds": 3
+      },
+      "25": {
+        "throughput": 4.704,
+        "throughput_of_medians": 4.754,
+        "per_core": 1.813,
+        "per_core_of_medians": 1.837,
+        "rounds": 3
+      },
+      "5": {
+        "throughput": 2.543,
+        "throughput_of_medians": 2.547,
+        "per_core": 1.519,
+        "per_core_of_medians": 1.524,
+        "rounds": 3
+      }
+    }
+  }
+}

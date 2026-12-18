@@ -44,10 +44,9 @@ its own, pushed to every tab, with no write involved. The template is now
   `render_wave`, the fragment's id is `wave`, and the test is
   `test/test_producer.mojo`. Otherwise a generated application would still
   say "live" throughout.
-- **`--template live` is still taken for one release.** `new.RENAMED`
-  maps it to `producer`. `m0 new` then says on stderr that the name
-  changed, and the help and usage don't list it. A later release removes
-  it.
+- **`--template live` was still taken for one release.** In 0.16.0 `m0 new`
+  wrote `producer` for it and said on stderr that the name had changed.
+  Since 0.17.0 it is refused, with the four names that exist.
 - **`board` is unchanged.** It still sends by hand from its view. Rewriting
   it on `v.live` would make it the one-line example, and that is a separate
   change.
