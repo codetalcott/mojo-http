@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Break each rule behind SPEC H1-H8, H10 and H11, and insist the gate citing it fails.
+"""Break each rule behind SPEC H1-H8 and H10-H12, and insist the gate citing it fails.
 
 TLS fails quietly in both directions: a server that skips close_notify,
 loses resumption across workers or tells an application `http` still
@@ -119,6 +119,12 @@ RULES = [
          "            | _SSL_OP_SERVER_PREFERENCE\n        )",
          "        )",
          gate=SMOKE, expect="the client's order won"),
+    # H12: a client's renegotiation is refused by the server's own option,
+    # which the smoke's configuration leaves alone in refusing it.
+    rule("a client's renegotiation refused", OPENSSL,
+         "            _SSL_OP_NO_RENEGOTIATION | _SSL_OP_IGNORE_UNEXPECTED_EOF\n",
+         "            _SSL_OP_IGNORE_UNEXPECTED_EOF\n",
+         gate=SMOKE, expect="the server renegotiated"),
     # H4: what the loader refuses, in its own words.
     rule("an expired certificate refused", OPENSSL,
          "        if self._cmp_now(self._not_after(x509)) == -1:",

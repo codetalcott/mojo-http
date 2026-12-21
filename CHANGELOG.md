@@ -22,6 +22,18 @@ default is listed under **Behaviour changes**
   as an unreadable key. Each now exits 78 saying the key is encrypted and
   how to write it decrypted. No passphrase is taken.
 
+### Added
+
+- **A client's renegotiation and its key updates are gated** (SPEC H12).
+  Nothing the server does changes. The TLS context has always refused a
+  TLS 1.2 client's renegotiation, but OpenSSL refuses one by default too,
+  so nothing showed that the server's own setting did; `smoke-tls` now
+  asks under an OpenSSL configuration that allows one, and sees the
+  `no_renegotiation` alert and the connection closed. It also sends TLS
+  1.3 KeyUpdates on one connection, before a request, before pipelined
+  requests and before a static file, and counts each answered before the
+  next response, as RFC 9846 requires.
+
 ## [1.20.0] — 2026-12-18
 
 The fourth release on the two-weekly train ([Releases](docs/RELEASES.md)),
