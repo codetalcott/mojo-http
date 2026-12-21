@@ -4456,10 +4456,11 @@ refuses 0  'a replay depth at the cap'          $SPEC --replay-frames 4096
 # TLS (SPEC H4): a certificate the server cannot serve is refused before
 # the bind, both ways -- one half of the pair is a usage error (2), and an
 # expired, not yet valid, or missing certificate, a key that is not the
-# certificate's, and an OpenSSL that cannot be found are each 78 naming
-# what is wrong. A pair that loads serves, by flag or by M0_TLS_CERT and
-# M0_TLS_KEY, and the doctor reports what it loaded.
-for kind in valid expired future mismatch; do
+# certificate's, a key encrypted with a passphrase, and an OpenSSL that
+# cannot be found are each 78 naming what is wrong. A pair that loads
+# serves, by flag or by M0_TLS_CERT and M0_TLS_KEY, and the doctor reports
+# what it loaded.
+for kind in valid expired future mismatch encrypted; do
   python3 scripts/tls_cert.py $kind "$SMOKE_DIR/tls-$kind" > /dev/null || fail "could not make a $kind certificate"
 done
 T=$SMOKE_DIR/tls
@@ -4477,6 +4478,23 @@ grep -q 'expired at 2020-01-02T00:00:00Z' "$SMOKE_DIR/doctor.log" || fail 'the e
 refuses 78 'a certificate not yet valid'        $SPEC --tls-cert $T-future/cert.pem --tls-key $T-future/key.pem
 refuses 78 'a key that is not the certificate'  $SPEC --tls-cert $T-mismatch/cert.pem --tls-key $T-mismatch/key.pem
 grep -q 'does not match the certificate' "$SMOKE_DIR/doctor.log" || fail 'the mismatch refusal does not say so'
+# An encrypted key: OpenSSL's own answer reads the passphrase from the
+# terminal and waits, so the server and its doctor are each started WITH
+# one here (scripts/tty_run.py), as a person starts them. Without a
+# terminal that read fails at once, so the `refuses` row below reads 78
+# from a server that would hang on one.
+on_a_terminal() {
+  desc="$1"; shift
+  python3 scripts/tty_run.py 60 "$SMOKE_DIR/tty.log" -- "$srv" "$@" \
+    --tls-cert $T-encrypted/cert.pem --tls-key $T-encrypted/key.pem; code=$?
+  [ $code -eq 124 ] && fail "$desc: still waiting at the terminal after 60 s"
+  [ $code -eq 78 ] || fail "$desc: exits $code, want 78"
+  grep -qi 'pass phrase' "$SMOKE_DIR/tty.log" && fail "$desc: asked for its passphrase"
+}
+on_a_terminal 'the doctor, an encrypted key, on a terminal' --doctor $SPEC
+on_a_terminal 'the server, an encrypted key, on a terminal' $SPEC --port $port
+refuses 78 'a key encrypted with a passphrase'  $SPEC --tls-cert $T-encrypted/cert.pem --tls-key $T-encrypted/key.pem
+grep -q "key.pem is encrypted with a passphrase" "$SMOKE_DIR/doctor.log" || fail 'the encrypted-key refusal does not say so'
 refuses 78 'a missing certificate file'         $SPEC --tls-cert $T-valid/absent.pem --tls-key $T-valid/key.pem
 M0_LIBSSL=/nonexistent/m0-smoke/libssl.so.3; export M0_LIBSSL
 refuses 78 'an OpenSSL that cannot be found'    $SPEC --tls-cert $T-valid/cert.pem --tls-key $T-valid/key.pem

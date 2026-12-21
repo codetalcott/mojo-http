@@ -13,6 +13,15 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
+### Fixed
+
+- **A key encrypted with a passphrase is refused, not waited on.** Given
+  one by `--tls-key` (or `M0_TLS_KEY`), m0serve, its `--doctor` and the
+  Mojo host stopped before the bind at OpenSSL's `Enter PEM pass phrase:`
+  and stayed there when started from a terminal; with none they refused it
+  as an unreadable key. Each now exits 78 saying the key is encrypted and
+  how to write it decrypted. No passphrase is taken.
+
 ## [1.20.0] — 2026-12-18
 
 The fourth release on the two-weekly train ([Releases](docs/RELEASES.md)),

@@ -132,6 +132,17 @@ RULES = [
          "self.first_error_is(ERR_LIB_X509, X509_R_KEY_VALUES_MISMATCH)",
          "False",
          gate=UNIT, expect="test_a_key_that_is_not_the_certificates_is_refused"),
+    rule("an encrypted key named", OPENSSL,
+         "            if encrypted:\n",
+         "            if False:\n",
+         gate=UNIT, expect="test_an_encrypted_key_is_refused_without_asking_for_its_passphrase"),
+    # OpenSSL's own answer to the passphrase, which waits at a terminal: the
+    # doctor's arm that runs the server on one, not the unit test, which
+    # runs on none in CI and would wait on one here.
+    rule("an encrypted key's passphrase never asked at the terminal", OPENSSL,
+         "        self._ctx_set_passphrase_cb(ctx, _no_passphrase)\n",
+         "",
+         gate=DOCTOR, expect="still waiting at the terminal"),
     # H4: the refusal list and the doctor.
     rule("the certificate's refusal", CHECKS,
          "        elif facts.tls_error.byte_length() > 0:",

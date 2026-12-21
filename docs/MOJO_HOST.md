@@ -197,9 +197,10 @@ OpenSSL 3 is looked for, and what it costs. On the host:
 - One context is loaded before the bind and shared by every loop, so a
   session resumes on any worker and any thread (SPEC H10).
 - One half of the pair alone, a certificate that has expired or does not
-  match its key, and an OpenSSL that cannot be opened are each refused
-  with 78 by the `tls` check. `--doctor` gives the certificate's subject
-  and expiry when the pair loads.
+  match its key, a key encrypted with a passphrase, and an OpenSSL that
+  cannot be opened are each refused with 78 by the `tls` check.
+  `--doctor` gives the certificate's subject and expiry when the pair
+  loads.
 - A renewed certificate takes a restart.
 - `serve` keeps a context the application loaded into its own
   `ServerConfig.tls` when neither flag is given.
@@ -236,7 +237,7 @@ the host applies them:
 | `pool-vs-application` | `M0_BLOCKING_THREADS` is above 0, the application's `max_threads()` is 1, and a view given the state is left on the pool: each pool thread builds a state of its own, so that view would answer from its thread's copy |
 | `spawn-workers` | `M0_SPAWN_WORKERS` is set: the host forks without exec |
 | `spawned-marker` | `M0_WORKER_SPAWNED` is inherited from an m0serve worker |
-| `tls` | one of `M0_TLS_CERT` and `M0_TLS_KEY` is set without the other, or the pair does not load: a file that cannot be read, a key that is not the certificate's, a certificate outside its dates, or no OpenSSL 3 |
+| `tls` | one of `M0_TLS_CERT` and `M0_TLS_KEY` is set without the other, or the pair does not load: a file that cannot be read, a key that is not the certificate's, a key encrypted with a passphrase, a certificate outside its dates, or no OpenSSL 3 |
 | `workers-vs-parallel-runtime` | `M0_WORKERS` is above 1 and the binary links MAX's parallel runtime |
 
 A count or a port is refused the same way whether it came from a flag or a

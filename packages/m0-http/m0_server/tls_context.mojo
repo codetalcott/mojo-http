@@ -29,7 +29,7 @@ comptime TLS_PAIR_FIX = "give both (M0_TLS_CERT and M0_TLS_KEY), or neither"
 
 comptime TLS_LOAD_FIX = (
     "give --tls-cert a PEM certificate chain, the server's first, and"
-    " --tls-key its private key; set M0_LIBSSL to a libssl from OpenSSL 3"
+    " --tls-key its private key, not encrypted; set M0_LIBSSL to a libssl from OpenSSL 3"
     " where none is found"
 )
 """The fix for a pair `load_tls` refused, m0serve's and the Mojo host's."""
