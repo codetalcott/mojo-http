@@ -170,6 +170,28 @@ def test_a_key_that_is_not_the_certificates_is_refused() raises:
     _drop(dir)
 
 
+def test_an_encrypted_key_is_refused_without_asking_for_its_passphrase() raises:
+    """A key sealed with a passphrase is refused, naming it, and OpenSSL is
+    never let ask for the passphrase: its own answer reads one from the
+    terminal and waits there, so a server started by hand hung before the
+    bind. Under CI there is no terminal and the refusal's words are what
+    this holds; `smoke-doctor` runs the server on one. Run from a terminal
+    with the callback gone, this test waits at `Enter PEM pass phrase:`.
+
+    covers: H4
+    """
+    var dir = _certs("encrypted")
+    var tls = load_tls(dir + "/cert.pem", dir + "/key.pem", True)
+    assert_false(tls.ok())
+    assert_false(tls.context.on())
+    assert_true(
+        "the key " + dir + "/key.pem is encrypted with a passphrase" in tls.error, tls.error
+    )
+    # One line: both refusal lists print it behind their own prefix.
+    assert_false("\n" in tls.error, tls.error)
+    _drop(dir)
+
+
 def test_a_missing_file_is_refused_naming_it() raises:
     var dir = _certs("valid")
     var tls = load_tls(dir + "/absent.pem", dir + "/key.pem", True)

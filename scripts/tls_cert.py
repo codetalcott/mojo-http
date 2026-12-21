@@ -9,6 +9,8 @@ writes DIR/cert.pem and DIR/key.pem and prints DIR. KIND is one of:
   expired   valid 2020-01-01 to 2020-01-02 (the refusal's arm)
   future    valid from 2099-01-01 (the not-yet-valid refusal's arm)
   mismatch  a valid certificate beside a key that is not its own
+  encrypted a valid certificate beside its own key, encrypted with the
+            passphrase `m0-test` (the refusal that must not ask for it)
 
 Uses the `openssl` command on PATH (`$OPENSSL` names another): OpenSSL 3
 and 4 and macOS's LibreSSL all make these. The dated kinds go through
@@ -65,12 +67,16 @@ def _openssl(d: Path, *args: str) -> None:
 def make(kind: str, d: Path) -> None:
     d.mkdir(parents=True, exist_ok=True)
     (d / "m0-cert.cnf").write_text(CONFIG)
-    if kind in ("valid", "mismatch"):
+    if kind in ("valid", "mismatch", "encrypted"):
         _openssl(d, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
                  "-config", "m0-cert.cnf", "-extensions", "ext", "-days", "2",
                  "-keyout", "key.pem", "-out", "cert.pem")
         if kind == "mismatch":
             _openssl(d, "genrsa", "-out", "key.pem", "2048")
+        elif kind == "encrypted":
+            _openssl(d, "pkey", "-in", "key.pem", "-aes256",
+                     "-passout", "pass:m0-test", "-out", "key-encrypted.pem")
+            (d / "key-encrypted.pem").replace(d / "key.pem")
     elif kind in DATES:
         start, end = DATES[kind]
         db = d / "db"
@@ -83,12 +89,13 @@ def make(kind: str, d: Path) -> None:
                  "-keyfile", "key.pem", "-in", "req.pem", "-out", "cert.pem",
                  "-startdate", start, "-enddate", end)
     else:
-        sys.exit(f"tls_cert: unknown kind {kind!r}: valid, expired, future or mismatch")
+        sys.exit(f"tls_cert: unknown kind {kind!r}: valid, expired, future, mismatch"
+                 " or encrypted")
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
-        sys.exit("usage: tls_cert.py valid|expired|future|mismatch DIR")
+        sys.exit("usage: tls_cert.py valid|expired|future|mismatch|encrypted DIR")
     make(argv[1], Path(argv[2]))
     print(argv[2])
     return 0

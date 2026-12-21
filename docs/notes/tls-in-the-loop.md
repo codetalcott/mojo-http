@@ -300,11 +300,26 @@ A configuration that cannot be served is refused before the bind and the
 fork, by `m0_wsgi.checks`' one list, so `--doctor` reports the same with
 the same exit (SPEC H4). One half of the pair is a usage error. An
 expired certificate, one not yet valid, an unreadable file, a key that is
-not the certificate's (OpenSSL finds that as it loads the key), and an
-OpenSSL that cannot be opened are each 78, naming the file, the date or
-the paths tried. The spike loaded its context in each worker after the
-fork: an unreadable key printed the banner, forked, and exited 78, while
-`--doctor` exited 0 for the same arguments.
+not the certificate's (OpenSSL finds that as it loads the key), a key
+encrypted with a passphrase, and an OpenSSL that cannot be opened are
+each 78, naming the file, the date or the paths tried. The spike loaded
+its context in each worker after the fork: an unreadable key printed the
+banner, forked, and exited 78, while `--doctor` exited 0 for the same
+arguments.
+
+An encrypted key hung the server until 2026-12-21. OpenSSL asks the
+context for a PEM file's passphrase, and its own answer reads one from
+the controlling terminal and waits: started by hand, m0serve and its
+`--doctor` sat at `Enter PEM pass phrase:` before the bind, and under
+`--spawn-workers` every worker would have asked. Started with no
+terminal, as CI starts everything, the read failed at once and the load
+was refused as an unreadable key, so no gate saw it; a review found it.
+The context now answers the question itself, with no passphrase, and
+notes that it was asked so the refusal can say why. There is no flag for
+a passphrase: no application has asked for an encrypted key at rest, and
+the refusal says how to write one decrypted. `smoke-doctor` runs the
+server and the doctor on a pseudo-terminal (`scripts/tty_run.py`), and
+either one waiting there for 60 s fails it.
 
 ## The Mojo host
 

@@ -133,6 +133,13 @@ comptime _CtxSetCipherListFn = def (Int, Int) thin abi("C") -> c_int
 """`int SSL_CTX_set_cipher_list(SSL_CTX *, const char *)`"""
 comptime _CtxGetCertFn = def (Int) thin abi("C") -> Int
 """`X509 *SSL_CTX_get0_certificate(const SSL_CTX *)`"""
+comptime _PassphraseFn = def (Int, c_int, c_int, Int) thin abi("C") -> c_int
+"""`int (*)(char *buf, int size, int rwflag, void *userdata)`: what OpenSSL
+asks for the passphrase of a PEM file it reads (`pem_password_cb`)."""
+comptime _CtxSetPassphraseCbFn = def (Int, _PassphraseFn) thin abi("C") -> None
+"""`void SSL_CTX_set_default_passwd_cb(SSL_CTX *, pem_password_cb *)`"""
+comptime _CtxSetPassphraseDataFn = def (Int, Int) thin abi("C") -> None
+"""`void SSL_CTX_set_default_passwd_cb_userdata(SSL_CTX *, void *)`"""
 comptime _SslNewFn = def (Int) thin abi("C") -> Int
 """`SSL *SSL_new(SSL_CTX *)`"""
 comptime _SslVoidFn = def (Int) thin abi("C") -> None
@@ -258,6 +265,21 @@ def openssl_candidates() -> List[String]:
     return default_search_path()
 
 
+def _no_passphrase(buf: Int, size: c_int, rwflag: c_int, asked: Int) abi("C") -> c_int:
+    """OpenSSL's question for a PEM file's passphrase, answered with none.
+
+    Its own answer reads one from the controlling terminal and waits there,
+    so a server given an encrypted key by hand sat at `Enter PEM pass
+    phrase:` before the bind, and its `--doctor` with it. -1 is OpenSSL's
+    "no passphrase": the file is refused without a decryption tried, so a
+    key sealed under an empty passphrase is refused too. The word at
+    `asked`, when there is one, is set so the refusal can say why.
+    """
+    if asked != 0:
+        Pointer[Int, MutUntrackedOrigin](unsafe_from_address=asked)[] = 1
+    return c_int(-1)
+
+
 struct OpenSslFns(ImplicitlyCopyable, Movable):
     """Every OpenSSL entry point the server calls, and the wrapper for each.
 
@@ -281,6 +303,8 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
     var _ctx_set_sid_ctx: _CtxSetSidCtxFn
     var _ctx_set_cipher_list: _CtxSetCipherListFn
     var _ctx_get_cert: _CtxGetCertFn
+    var _ctx_set_passphrase_cb: _CtxSetPassphraseCbFn
+    var _ctx_set_passphrase_data: _CtxSetPassphraseDataFn
     var _new: _SslNewFn
     var _free: _SslVoidFn
     var _set_fd: _SslSetFdFn
@@ -338,6 +362,12 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
             handle, "SSL_CTX_set_cipher_list", path
         )
         self._ctx_get_cert = _checked[_CtxGetCertFn](handle, "SSL_CTX_get0_certificate", path)
+        self._ctx_set_passphrase_cb = _checked[_CtxSetPassphraseCbFn](
+            handle, "SSL_CTX_set_default_passwd_cb", path
+        )
+        self._ctx_set_passphrase_data = _checked[_CtxSetPassphraseDataFn](
+            handle, "SSL_CTX_set_default_passwd_cb_userdata", path
+        )
         self._new = _checked[_SslNewFn](handle, "SSL_new", path)
         self._free = _checked[_SslVoidFn](handle, "SSL_free", path)
         self._set_fd = _checked[_SslSetFdFn](handle, "SSL_set_fd", path)
@@ -422,8 +452,8 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
 
     def server_context(self, cert: String, key: String, resume: Bool) raises -> Int:
         """A server `SSL_CTX` holding `cert`'s chain and `key`, or an error
-        naming what is wrong: the file, the key's match, or the
-        certificate's dates.
+        naming what is wrong: the file, a key encrypted with a passphrase
+        (never asked for), the key's match, or the certificate's dates.
 
         TLS 1.2 and 1.3 only; TLS 1.2's suites `TLS12_CIPHERS` in the
         server's order; partial and moving writes; read-ahead; buffers
@@ -481,6 +511,14 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         return ctx
 
     def _load(self, ctx: Int, cert: String, key: String) raises:
+        # No PEM file this context reads may ask for a passphrase
+        # (`_no_passphrase`), the certificate's included. `asked` is on the
+        # heap and lives past the key's load, after which the context is
+        # left pointing at nothing of ours; a certificate that does not
+        # load raises before that, and `server_context` frees the context.
+        var asked = List[Int](length=1, fill=0)
+        self._ctx_set_passphrase_cb(ctx, _no_passphrase)
+        self._ctx_set_passphrase_data(ctx, Int(asked.unsafe_ptr()))
         var cert_c = c_string(cert)
         var ok = self._ctx_use_chain(ctx, Int(cert_c.unsafe_ptr()))
         _ = cert_c
@@ -489,7 +527,18 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         var key_c = c_string(key)
         ok = self._ctx_use_key(ctx, Int(key_c.unsafe_ptr()), c_int(_SSL_FILETYPE_PEM))
         _ = key_c
+        self._ctx_set_passphrase_data(ctx, 0)
+        var encrypted = asked[0] != 0
+        _ = asked
         if ok != 1:
+            if encrypted:
+                self.clear_errors()
+                raise Error(
+                    "the key " + key + " is encrypted with a passphrase, which the"
+                    " server does not ask for: give it the key decrypted, in a file"
+                    " only the server's user can read (`umask 077; openssl pkey -in "
+                    + key + " -out plain-key.pem`)"
+                )
             # OpenSSL checks a key against the certificate as it loads it.
             if self.first_error_is(ERR_LIB_X509, X509_R_KEY_VALUES_MISMATCH):
                 self.clear_errors()
