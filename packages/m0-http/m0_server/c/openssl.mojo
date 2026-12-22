@@ -477,6 +477,10 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         except e:
             self._ctx_free(ctx)
             raise e^
+        # OpenSSL refuses a client's renegotiation by default, but the
+        # system's configuration applies first and may allow it
+        # (`Options = ClientRenegotiation`): this option, set after it,
+        # refuses it whatever that says (SPEC H12).
         var opts = (
             _SSL_OP_NO_RENEGOTIATION | _SSL_OP_IGNORE_UNEXPECTED_EOF
             | _SSL_OP_SERVER_PREFERENCE

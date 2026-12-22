@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""The TLS smoke's client (SPEC H1, H5, H6, H7; `poe smoke-tls`).
+"""The TLS smoke's client (SPEC H1, H5, H6, H7, H12; `poe smoke-tls`).
 
     tls_probe.py serve   PORT CERT        T1: one server, every path over TLS
     tls_probe.py resume  PORT CERT ROUNDS [--tls12] [--expect-none | --per-worker]
@@ -8,6 +8,8 @@
     tls_probe.py stall   PORT CERT        a peer that stops inside its handshake
     tls_probe.py randoms PORT CERT ROUNDS every worker's ServerHello random its own
     tls_probe.py host    PORT CERT        a Mojo host application over TLS
+    tls_probe.py renegotiate PORT CERT LIBSSL       a TLS 1.2 client's, refused
+    tls_probe.py keyupdate   PORT CERT LIBSSL PATH  TLS 1.3 KeyUpdates answered
 
 CERT is the server's self-signed certificate, which every connection
 verifies the chain against, for the name `localhost`. `serve` expects
@@ -61,9 +63,30 @@ workers. A worker that kept its parent's random generator would repeat
 its sibling's sequence, so a round's two randoms would match; every random
 of every round must differ from every other.
 
+`renegotiate` and `keyupdate` are SPEC H12, and drive LIBSSL, the library
+the server opened (the doctor names it), through ctypes, since Python's
+`ssl` can ask for neither; that client leaves the chain unverified, which
+`serve` verifies. `renegotiate` serves a request on TLS 1.2 and
+then asks to renegotiate: the server must send its `no_renegotiation`
+alert and no second ServerHello, close the connection once this client
+gives up (a fatal alert) inside 10 s, and serve a new one. OpenSSL
+refuses a client's renegotiation by default, so the smoke runs it against
+a server whose `OPENSSL_CONF` allows one: only the server's own
+`SSL_OP_NO_RENEGOTIATION` refuses it there. The probe runs under the same
+`OPENSSL_CONF` and first makes a context of its own in LIBSSL, which must
+come out allowing a client's renegotiation, or the arm proves nothing on
+this OpenSSL and says so. `keyupdate` holds one TLS 1.3
+connection and sends six KeyUpdates (RFC 9846 §4.7.3), each in the same
+write as the request behind it: three asking for one back, one not, one
+before two pipelined requests and one before PATH, an 8 MiB static file
+whose SHA-256 is `$TLS_BIG_SHA256`. Each that asks must be answered by
+exactly one KeyUpdate not asking, received before its response; the one
+not asking must not be answered.
+
 Exits 1 naming the first check that failed.
 """
 
+import ctypes
 import hashlib
 import os
 import socket
@@ -724,6 +747,311 @@ def check_host(port, cert):
           " each close a close_notify; plain HTTP told to use https")
 
 
+# Python's `ssl` can ask for neither a renegotiation nor a key update, so
+# `renegotiate` and `keyupdate` drive the libssl the server opened through
+# ctypes, over memory BIOs: each flight the client writes leaves in one
+# `sendall`, so a KeyUpdate and the request behind it reach the server
+# together, and the message callback records every handshake message and
+# alert, sent and received.
+
+_SSL_ERROR_WANT_READ = 2
+_SSL_ERROR_ZERO_RETURN = 6
+_CTRL_MIN_PROTO, _CTRL_MAX_PROTO = 123, 124
+_TLS1_2, _TLS1_3 = 0x0303, 0x0304
+_RT_ALERT, _RT_HANDSHAKE = 21, 22
+_MT_SERVER_HELLO, _MT_KEY_UPDATE = 2, 24
+_AD_NO_RENEGOTIATION = 100
+_KEY_UPDATE_NOT_REQUESTED, _KEY_UPDATE_REQUESTED = 0, 1
+_SSL_OP_ALLOW_CLIENT_RENEGOTIATION = 1 << 8
+
+_MSG_CB = ctypes.CFUNCTYPE(None, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_void_p,
+                           ctypes.c_size_t, ctypes.c_void_p, ctypes.c_void_p)
+
+
+class _Libssl:
+    """The entry points the two arms call, each typed: a pointer left to
+    ctypes' default `int` result is cut to 32 bits."""
+
+    def __init__(self, path):
+        try:
+            lib = ctypes.CDLL(path)
+        except OSError as e:
+            fail("could not open the server's libssl, %s: %s" % (path, e))
+        P, I, Z = ctypes.c_void_p, ctypes.c_int, ctypes.c_size_t
+
+        def fn(name, res, *args):
+            try:
+                f = getattr(lib, name)
+            except AttributeError:
+                fail("%s has no %s" % (path, name))
+            f.restype, f.argtypes = res, list(args)
+            return f
+
+        self.client_method = fn("TLS_client_method", P)
+        self.server_method = fn("TLS_server_method", P)
+        self.ctx_new = fn("SSL_CTX_new", P, P)
+        self.ctx_free = fn("SSL_CTX_free", None, P)
+        self.ctx_get_options = fn("SSL_CTX_get_options", ctypes.c_uint64, P)
+        self.ctx_ctrl = fn("SSL_CTX_ctrl", ctypes.c_long, P, I, ctypes.c_long, P)
+        self.ctx_set_msg_callback = fn("SSL_CTX_set_msg_callback", None, P, _MSG_CB)
+        self.new = fn("SSL_new", P, P)
+        self.free = fn("SSL_free", None, P)
+        self.set_bio = fn("SSL_set_bio", None, P, P, P)
+        self.set_connect_state = fn("SSL_set_connect_state", None, P)
+        self.do_handshake = fn("SSL_do_handshake", I, P)
+        self.read = fn("SSL_read", I, P, P, I)
+        self.write = fn("SSL_write", I, P, P, I)
+        self.get_error = fn("SSL_get_error", I, P, I)
+        self.renegotiate = fn("SSL_renegotiate", I, P)
+        self.key_update = fn("SSL_key_update", I, P, I)
+        self.bio_s_mem = fn("BIO_s_mem", P)
+        self.bio_new = fn("BIO_new", P, P)
+        self.bio_read = fn("BIO_read", I, P, P, I)
+        self.bio_write = fn("BIO_write", I, P, P, I)
+        self.bio_pending = fn("BIO_ctrl_pending", Z, P)
+        self.err_clear = fn("ERR_clear_error", None)
+        self.err_peek_last = fn("ERR_peek_last_error", ctypes.c_ulong)
+        self.err_string = fn("ERR_error_string_n", None, ctypes.c_ulong, ctypes.c_char_p, Z)
+
+
+class _TlsFailed(Exception):
+    pass
+
+
+class _LibsslConn:
+    """One client connection at exactly `version`, its handshake done.
+    `recv` and `sendall` make it a socket to `get` and `read_response`.
+    `sent` and `received` are what the message callback saw: (content
+    type, bytes) for every handshake message and alert."""
+
+    def __init__(self, lib, port, version):
+        self.lib = lib
+        self.sent, self.received = [], []
+        self._cb = _MSG_CB(self._on_message)
+        self.ctx = lib.ctx_new(lib.client_method())
+        if not self.ctx:
+            fail("SSL_CTX_new failed: %s" % self.errors())
+        lib.ctx_ctrl(self.ctx, _CTRL_MIN_PROTO, version, None)
+        lib.ctx_ctrl(self.ctx, _CTRL_MAX_PROTO, version, None)
+        lib.ctx_set_msg_callback(self.ctx, self._cb)
+        self.ssl = lib.new(self.ctx)
+        # The `SSL` owns both BIOs and frees them with itself.
+        self.rbio = lib.bio_new(lib.bio_s_mem())
+        self.wbio = lib.bio_new(lib.bio_s_mem())
+        lib.set_bio(self.ssl, self.rbio, self.wbio)
+        lib.set_connect_state(self.ssl)
+        self.sock = socket.create_connection(("127.0.0.1", port), timeout=15)
+        self.handshake()
+
+    def _on_message(self, write_p, version, content_type, buf, length, ssl_, arg):
+        if content_type in (_RT_ALERT, _RT_HANDSHAKE):
+            (self.sent if write_p else self.received).append(
+                (content_type, ctypes.string_at(buf, length)))
+
+    def errors(self):
+        e = self.lib.err_peek_last()
+        if not e:
+            return "no error queued"
+        buf = ctypes.create_string_buffer(256)
+        self.lib.err_string(e, buf, 256)
+        return buf.value.decode("latin-1")
+
+    def _flush(self):
+        n = self.lib.bio_pending(self.wbio)
+        if n:
+            buf = ctypes.create_string_buffer(n)
+            got = self.lib.bio_read(self.wbio, buf, n)
+            self.sock.sendall(buf.raw[:got])
+
+    def _feed(self):
+        """One read from the socket into the `SSL`; False at the server's
+        end."""
+        try:
+            data = self.sock.recv(65536)
+        except socket.timeout:
+            fail("the server sent nothing for 15 s")
+        if not data:
+            return False
+        self.lib.bio_write(self.rbio, data, len(data))
+        return True
+
+    def _drive(self, op):
+        while True:
+            self.lib.err_clear()
+            r = op(self.ssl)
+            self._flush()
+            if r == 1:
+                return
+            err = self.lib.get_error(self.ssl, r)
+            if err != _SSL_ERROR_WANT_READ:
+                raise _TlsFailed("SSL error %d: %s" % (err, self.errors()))
+            if not self._feed():
+                raise _TlsFailed("the server closed the connection")
+
+    def handshake(self):
+        self._drive(self.lib.do_handshake)
+
+    def sendall(self, data):
+        self.lib.err_clear()
+        if self.lib.write(self.ssl, data, len(data)) != len(data):
+            fail("SSL_write did not take %d bytes: %s" % (len(data), self.errors()))
+        self._flush()
+
+    def recv(self, n):
+        buf = ctypes.create_string_buffer(n)
+        while True:
+            self.lib.err_clear()
+            r = self.lib.read(self.ssl, buf, n)
+            self._flush()
+            if r > 0:
+                return buf.raw[:r]
+            err = self.lib.get_error(self.ssl, r)
+            if err == _SSL_ERROR_ZERO_RETURN:
+                return b""
+            if err != _SSL_ERROR_WANT_READ:
+                fail("SSL_read failed, SSL error %d: %s" % (err, self.errors()))
+            if not self._feed():
+                return b""
+
+    def key_update(self, kind):
+        if self.lib.key_update(self.ssl, kind) != 1:
+            fail("this client could not schedule a key update: %s" % self.errors())
+
+    def count(self, messages, content_type, first):
+        return sum(1 for ct, d in messages if ct == content_type and d[:1] == bytes([first]))
+
+    def close(self):
+        self.lib.free(self.ssl)
+        self.lib.ctx_free(self.ctx)
+        self.sock.close()
+
+
+def _ok(status, what):
+    if not status.startswith("HTTP/1.1 200"):
+        fail("%s was answered %s" % (what, status))
+
+
+def check_renegotiate(port, cert, libssl):
+    lib = _Libssl(libssl)
+    # Run under the server's OPENSSL_CONF, a context this process makes in
+    # the same libssl says whether that configuration allows a client's
+    # renegotiation; if it does not, OpenSSL's default refuses one and the
+    # server's own refusal would go unseen.
+    phase("renegotiate: the configuration allows one")
+    ctx = lib.ctx_new(lib.server_method())
+    allowed = lib.ctx_get_options(ctx) & _SSL_OP_ALLOW_CLIENT_RENEGOTIATION
+    lib.ctx_free(ctx)
+    if not allowed:
+        fail("under OPENSSL_CONF=%s a new context in %s does not allow a client's"
+             " renegotiation, so this arm would prove nothing"
+             % (os.environ.get("OPENSSL_CONF", "(unset)"), libssl))
+    print("  under OPENSSL_CONF a new context allows a client's renegotiation")
+
+    phase("renegotiate: a TLS 1.2 connection")
+    c = _LibsslConn(lib, port, _TLS1_2)
+    status, _, _, _ = get(c, "/health")
+    _ok(status, "/health on TLS 1.2")
+    if c.count(c.received, _RT_HANDSHAKE, _MT_SERVER_HELLO) != 1:
+        fail("the message callback did not see the one ServerHello: %r" % c.received[:4])
+
+    phase("renegotiate: the client asks")
+    if lib.renegotiate(c.ssl) != 1:
+        fail("this client could not ask for a renegotiation: %s" % c.errors())
+    try:
+        c.handshake()
+        why = None
+    except _TlsFailed as e:
+        why = str(e)
+    hellos = c.count(c.received, _RT_HANDSHAKE, _MT_SERVER_HELLO)
+    if why is None or hellos != 1:
+        fail("the server renegotiated: %d ServerHellos on one connection" % hellos)
+    alerts = [d for ct, d in c.received if ct == _RT_ALERT]
+    if not any(len(d) == 2 and d[1] == _AD_NO_RENEGOTIATION for d in alerts):
+        fail("the renegotiation failed without the server's no_renegotiation alert"
+             " (alerts %r; %s)" % (alerts, why))
+    level = "warning" if (1, _AD_NO_RENEGOTIATION) in [(d[0], d[1]) for d in alerts] else "fatal"
+    print("  a TLS 1.2 client's renegotiation is refused: the server's no_renegotiation"
+          " alert (%s), and no second ServerHello" % level)
+
+    phase("renegotiate: the server ends that connection")
+    if not any(len(d) == 2 and d[0] == 2 for ct, d in c.sent if ct == _RT_ALERT):
+        fail("this client sent no fatal alert after the refusal: %r" % c.sent[-2:])
+    t0 = time.monotonic()
+    c.sock.settimeout(10)
+    try:
+        while c.sock.recv(4096):
+            pass
+    except ConnectionResetError:
+        pass
+    except socket.timeout:
+        fail("the server kept the connection 10 s after the client's fatal alert")
+    took = time.monotonic() - t0
+    c.close()
+    print("  the server closed it %.0f ms after the client's fatal alert" % (took * 1000))
+
+    phase("renegotiate: the server serves on")
+    s = connect(port, context(cert, tls12=True))
+    status, _, _, _ = get(s, "/health")
+    _ok(status, "/health on a new connection after the refusal")
+    s.close()
+    print("tls_probe: renegotiate passed")
+
+
+def check_keyupdate(port, cert, libssl, file_path, file_sha256):
+    if not file_sha256:
+        fail("TLS_BIG_SHA256 is not set: the file's arm has nothing to compare")
+    lib = _Libssl(libssl)
+    phase("keyupdate: a TLS 1.3 connection")
+    c = _LibsslConn(lib, port, _TLS1_3)
+    status, _, _, _ = get(c, "/health")
+    _ok(status, "/health on TLS 1.3")
+
+    def answered(want_theirs, want_ours, what):
+        theirs = [d for ct, d in c.received
+                  if ct == _RT_HANDSHAKE and d[:1] == bytes([_MT_KEY_UPDATE])]
+        ours = c.count(c.sent, _RT_HANDSHAKE, _MT_KEY_UPDATE)
+        if ours != want_ours:
+            fail("this client sent %d KeyUpdates, not %d" % (ours, want_ours))
+        if len(theirs) != want_theirs:
+            fail("%s: the server sent %d KeyUpdates before its response, want %d"
+                 % (what, len(theirs), want_theirs))
+        if any(d[4:5] != b"\x00" for d in theirs):
+            fail("a KeyUpdate of the server's asks for one back: %r" % theirs)
+
+    phase("keyupdate: three, each asking for one back")
+    for i in range(3):
+        c.key_update(_KEY_UPDATE_REQUESTED)
+        status, _, _, _ = get(c, "/health")
+        _ok(status, "/health behind a KeyUpdate")
+        answered(i + 1, i + 1, "KeyUpdate %d" % (i + 1))
+
+    phase("keyupdate: one not asking")
+    c.key_update(_KEY_UPDATE_NOT_REQUESTED)
+    status, _, _, _ = get(c, "/health")
+    _ok(status, "/health behind a KeyUpdate not asking for one back")
+    answered(3, 4, "a KeyUpdate not asking for one back")
+
+    phase("keyupdate: two pipelined requests behind one")
+    c.key_update(_KEY_UPDATE_REQUESTED)
+    c.sendall(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n" * 2)
+    left = b""
+    for n in (1, 2):
+        status, _, _, left = read_response(_Prefixed(c, left))
+        _ok(status, "pipelined request %d behind a KeyUpdate" % n)
+    answered(4, 5, "two pipelined requests")
+
+    phase("keyupdate: a file written in chunks")
+    c.key_update(_KEY_UPDATE_REQUESTED)
+    status, _, body, _ = get(c, file_path)
+    _ok(status, "%s behind a KeyUpdate" % file_path)
+    if hashlib.sha256(body).hexdigest() != file_sha256:
+        fail("%s behind a KeyUpdate arrived as %d bytes of another file" % (file_path, len(body)))
+    answered(5, 6, "a file")
+    c.close()
+    print("tls_probe: keyupdate passed: 5 KeyUpdates asking for one back each answered before"
+          " the response, one not asking not answered, over one TLS 1.3 connection")
+
+
 def main(argv):
     if len(argv) < 4:
         sys.exit(__doc__)
@@ -743,6 +1071,10 @@ def main(argv):
         check_randoms(port, cert, int(argv[4]))
     elif cmd == "host":
         check_host(port, cert)
+    elif cmd == "renegotiate" and len(argv) == 5:
+        check_renegotiate(port, cert, argv[4])
+    elif cmd == "keyupdate" and len(argv) == 6:
+        check_keyupdate(port, cert, argv[4], argv[5], os.environ.get("TLS_BIG_SHA256", ""))
     else:
         sys.exit(__doc__)
 

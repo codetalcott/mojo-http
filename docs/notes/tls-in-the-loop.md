@@ -278,9 +278,8 @@ OpenSSL's. OpenSSL's default TLS 1.2 list offers CBC suites, and leaves
 the client's order, which `testssl.sh` 3.2.5 reported as its only LOW
 findings against the spike (grade A+ with a certificate from a local CA;
 SSLv2, SSLv3, TLS 1.0 and 1.1 not offered; Heartbleed, ROBOT and client
-renegotiation clean). The list and the order clear both. The context
-sets `SSL_OP_NO_RENEGOTIATION`, which no gate checks. The system's OpenSSL
-configuration applies first (`OPENSSL_CONF`, or the distribution's
+renegotiation clean). The list and the order clear both. The system's
+OpenSSL configuration applies first (`OPENSSL_CONF`, or the distribution's
 `openssl.cnf`) and the server's floor, list and order then override it:
 `smoke-tls` runs the suites check under a configuration that allows TLS 1.0
 at security level 0, because under OpenSSL 3's defaults the floor removed
@@ -293,6 +292,43 @@ neither of the spike's two LOW findings. What it still lists is not the
 server's TLS: the application's missing security headers and HSTS, and a
 CAA record `localhost` cannot have. That was one run by hand; what holds
 the floor, the list and the order on every pull request is `smoke-tls`.
+
+## Renegotiation and key updates
+
+A TLS 1.2 client may ask to renegotiate, a whole handshake again on a
+connection already open, which costs the server a handshake's work at the
+client's word. The context sets `SSL_OP_NO_RENEGOTIATION`, and the client
+is sent a `no_renegotiation` alert; OpenSSL's client gives up there with a
+fatal alert of its own, and the loop closes the connection (SPEC H12).
+OpenSSL refuses a client's renegotiation without the option, so a gate on
+its defaults could not fail: measured on 2026-12-21 on an M4 with `openssl
+s_server` and `s_client` 3.6.4 and 4.1.0, a client's renegotiation was
+refused by default and accepted under a configuration saying `Options =
+ClientRenegotiation`, and on 4.1.0 refused under that configuration with
+the option set after it, the order the server sets it in. So `smoke-tls`
+asks under that configuration, beside the suites check, and `sabotage-tls`
+drops the option to see the smoke name the second ServerHello. The
+sabotage runs on a Mac; on every runner the client first makes a context
+of its own in the server's libssl under the same configuration, which must
+come out with `SSL_OP_ALLOW_CLIENT_RENEGOTIATION` set, so an OpenSSL that
+ignored the line would fail the arm rather than pass it on its default
+(CI's Linux leg opened OpenSSL 3.5.5 on 2026-12-21). Until then the option
+was set and nothing checked it.
+
+TLS 1.3 has no renegotiation; either side may send a KeyUpdate, and one
+asking for an answer must be answered before the receiver's next
+application data (RFC 9846 §4.7.3). OpenSSL does this inside `SSL_read`
+and `SSL_write`: the KeyUpdate is read in the loop's read, and the answer
+goes out ahead of the next response. It did not go out from the read: a
+KeyUpdate sent alone, with no request behind it, was not answered within
+2 s (OpenSSL 3.6.4), nothing being due. No line of the server's own
+decides any of that, so no sabotage arm breaks it; what `smoke-tls` holds
+is that the loop's reads and writes carry the records, a KeyUpdate in the
+same write of the client's as the request behind it, before two pipelined
+requests, and before an 8 MiB static file written in chunks. Python's
+`ssl` asks for neither a renegotiation nor a key update, so the smoke's
+client is the server's own libssl, which the doctor names, driven through
+`ctypes` over memory BIOs.
 
 ## Refusals
 
