@@ -703,6 +703,14 @@ jobs:
   # it, but the spec checker rightly rejects a cited step carrying an
   # `if:`, so it is the pid1 shape with the OS swapped: job-level runs-on,
   # no step-level conditions on the cited step.
+  #
+  # H13: smoke-tls again, the server opening Homebrew's OpenSSL 4, which
+  # the search path takes on a Mac without openssl@3 and which is what
+  # `brew install openssl` installs. The image carries openssl@3 (the
+  # smoke job's macOS leg opened 3.5.10 there, macos-26-arm64 of
+  # 20261215); openssl@4 is installed rather than assumed, capped as the
+  # libpq install is. It follows smoke-apple-silicon, whose deps build
+  # bin/m0serve.
   apple-silicon:
     runs-on: macos-latest
     timeout-minutes: 30
@@ -715,6 +723,11 @@ jobs:
       - run: uv run poe build-all
       - name: Smoke test Apple Silicon topology, QoS and the native build flavor
         run: uv run poe smoke-apple-silicon
+      - name: Install Homebrew's OpenSSL 4
+        timeout-minutes: 5
+        run: brew install openssl@4
+      - name: Smoke test TLS on Homebrew's OpenSSL 4
+        run: uv run poe smoke-tls-openssl4
       - name: Record the measurements
         if: always()
         uses: ./.github/actions/record-measurements

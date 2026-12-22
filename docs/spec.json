@@ -1762,6 +1762,14 @@
       "evidence": "`Smoke test TLS` (every PR) \u2014 a client driving the server's own libssl through ctypes (Python's `ssl` asks for neither): the renegotiation against a server whose OpenSSL configuration allows a client's (`Options = ClientRenegotiation`, which a context the client makes in the same libssl under it must show, or the arm fails as proving nothing), so the refusal is the server's `SSL_OP_NO_RENEGOTIATION` and not OpenSSL's default, which refuses one too: the alert received, one ServerHello, the connection closed inside 10 s of the client's fatal alert, and a new one served; on one TLS 1.3 connection six KeyUpdates, each in one write with the request behind it, three asking, one not, one before two pipelined requests and one before an 8 MiB static file, every answer counted by the client's message callback before the response it precedes. `sabotage-tls` (pre-release) drops the option and the smoke names the second handshake. The KeyUpdates have no rule of the server's own to break: OpenSSL answers them inside the reads and writes the loop makes, and the arm holds that path for whatever replaces it ([the note](notes/tls-in-the-loop.md))"
     },
     {
+      "id": "H13",
+      "section": "H",
+      "category": "H. TLS",
+      "capability": "OpenSSL 4 serves on macOS. The search path names Homebrew's `openssl@4` after every OpenSSL 3 it names, so a Mac with only OpenSSL 4, what `brew install openssl` installs, opens it, and one with both opens 3, which every other gate runs on; on Linux the search path names libssl 3 alone, and no OpenSSL 4 there has been measured. Every check of `smoke-tls` passes with the server on OpenSSL 4, and a library that cannot be found is refused saying what to install",
+      "status": "verified",
+      "evidence": "`Smoke test TLS on Homebrew's OpenSSL 4` (every PR) \u2014 the apple-silicon job installs `openssl@4` and runs `smoke-tls` whole with `M0_LIBSSL` naming the file the search path names, once the doctor reports an OpenSSL 4 there; `test_tls.mojo:test_the_search_path_takes_openssl_3_before_4` holds that file and the order, and `test_absent_paths_are_each_named` the refusal's install line. `sabotage-tls` (pre-release) drops the entry, puts it ahead of OpenSSL 3, and drops the install line. Measured by hand first on 4.1.0 (2026-12-22, an M4): `test_tls`, `test_tls_tickets`, `smoke-host-tls` and `smoke-tls-gateway` passed too, and the floor, suites, order and renegotiation rules of `sabotage-tls` were each caught"
+    },
+    {
       "id": "I1",
       "section": "I",
       "category": "I. WebSocket and Server-Sent Events",

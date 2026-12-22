@@ -17,8 +17,8 @@ from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
 from m0_server.c.fd import Fd
 from m0_server.c.openssl import (
-    OPENSSL_MIN_VERSION, c_string, check_floor, open_openssl, openssl_library,
-    openssl_path,
+    OPENSSL_MIN_VERSION, c_string, check_floor, default_search_path,
+    open_openssl, openssl_library, openssl_path,
 )
 from m0_server.c.process import getpid
 from m0_server.c.socket import close, recv, send
@@ -79,10 +79,40 @@ def test_absent_paths_are_each_named() raises:
         assert_true("/nonexistent/m0-tls/a/libssl.so.3" in msg, msg)
         assert_true("/nonexistent/m0-tls/b/libssl.so.3" in msg, msg)
         assert_true("M0_LIBSSL" in msg, msg)
+        # What to install, so the search path finds one.
+        comptime if CompilationTarget.is_macos():
+            assert_true("brew install openssl@3" in msg, msg)
+        else:
+            assert_true("the system's OpenSSL 3" in msg, msg)
         # One line: both refusal lists print it behind their own prefix.
         assert_false("\n" in msg, msg)
         return
     raise Error("absent paths opened a library")
+
+
+def test_the_search_path_takes_openssl_3_before_4() raises:
+    """On macOS Homebrew's OpenSSL 4 is searched, at the path
+    `smoke-tls-openssl4` serves from, and only after every OpenSSL 3, which
+    every other gate runs on. On Linux the search path names libssl 3
+    alone: no OpenSSL 4 there has been measured.
+
+    covers: H13
+    """
+    var path = default_search_path()
+    var last_3 = -1
+    var first_4 = -1
+    for i in range(len(path)):
+        if "libssl.3." in path[i] or path[i].endswith("libssl.so.3"):
+            last_3 = i
+        if first_4 < 0 and ("libssl.4." in path[i] or path[i].endswith(".so.4")):
+            first_4 = i
+    assert_true(last_3 >= 0, "the search path names no OpenSSL 3")
+    comptime if CompilationTarget.is_macos():
+        var homebrew_4 = String("/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib")
+        assert_true(homebrew_4 in path, "Homebrew's openssl@4 is not searched")
+        assert_true(first_4 > last_3, "an OpenSSL 4 is searched ahead of an OpenSSL 3")
+    else:
+        assert_equal(first_4, -1, "the Linux search path names an OpenSSL 4")
 
 
 def test_a_library_that_is_not_libssl_is_named() raises:

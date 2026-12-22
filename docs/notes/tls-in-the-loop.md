@@ -241,12 +241,30 @@ entry points, each entry point private behind a method, one handle per
 process published by compare-and-swap and never closed, `RTLD_LOCAL`
 (`m0_server/c/openssl.mojo`). libcrypto's entry points (`ERR_*`, `X509_*`)
 resolve through the libssl handle, whose dependents `dlsym` searches, so
-one library is named: `M0_LIBSSL`, or the search path (Homebrew's
-`openssl@3` on macOS, never a bare name there; the system's `libssl.so.3`
-on Linux). OpenSSL 3.0 is the floor, and an older library is refused
-naming its version (`check_floor`, tested with 1.1.1's number: no runner
-carries a 1.1 libssl to open). Nothing links it, and `smoke-tls` reads
-`bin/m0serve`'s link line to hold that.
+one library is named: `M0_LIBSSL`, or the search path (Homebrew's or
+MacPorts' `openssl@3` on macOS, then Homebrew's `openssl@4`, never a bare
+name there; the system's `libssl.so.3` on Linux). OpenSSL 3.0 is the
+floor, and an older library is refused naming its version (`check_floor`,
+tested with 1.1.1's number: no runner carries a 1.1 libssl to open).
+Nothing links it, and `smoke-tls` reads `bin/m0serve`'s link line to hold
+that.
+
+OpenSSL 4 entered the search path on 2026-12-22 (SPEC H13), once
+`brew install openssl` had come to install `openssl@4` and a Mac with
+only that one was refused. It comes after every OpenSSL 3, so a Mac with
+both opens 3, which every other gate runs on. Before it entered, the
+TLS gates ran against Homebrew's 4.1.0 with `M0_LIBSSL` naming it (an
+M4, macOS 27.2, Mojo 1.3.0, at 8e7e1c7d): all 46 entry points
+resolved, `test_tls` passed 16 of 16 and `test_tls_tickets` 11 of 11,
+`smoke-tls`, `smoke-host-tls` and `smoke-tls-gateway` passed, and the
+floor, suites, order and renegotiation rules of `sabotage-tls` were each
+caught on it. With the floor gone a TLS 1.1 ClientHello drew
+`handshake_failure` there rather than `protocol_version`: 4.1.0 still
+builds TLS 1.0 and 1.1, so the floor arm keeps its bite. The
+apple-silicon job keeps the claim: it installs `openssl@4` and runs
+`smoke-tls` whole against it (`smoke-tls-openssl4`). Not measured:
+OpenSSL 4 on Linux, where the search path does not name it, 4.0.x, and
+throughput.
 
 A Python application's own `ssl` beside it may or may not be a second
 OpenSSL. uv's Python carries its own, built into `_ssl`, and neither it

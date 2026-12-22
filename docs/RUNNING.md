@@ -325,9 +325,11 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
   reports the same with the same exit, and a pair that loads with its
   subject and expiry (SPEC H4). A renewed certificate takes a restart:
   there is no reload, and one certificate per server, so no SNI (D76).
-- OpenSSL 3 is opened at run time, never linked: on Linux the system's
-  `libssl.so.3`, on macOS Homebrew's or MacPorts' `openssl@3`, never
-  Apple's. `M0_LIBSSL` names the file outright (SPEC H3).
+- OpenSSL is opened at run time, never linked: on Linux the system's
+  `libssl.so.3`; on macOS Homebrew's or MacPorts' `openssl@3`, then
+  Homebrew's `openssl@4`, which `brew install openssl` installs, and
+  never Apple's. `M0_LIBSSL` names the file outright (SPEC H3, H13).
+  OpenSSL 4 is tested on macOS only.
 - TLS 1.2's suites are ECDHE with AES-GCM or ChaCha20-Poly1305, the
   server's order first; TLS 1.1 and older are refused (SPEC H7). No ALPN:
   a client offering `h2` is served HTTP/1.1.

@@ -33,6 +33,13 @@ default is listed under **Behaviour changes**
   1.3 KeyUpdates on one connection, before a request, before pipelined
   requests and before a static file, and counts each answered before the
   next response, as RFC 9846 requires.
+- **m0serve and the Mojo host open Homebrew's OpenSSL 4 on macOS** (SPEC
+  H13). `brew install openssl` now installs `openssl@4`, and a Mac with
+  only that one was refused with 78. The search path names it after every
+  OpenSSL 3, so a Mac with both still opens 3, and `smoke-tls` runs whole
+  against it on every pull request. A library that cannot be found is
+  refused saying what to install. On Linux the search path still names
+  libssl 3 alone; OpenSSL 4 there has not been tested.
 
 ## [1.20.0] — 2026-12-18
 
