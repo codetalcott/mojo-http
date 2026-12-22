@@ -829,6 +829,36 @@ python3 scripts/emit.py --covers H11 --task smoke-tls
 python3 scripts/emit.py --covers H12 --task smoke-tls
 """
 
+# SPEC H13: smoke-tls whole, against Homebrew's OpenSSL 4. The search path
+# takes openssl@3 when both are installed, as on the runner, so M0_LIBSSL
+# names the openssl@4 file the search path names after it (test_tls.mojo
+# holds that path and the order), and the doctor must report an OpenSSL 4
+# there before the run counts. Runs from test.yml's apple-silicon job
+# (job-level runs-on: macos-latest), which installs openssl@4 and has built
+# bin/m0serve: the spec checker rejects a cited step carrying an `if:`, so
+# the platform condition lives on the job.
+[tool.poe.tasks.smoke-tls-openssl4]
+help = "macOS: smoke-tls whole, the server opening Homebrew's OpenSSL 4"
+shell = """
+. scripts/smoke/lib.sh
+[ "$(uname)" = Darwin ] || { echo "smoke-tls-openssl4: Homebrew's openssl@4 is a macOS fact and this is $(uname); run it from the apple-silicon job"; exit 1; }
+lib=/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib
+[ -f "$lib" ] || fail "no $lib: brew install openssl@4"
+python3 scripts/tls_cert.py valid "$SMOKE_DIR/tls" > /dev/null || fail 'could not make a certificate'
+M0_LIBSSL=$lib bin/m0serve --doctor bareapp.wsgi:application --app-dir apps/wsgi_bare \
+  --tls-cert "$SMOKE_DIR/tls/cert.pem" --tls-key "$SMOKE_DIR/tls/key.pem" > "$SMOKE_DIR/doctor.json" \
+  || fail "the doctor refused $lib"
+fact=$(python3 -c "import json,sys; print(json.load(open(sys.argv[1]))['tls']['certificate'])" \
+  "$SMOKE_DIR/doctor.json") || fail 'the doctor reported no certificate'
+echo "smoke-tls-openssl4: $fact"
+case "$fact" in
+  *"(OpenSSL 4."*" at $lib)") ;;
+  *) fail "the doctor did not report an OpenSSL 4 at $lib" ;;
+esac
+M0_LIBSSL=$lib uv run --no-sync poe smoke-tls || fail 'smoke-tls failed on OpenSSL 4'
+python3 scripts/emit.py --covers H13 --task smoke-tls-openssl4
+"""
+
 
 # `Expect: 100-continue` (RFC 9110 §10.1.1). A11 was `implemented` with the
 # sheet's own note that nothing exercised it; gating it found two defects --

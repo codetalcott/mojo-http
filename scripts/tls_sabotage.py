@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Break each rule behind SPEC H1-H8 and H10-H12, and insist the gate citing it fails.
+"""Break each rule behind SPEC H1-H8 and H10-H13, and insist the gate citing it fails.
 
 TLS fails quietly in both directions: a server that skips close_notify,
 loses resumption across workers or tells an application `http` still
@@ -216,6 +216,24 @@ RULES = [
          "    if have < OPENSSL_MIN_VERSION:\n        raise Error(",
          "    if have < 0:\n        raise Error(",
          gate=UNIT, expect="test_an_openssl_below_the_floor_is_refused_by_name"),
+    # H13: Homebrew's OpenSSL 4 is searched on macOS, after every OpenSSL 3.
+    rule("Homebrew's OpenSSL 4 searched", OPENSSL,
+         '        out.append("/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib")\n',
+         "",
+         gate=UNIT, only_on="Darwin",
+         expect="test_the_search_path_takes_openssl_3_before_4"),
+    rule("OpenSSL 3 searched ahead of 4", OPENSSL,
+         '        out.append("/opt/local/lib/libssl.3.dylib")\n'
+         '        out.append("/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib")\n',
+         '        out.append("/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib")\n'
+         '        out.append("/opt/local/lib/libssl.3.dylib")\n',
+         gate=UNIT, only_on="Darwin",
+         expect="test_the_search_path_takes_openssl_3_before_4"),
+    # H13: an absent library's refusal says what to install.
+    rule("the refusal says what to install", OPENSSL,
+         '"OpenSSL could not be opened. Install " + _install_hint()\n',
+         '"OpenSSL could not be opened. Install one"\n',
+         gate=UNIT, expect="test_absent_paths_are_each_named"),
     # H1: the lingering close after a 413 sends close_notify first.
     rule("close_notify ahead of the linger's half-close", REQUEST,
          "        st.tls.close_notify(slot)\n",

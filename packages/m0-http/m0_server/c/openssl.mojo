@@ -1,4 +1,4 @@
-"""OpenSSL 3, opened at run time: the library the server's TLS calls
+"""OpenSSL, opened at run time: the library the server's TLS calls
 (SPEC H1; docs/notes/tls-in-the-loop.md).
 
 libssl is never linked. `openssl_library` opens it on first use under the
@@ -236,15 +236,20 @@ def default_search_path() -> List[String]:
     """Where to look for libssl when `M0_LIBSSL` does not say.
 
     On Linux the bare name first, which the loader resolves from its cache,
-    then the distributions' directories. On macOS only the package
-    managers' OpenSSL 3: a bare name could reach Apple's, which kills the
-    process that loads it.
+    then the distributions' directories: OpenSSL 3 alone, since no OpenSSL
+    4 there has been measured. On macOS only the package managers' paths:
+    a bare name could reach Apple's, which kills the process that loads it.
+    Their OpenSSL 3 first, which every gate runs on, then Homebrew's
+    `openssl@4`, what `brew install openssl` installs, so a Mac with only
+    that one serves (SPEC H13; `smoke-tls-openssl4` runs it).
     """
     var out = List[String]()
     comptime if CompilationTarget.is_macos():
         out.append("/opt/homebrew/opt/openssl@3/lib/libssl.3.dylib")
         out.append("/usr/local/opt/openssl@3/lib/libssl.3.dylib")
         out.append("/opt/local/lib/libssl.3.dylib")
+        out.append("/opt/homebrew/opt/openssl@4/lib/libssl.4.dylib")
+        out.append("/usr/local/opt/openssl@4/lib/libssl.4.dylib")
     else:
         out.append("libssl.so.3")
         out.append("/usr/lib/x86_64-linux-gnu/libssl.so.3")
@@ -743,9 +748,17 @@ def open_openssl(candidates: List[String]) raises -> OpenSslLibrary:
     for i in range(len(tried)):
         names += (", " if i else "") + tried[i]
     raise Error(
-        "OpenSSL 3 could not be opened. Set M0_LIBSSL to its libssl, or install"
-        " one where it can be found. Tried: " + names
+        "OpenSSL could not be opened. Install " + _install_hint()
+        + ", or set M0_LIBSSL to its libssl. Tried: " + names
     )
+
+
+def _install_hint() -> String:
+    """What to install so the search path finds a libssl, for the refusal."""
+    comptime if CompilationTarget.is_macos():
+        return "Homebrew's (brew install openssl@3)"
+    else:
+        return "the system's OpenSSL 3 (libssl.so.3)"
 
 
 def check_floor(have: Int, text: String, path: String) raises:

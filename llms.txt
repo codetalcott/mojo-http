@@ -79,8 +79,9 @@ a proxy.
 - `--static PREFIX=DIR` serves files from the server with sendfile, ETags
   and byte ranges; a miss falls through to the application.
 - `--tls-cert FILE --tls-key FILE` (`M0_TLS_CERT`, `M0_TLS_KEY`) serves
-  TLS 1.2 and 1.3 on the port, through an OpenSSL 3 opened at run time
-  (`M0_LIBSSL` names its libssl; on macOS, Homebrew's `openssl@3`). An
+  TLS 1.2 and 1.3 on the port, through an OpenSSL opened at run time
+  (`M0_LIBSSL` names its libssl; on Linux the system's libssl 3; on
+  macOS Homebrew's `openssl@3`, or its `openssl@4` without one). An
   expired or unreadable certificate, a key that is not its own, or one
   encrypted with a passphrase, exits 78 naming it. Applications see
   `https` (`wss`), sessions resume on every worker (under

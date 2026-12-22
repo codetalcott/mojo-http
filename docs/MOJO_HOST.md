@@ -192,7 +192,7 @@ bin/server --tls-cert fullchain.pem --tls-key privkey.pem
 Every connection is then TLS 1.2 or 1.3, on the port that would otherwise
 be plain HTTP, and the application changes nothing. It is m0serve's TLS,
 and [Running m0serve](RUNNING.md#tls) has what a client is offered, where
-OpenSSL 3 is looked for, and what it costs. On the host:
+OpenSSL is looked for, and what it costs. On the host:
 
 - One context is loaded before the bind and shared by every loop, so a
   session resumes on any worker and any thread (SPEC H10).
