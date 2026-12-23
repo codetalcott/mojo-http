@@ -345,8 +345,23 @@ OpenSSL's queue by hand, which holds the words on any library.
 certificate from a local CA): grade A+, nothing HIGH or CRITICAL, and
 neither of the spike's two LOW findings. What it still lists is not the
 server's TLS: the application's missing security headers and HSTS, and a
-CAA record `localhost` cannot have. That was one run by hand; what holds
-the floor, the list and the order on every pull request is `smoke-tls`.
+CAA record `localhost` cannot have. Since 2026-12-23 it is a pre-release
+gate, `poe testssl` (SPEC H14), against a self-signed certificate, which
+adds one HIGH that is the certificate's: it names no CRL or OCSP. What
+holds the floor, the list and the order on every pull request is
+`smoke-tls`.
+
+A protocol suite was tried once beside it, on 2026-12-23: 140 of
+tlsfuzzer's scripts (`51aad6e9`) against `bin/m0serve` at `f807d00a` and,
+with the same suites and options, OpenSSL's own `s_server`, both on
+OpenSSL 3.6.4 on an M4. The server answered every script and none stopped
+it. In 41 the script's first plain handshake needs something the server
+refuses, mostly RSA or DHE key exchange or CBC, so they say nothing here.
+One difference was the loop's: after a fatal alert it closes at once, so a
+client still sending gets a reset where `s_server` ends with a FIN. The
+alert stayed readable in every case tried, and waiting for such a client
+would hold its slot, so the close stands. It is not a gate: most of what
+it checks is OpenSSL's.
 
 ## Renegotiation and key updates
 

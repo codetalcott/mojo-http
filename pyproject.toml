@@ -7611,6 +7611,14 @@ fi
 exit $rc
 """
 
+[tool.poe.tasks.testssl]
+help = "PRE-RELEASE: testssl.sh vs m0serve's TLS port, against the pinned baseline (not in CI)"
+deps = ["build-serve"]
+shell = """
+python3 scripts/testssl_runner.py --selftest || exit 1
+python3 scripts/testssl_runner.py
+"""
+
 [tool.poe.tasks.stress-asgi]
 help = "Pre-release: N streamed + WebSocket rounds under CPU load, in both loop modes (not in CI)"
 deps = ["build-serve"]

@@ -42,6 +42,10 @@ default is listed under **Behaviour changes**
   1.3 KeyUpdates on one connection, before a request, before pipelined
   requests and before a static file, and counts each answered before the
   next response, as RFC 9846 requires.
+- **testssl.sh is a pre-release gate** (SPEC H14). `poe testssl` scans
+  m0serve's TLS port with the pinned release and compares every finding
+  with a baseline, both ways: grade A+, and nothing rated above INFO that
+  is the server's. Nothing the server does changes.
 - **m0serve and the Mojo host open Homebrew's OpenSSL 4 on macOS** (SPEC
   H13). `brew install openssl` now installs `openssl@4`, and a Mac with
   only that one was refused with 78. The search path names it after every
