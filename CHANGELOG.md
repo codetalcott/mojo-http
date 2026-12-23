@@ -26,7 +26,10 @@ default is listed under **Behaviour changes**
   fix about PEM files and passphrases. m0serve, its `--doctor` and the
   Mojo host now name the level in force and the smallest RSA and EC keys
   it takes (at level 2, OpenSSL's usual default, 2048 and 224 bits), and
-  say the level comes from OpenSSL's configuration. Still 78.
+  say the level comes from OpenSSL's configuration. Still 78. A CA's key
+  too small in the chain, and a signature on a digest too weak (SHA-1, on
+  an OpenSSL that still asks: 3.5.8, 3.6.4 and 4.0.2 stopped), are named
+  the same way, saying whether the certificate or a CA's is at fault.
 
 ### Added
 

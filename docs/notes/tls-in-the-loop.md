@@ -322,10 +322,23 @@ wants, and the refusal's fix spoke of PEM files and passphrases. Since
 keys it takes, from `SSL_CTX_set_security_level(3)`, the same in 3.6 and
 4.1: `has a key too small for this OpenSSL's security level 2, which
 needs at least 2048 bits for an RSA key or 224 for an EC key`, and
-level 3 under a configuration that sets it. A key too small in a CA
-certificate of the chain (`ca key too small`) or a digest too weak in
-one's signature (`ca md too weak`) still reaches the operator in
-OpenSSL's words: neither was tried.
+level 3 under a configuration that sets it.
+
+Since 2026-12-23 the other two refusals of the level are named as well. A
+CA certificate's key too small (`ca key too small`) is said to be the
+CA's, with the same sizes. A digest too weak in a signature (`ca md too
+weak`, which OpenSSL raises for the server's own certificate too) is said
+to be the certificate's or a CA's, by whether the context already held a
+certificate when the load failed, with the weakest digest the level takes:
+SHA-224 at levels 1 and 2, then SHA-256, SHA-384 and SHA-512, each
+measured against an OpenSSL 3.6.3 built from source, on an M4. The man
+page says level 1 forbids SHA-1 signatures, but not every OpenSSL asks:
+the check is in the source of every 3.0 and 3.4 release looked at (3.0.22
+and 3.4.8 the last), and gone from 3.5.8, 3.6.4, 4.0.2 and 4.1.0, where a
+SHA-1 chain loads (measured on 3.6.4 and 4.1.0) and is the client's to
+refuse. The server does not make up the difference. So the unit test
+insists on the refusal below 3.5 only, and another puts the error in
+OpenSSL's queue by hand, which holds the words on any library.
 
 `testssl.sh` 3.2.5 was run against the lifted server on 2026-12-15
 (`bin/m0serve` at `20f344c0`, two workers, OpenSSL 3.6.4, an M4, a
@@ -379,8 +392,8 @@ fork, by `m0_wsgi.checks`' one list, so `--doctor` reports the same with
 the same exit (SPEC H4). One half of the pair is a usage error. An
 expired certificate, one not yet valid, an unreadable file, a key that is
 not the certificate's (OpenSSL finds that as it loads the key), a key
-encrypted with a passphrase, a key too small for the security level
-(above), and an OpenSSL that cannot be opened are each 78, naming the
+encrypted with a passphrase, a key too small for the security level or a
+digest too weak for it (above), and an OpenSSL that cannot be opened are each 78, naming the
 file, the date, the key sizes the level needs or the paths tried. The spike loaded
 its context in each worker after the fork: an unreadable key printed the
 banner, forked, and exited 78, while `--doctor` exited 0 for the same

@@ -17,8 +17,9 @@ from std.testing import TestSuite, assert_equal, assert_false, assert_true
 
 from m0_server.c.fd import Fd
 from m0_server.c.openssl import (
-    OPENSSL_MIN_VERSION, c_string, check_floor, default_search_path,
-    open_openssl, openssl_library, openssl_path, security_level_needs,
+    ERR_LIB_SSL, OPENSSL_MIN_VERSION, SSL_R_CA_MD_TOO_WEAK, _checked, c_string,
+    check_floor, default_search_path, open_openssl, openssl_library, openssl_path,
+    security_level_needs, security_level_needs_digest,
 )
 from m0_server.c.process import getpid
 from m0_server.c.socket import close, recv, send
@@ -260,6 +261,106 @@ def test_each_security_level_names_the_key_it_needs() raises:
     assert_true("7680 bits" in security_level_needs(4) and " 384 " in security_level_needs(4))
     assert_true("15360 bits" in security_level_needs(5) and " 512 " in security_level_needs(5))
     assert_equal(security_level_needs(6), "6")
+
+
+def test_a_ca_key_too_small_in_the_chain_is_refused_naming_it() raises:
+    """A chain whose CA certificate is on a key too small for the security
+    level says it is the CA's and not the server's own, with the sizes.
+
+    covers: H4
+    """
+    var dir = _certs("small-ca")
+    var tls = load_tls(dir + "/cert.pem", dir + "/key.pem", True)
+    assert_false(tls.ok())
+    assert_false(tls.context.on())
+    assert_true(
+        "a CA certificate in the chain " + dir + "/cert.pem has a key too small for"
+        " this OpenSSL's security level " in tls.error,
+        tls.error,
+    )
+    assert_true(", which needs at least " in tls.error, tls.error)
+    assert_true("issued by a CA with a larger key" in tls.error, tls.error)
+    assert_false("\n" in tls.error, tls.error)
+    _drop(dir)
+
+
+def _refused_digest(kind: String, whose: String) raises:
+    """`kind`'s chain, signed with SHA-1, is refused as `whose` digest.
+    Every 3.0 to 3.4 asks (Ubuntu 24.04's 3.0.13 among them); some release
+    of each later series stopped, so there the chain may load instead."""
+    var dir = _certs(kind)
+    var tls = load_tls(dir + "/cert.pem", dir + "/key.pem", True)
+    if openssl_library().version_number() < 0x30500000:
+        assert_false(tls.ok(), "a SHA-1 signature loaded on " + openssl_path())
+    if not tls.ok():
+        assert_true(
+            whose + dir + "/cert.pem is signed with a digest too weak for this"
+            " OpenSSL's security level " in tls.error,
+            tls.error,
+        )
+        assert_true(", which needs at least SHA-" in tls.error, tls.error)
+        assert_false("\n" in tls.error, tls.error)
+    _drop(dir)
+
+
+def test_a_digest_too_weak_is_refused_naming_whose() raises:
+    """A SHA-1 signature on the server's certificate, or on a CA's in its
+    chain, is refused in words that say which, where OpenSSL asks.
+
+    covers: H4
+    """
+    _refused_digest("sha1", "the certificate ")
+    _refused_digest("sha1-ca", "a CA certificate in the chain ")
+
+
+def test_the_digest_refusal_is_named_on_every_openssl() raises:
+    """OpenSSL's `ca md too weak`, put in the queue by hand because a
+    library that stopped asking never raises it, is named as the server's
+    certificate's before one is loaded and as a CA's after, and the queue
+    is left empty.
+
+    covers: H4
+    """
+    var fns = openssl_library()
+    var lib = OwnedDLHandle(openssl_path())
+    var err_new = _checked[def () thin abi("C") -> None](lib, "ERR_new", openssl_path())
+    # Variadic past the format, which is NULL here, so nothing follows it.
+    var err_set = _checked[def (c_int, c_int, Int) thin abi("C") -> None](
+        lib, "ERR_set_error", openssl_path()
+    )
+    var bare = fns._ctx_new(fns._tls_server_method())
+    fns.clear_errors()
+    err_new()
+    err_set(c_int(ERR_LIB_SSL), c_int(SSL_R_CA_MD_TOO_WEAK), 0)
+    var own = fns.chain_refusal(bare, "a.pem")
+    assert_true("the certificate a.pem is signed with a digest too weak for" in own, own)
+    assert_true("OPENSSL_CONF" in own, own)
+    assert_false(fns.errors_pending())
+    fns.free_context(bare)
+
+    var dir = _certs("valid")
+    var loaded = fns.server_context(dir + "/cert.pem", dir + "/key.pem", True)
+    err_new()
+    err_set(c_int(ERR_LIB_SSL), c_int(SSL_R_CA_MD_TOO_WEAK), 0)
+    var ca = fns.chain_refusal(loaded, "a.pem")
+    assert_true("a CA certificate in the chain a.pem is signed with a digest" in ca, ca)
+    assert_false(fns.errors_pending())
+    fns.free_context(loaded)
+    _ = lib
+    _drop(dir)
+
+
+def test_each_security_level_names_the_digest_it_needs() raises:
+    """The weakest digest each level takes in a certificate's signature.
+
+    covers: H4
+    """
+    assert_equal(security_level_needs_digest(1), "1, which needs at least SHA-224")
+    assert_equal(security_level_needs_digest(2), "2, which needs at least SHA-224")
+    assert_equal(security_level_needs_digest(3), "3, which needs at least SHA-256")
+    assert_equal(security_level_needs_digest(4), "4, which needs at least SHA-384")
+    assert_equal(security_level_needs_digest(5), "5, which needs at least SHA-512")
+    assert_equal(security_level_needs_digest(6), "6")
 
 
 def test_a_missing_file_is_refused_naming_it() raises:

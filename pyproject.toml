@@ -4500,10 +4500,10 @@ refuses 0  'a replay depth at the cap'          $SPEC --replay-frames 4096
 # the bind, both ways -- one half of the pair is a usage error (2), and an
 # expired, not yet valid, or missing certificate, a key that is not the
 # certificate's, a key encrypted with a passphrase, a key too small for
-# OpenSSL's security level, and an OpenSSL that cannot be found are each
-# 78 naming what is wrong. A pair that loads serves, by flag or by
+# OpenSSL's security level, the certificate's or its CA's, and an OpenSSL
+# that cannot be found are each 78 naming what is wrong. A pair that loads serves, by flag or by
 # M0_TLS_CERT and M0_TLS_KEY, and the doctor reports what it loaded.
-for kind in valid expired future mismatch encrypted small; do
+for kind in valid expired future mismatch encrypted small small-ca; do
   python3 scripts/tls_cert.py $kind "$SMOKE_DIR/tls-$kind" > /dev/null || fail "could not make a $kind certificate"
 done
 T=$SMOKE_DIR/tls
@@ -4542,6 +4542,11 @@ grep -q "key.pem is encrypted with a passphrase" "$SMOKE_DIR/doctor.log" || fail
 refuses 78 'a key too small for the security level' $SPEC --tls-cert $T-small/cert.pem --tls-key $T-small/key.pem
 grep -q "cert.pem has a key too small for this OpenSSL's security level [1-5], which needs at least" "$SMOKE_DIR/doctor.log" \
   || fail 'the key-size refusal does not name the level and the size it needs'
+# The same key as the CA's, second in the file. A digest too weak has no row
+# here: OpenSSL stopped asking in 3.5.8, 3.6.4 and 4.0.2 (test_tls.mojo).
+refuses 78 "a CA's key too small for the security level" $SPEC --tls-cert $T-small-ca/cert.pem --tls-key $T-small-ca/key.pem
+grep -q "a CA certificate in the chain .*cert.pem has a key too small for this OpenSSL's security level [1-5], which needs at least" "$SMOKE_DIR/doctor.log" \
+  || fail "the CA's key-size refusal does not say whose key, the level and the size it needs"
 refuses 78 'a missing certificate file'         $SPEC --tls-cert $T-valid/absent.pem --tls-key $T-valid/key.pem
 M0_LIBSSL=/nonexistent/m0-smoke/libssl.so.3; export M0_LIBSSL
 refuses 78 'an OpenSSL that cannot be found'    $SPEC --tls-cert $T-valid/cert.pem --tls-key $T-valid/key.pem
