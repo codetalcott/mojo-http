@@ -1770,6 +1770,14 @@
       "evidence": "`Smoke test TLS on Homebrew's OpenSSL 4` (every PR) \u2014 the apple-silicon job installs `openssl@4` and runs `smoke-tls` whole with `M0_LIBSSL` naming the file the search path names, once the doctor reports an OpenSSL 4 there; `test_tls.mojo:test_the_search_path_takes_openssl_3_before_4` holds that file and the order, and `test_absent_paths_are_each_named` the refusal's install line. `sabotage-tls` (pre-release) drops the entry, puts it ahead of OpenSSL 3, and drops the install line. Measured by hand first on 4.1.0 (2026-12-22, an M4): `test_tls`, `test_tls_tickets`, `smoke-host-tls` and `smoke-tls-gateway` passed too, and the floor, suites, order and renegotiation rules of `sabotage-tls` were each caught"
     },
     {
+      "id": "H14",
+      "section": "H",
+      "category": "H. TLS",
+      "capability": "testssl.sh, a scanner written elsewhere, finds nothing against the server's TLS: every finding it rates above INFO is the application's, the throwaway certificate's, `localhost`'s or the client's own, and it answers as pinned for the versions, the suites, the server's order, each known vulnerability it tests, and a grade of A+",
+      "status": "verified",
+      "evidence": "`testssl` (pre-release) \u2014 the pinned release (3.2.5, held to its commit) scans m0serve with two workers, the TLS pair its only TLS setting, on the machine's OpenSSL, and is compared in both directions: a finding outside the accepted list or rated otherwise than there is red, so is an accepted one no longer reported, and so is any of the checks named in `scripts/testssl_runner.py` that did not run or says something else. The comparator's selftest runs first. Broken by hand on 2026-12-23, an M4 with OpenSSL 3.6.4: without the suite list it reported the CBC and RSA suites, and without the server's order only the pinned answer failed, testssl.sh rating that INFO. The settings themselves are held on every pull request by H7 and H12"
+    },
+    {
       "id": "I1",
       "section": "I",
       "category": "I. WebSocket and Server-Sent Events",

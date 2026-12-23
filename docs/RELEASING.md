@@ -82,6 +82,7 @@ The pre-release gates, in the run's order:
 | [Scaffold sabotage](#scaffold-sabotage) | `uv run poe sabotage-scaffold` | docker idle and 9 GiB free for the `image:` rules | each rule of `m0 new` and its templates | N27, N29 |
 | [Outbox-cap sabotage](#outbox-cap-sabotage) | `uv run poe sabotage-outbox-cap` | — | each outbox-cap rule against the I17 probe | I17 |
 | [TLS sabotage](#tls-sabotage) | `uv run poe sabotage-tls` | OpenSSL 3 and its `openssl` command | each TLS rule against the gate its row cites | H1, H3–H8, H11, E31 |
+| [TLS scan](#tls-scan) | `uv run poe testssl` | an OpenSSL 3 `openssl` command; the network on its first run | testssl.sh against m0serve's TLS port and the pinned baseline | H14 |
 | [Parser differential sabotage](#parser-differential-sabotage) | `uv run poe sabotage-differential` | — | each request rule of the fork's parser and loop | B26 |
 | [Pool lost-wake stress](#pool-lost-wake-stress) | `uv run poe stress-pool` | docker idle and the `m0lin` container | the pool's lost-wake reproducers, in three wake modes | E18 |
 | [Autobahn](#autobahn) | `uv run poe autobahn` | docker idle, and a gap after the gate before it | Autobahn\|Testsuite against the pinned baseline | I13 |
@@ -451,6 +452,27 @@ is held by `test_tls_tickets.mojo` for the shared record and its lock, and
 by both smokes for tickets that outlive one epoch and not two. Pre-release because
 each smoke arm rebuilds `bin/m0serve`, and `m0_wsgi.mojoc` first when the
 arm edits m0-wsgi.
+
+### TLS scan
+
+`uv run poe testssl` runs testssl.sh 3.2.5 against `bin/m0serve` with two
+workers and a throwaway certificate (SPEC H14), and takes about a minute
+and a half. Pre-release because it fetches a third party's tool, and what
+it reads of the server's settings is held on every pull request by
+`smoke-tls`. The first run clones the pinned release into `bin/cache/`;
+every run refuses a tree that is not the pinned commit, unmodified. It
+wants an OpenSSL 3 `openssl`: `$OPENSSL`, the one on PATH, or Homebrew's
+`openssl@3`.
+
+A run fails on any finding rated above INFO that `ACCEPTED` in
+`scripts/testssl_runner.py` does not name at that rating, on an accepted
+finding that has gone, and on a check in `REQUIRED` that did not run or
+says something else. Each run's findings, testssl.sh's transcript and the
+server's log are kept under `bin/logs/testssl/`. A new finding is the
+server's until it is shown to be somebody else's: read the transcript
+before adding it to `ACCEPTED`, and give the reason there. Moving the pin
+means reading the new release's output whole, since a renamed check fails
+only if `REQUIRED` names it.
 
 ### Parser differential sabotage
 
