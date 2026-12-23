@@ -303,6 +303,18 @@ OpenSSL configuration applies first (`OPENSSL_CONF`, or the distribution's
 at security level 0, because under OpenSSL 3's defaults the floor removed
 went unnoticed, the default security level refusing TLS 1.1 by itself.
 
+The security level is the configuration's, never the server's, so the
+system's OpenSSL decides the weakest certificate key the server loads.
+Homebrew's 3.6.4 and 4.1.0 default to level 2, which refuses an RSA key
+under 2048 bits or an EC key under 224: on 2026-12-22, on an M4,
+`m0serve --doctor` refused an RSA-1024 pair with 78 (`ee key too
+small`) on both, and loaded it under a configuration saying
+`CipherString = DEFAULT@SECLEVEL=1`. A Linux distribution's build or
+`openssl.cnf` may set another level; none was measured. A level set in
+the context would override the suites check's level 0 and hide a floor
+removed, as the default did, and level 3 turns session tickets off
+(SPEC H5).
+
 `testssl.sh` 3.2.5 was run against the lifted server on 2026-12-15
 (`bin/m0serve` at `20f344c0`, two workers, OpenSSL 3.6.4, an M4, a
 certificate from a local CA): grade A+, nothing HIGH or CRITICAL, and
