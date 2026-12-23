@@ -151,9 +151,31 @@ RULES = [
          "        rsa = 1024\n",
          gate=UNIT, expect="test_each_security_level_names_the_key_it_needs"),
     rule("the key-size refusal through the doctor", OPENSSL,
-         "                    \" OpenSSL's security level \"\n",
-         "                    \" OpenSSL's level \"\n",
+         "                \" OpenSSL's security level \" + security_level_needs(level)\n",
+         "                \" OpenSSL's level \" + security_level_needs(level)\n",
          gate=DOCTOR, expect="the key-size refusal does not name the level"),
+    rule("a CA's key too small named", OPENSSL,
+         "self.first_error_is(ERR_LIB_SSL, SSL_R_CA_KEY_TOO_SMALL)",
+         "False",
+         gate=UNIT, expect="test_a_ca_key_too_small_in_the_chain_is_refused_naming_it"),
+    rule("the CA's key-size refusal through the doctor", OPENSSL,
+         "                \" this OpenSSL's security level \" + security_level_needs(level)\n",
+         "                \" this OpenSSL's level \" + security_level_needs(level)\n",
+         gate=DOCTOR, expect="the CA's key-size refusal does not say whose key"),
+    # The test that puts the error in the queue itself: the library here may
+    # be one that never raises it.
+    rule("a digest too weak named", OPENSSL,
+         "self.first_error_is(ERR_LIB_SSL, SSL_R_CA_MD_TOO_WEAK)",
+         "False",
+         gate=UNIT, expect="test_the_digest_refusal_is_named_on_every_openssl"),
+    rule("whose digest is too weak", OPENSSL,
+         "            if self._ctx_get_cert(ctx) != 0:\n",
+         "            if False:\n",
+         gate=UNIT, expect="test_the_digest_refusal_is_named_on_every_openssl"),
+    rule("the security level's digests", OPENSSL,
+         "        digest = \"SHA-256\"\n",
+         "        digest = \"SHA-224\"\n",
+         gate=UNIT, expect="test_each_security_level_names_the_digest_it_needs"),
     # OpenSSL's own answer to the passphrase, which waits at a terminal: the
     # doctor's arm that runs the server on one, not the unit test, which
     # runs on none in CI and would wait on one here.

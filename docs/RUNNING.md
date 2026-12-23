@@ -320,7 +320,8 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
 - The pair is read once, before the bind and the fork. One half alone is
   a usage error (2). A file that cannot be read, a key that is not the
   certificate's, a key encrypted with a passphrase, a key too small for
-  OpenSSL's security level, and a certificate that has expired or is not
+  OpenSSL's security level (the certificate's or a CA's in its chain), and
+  a certificate that has expired or is not
   valid yet are each refused with 78, naming the file, the date or the
   key size the level needs, and `--doctor`
   reports the same with the same exit, and a pair that loads with its

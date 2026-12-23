@@ -84,7 +84,7 @@ a proxy.
   macOS Homebrew's `openssl@3`, or its `openssl@4` without one). An
   expired or unreadable certificate, a key that is not its own, one
   encrypted with a passphrase, or one too small for OpenSSL's security
-  level, exits 78 naming it. Applications see
+  level (its CA's too), exits 78 naming it. Applications see
   `https` (`wss`), sessions resume on every worker (under
   `--spawn-workers`, only on the one that issued the ticket),
   and a plain `http://` request is answered `400`. One certificate,

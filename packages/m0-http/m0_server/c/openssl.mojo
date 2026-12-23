@@ -67,6 +67,12 @@ comptime X509_R_KEY_VALUES_MISMATCH = 116
 comptime SSL_R_EE_KEY_TOO_SMALL = 399
 """`sslerr.h` (3.x and 4.x): the certificate's key is too small for the
 context's security level."""
+comptime SSL_R_CA_KEY_TOO_SMALL = 397
+"""The same of a certificate after the first in the chain file."""
+comptime SSL_R_CA_MD_TOO_WEAK = 398
+"""The digest in a certificate's signature, the server's own or one after
+it, is too weak for the level. A self-signed one is not asked. OpenSSL
+3.5.8, 3.6.4, 4.0.2 and 4.1.0 dropped the check and load the chain."""
 comptime _ERR_REASON_MASK = 0x7FFFFF
 """`ERR_GET_REASON`'s mask for a library error (`err.h`)."""
 comptime _ERR_LIB_OFFSET = 23
@@ -317,6 +323,26 @@ def security_level_needs(level: Int) -> String:
         String(level) + ", which needs at least " + String(rsa)
         + " bits for an RSA key or " + String(ec) + " for an EC key"
     )
+
+
+def security_level_needs_digest(level: Int) -> String:
+    """OpenSSL's security `level` and the weakest digest it takes in a
+    certificate's signature, for the refusal of one weaker: `2, which needs
+    at least SHA-224`. A digest is worth half its length in bits against
+    the level's 80, 112, 128, 192 or 256, and SHA-1, worth 63 since 3.0,
+    passes none; a level past 5 is named alone."""
+    var digest: String
+    if level == 1 or level == 2:
+        digest = "SHA-224"
+    elif level == 3:
+        digest = "SHA-256"
+    elif level == 4:
+        digest = "SHA-384"
+    elif level == 5:
+        digest = "SHA-512"
+    else:
+        return String(level)
+    return String(level) + ", which needs at least " + digest
 
 
 struct OpenSslFns(ImplicitlyCopyable, Movable):
@@ -570,19 +596,7 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         var ok = self._ctx_use_chain(ctx, Int(cert_c.unsafe_ptr()))
         _ = cert_c
         if ok != 1:
-            # The context never sets a security level, so the one in force is
-            # OpenSSL's configuration's, and OpenSSL's own words for this
-            # (`ee key too small`) name neither the level nor what it needs.
-            if self.first_error_is(ERR_LIB_SSL, SSL_R_EE_KEY_TOO_SMALL):
-                self.clear_errors()
-                raise Error(
-                    "the certificate " + cert + " has a key too small for this"
-                    " OpenSSL's security level "
-                    + security_level_needs(Int(self._ctx_security_level(ctx)))
-                    + ": reissue it with a larger key (the level is set by OpenSSL's"
-                    " configuration, OPENSSL_CONF or its openssl.cnf)"
-                )
-            raise Error("cannot load the certificate " + cert + ": " + self.errors())
+            raise Error(self.chain_refusal(ctx, cert))
         var key_c = c_string(key)
         ok = self._ctx_use_key(ctx, Int(key_c.unsafe_ptr()), c_int(_SSL_FILETYPE_PEM))
         _ = key_c
@@ -623,6 +637,50 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
                 "the certificate " + cert + " is not valid until "
                 + self._time_text(self._not_before(x509))
             )
+
+    def chain_refusal(self, ctx: Int, cert: String) -> String:
+        """Why `ctx` did not load the chain file `cert`, from the error
+        queue, which is left empty.
+
+        The context never sets a security level, so the one in force is
+        OpenSSL's configuration's, and OpenSSL's own words for what it
+        refuses (`ee key too small`, `ca key too small`, `ca md too weak`)
+        name neither the level nor what it needs. Apart from `_load` so a
+        test can hand it the digest's error, which newer libraries never
+        raise.
+        """
+        var level = Int(self._ctx_security_level(ctx))
+        var what: String
+        if self.first_error_is(ERR_LIB_SSL, SSL_R_EE_KEY_TOO_SMALL):
+            what = (
+                "the certificate " + cert + " has a key too small for this"
+                " OpenSSL's security level " + security_level_needs(level)
+                + ": reissue it with a larger key"
+            )
+        elif self.first_error_is(ERR_LIB_SSL, SSL_R_CA_KEY_TOO_SMALL):
+            what = (
+                "a CA certificate in the chain " + cert + " has a key too small for"
+                " this OpenSSL's security level " + security_level_needs(level)
+                + ": have the certificate issued by a CA with a larger key"
+            )
+        elif self.first_error_is(ERR_LIB_SSL, SSL_R_CA_MD_TOO_WEAK):
+            # The server's certificate is in the context before the chain's
+            # are read, so one there means the refused one came after it.
+            var whose = String("the certificate ")
+            if self._ctx_get_cert(ctx) != 0:
+                whose = String("a CA certificate in the chain ")
+            what = (
+                whose + cert + " is signed with a digest too weak for this OpenSSL's"
+                " security level " + security_level_needs_digest(level)
+                + ": have it reissued with a stronger one"
+            )
+        else:
+            return "cannot load the certificate " + cert + ": " + self.errors()
+        self.clear_errors()
+        return (
+            what + " (the level is set by OpenSSL's configuration, OPENSSL_CONF or"
+            " its openssl.cnf)"
+        )
 
     def free_context(self, ctx: Int):
         self._ctx_free(ctx)
