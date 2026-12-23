@@ -18,7 +18,7 @@ from std.testing import TestSuite, assert_equal, assert_false, assert_true
 from m0_server.c.fd import Fd
 from m0_server.c.openssl import (
     OPENSSL_MIN_VERSION, c_string, check_floor, default_search_path,
-    open_openssl, openssl_library, openssl_path,
+    open_openssl, openssl_library, openssl_path, security_level_needs,
 )
 from m0_server.c.process import getpid
 from m0_server.c.socket import close, recv, send
@@ -220,6 +220,46 @@ def test_an_encrypted_key_is_refused_without_asking_for_its_passphrase() raises:
     # One line: both refusal lists print it behind their own prefix.
     assert_false("\n" in tls.error, tls.error)
     _drop(dir)
+
+
+def test_a_key_too_small_for_the_security_level_is_refused_naming_it() raises:
+    """A certificate on a key smaller than OpenSSL's security level allows
+    is refused naming the level and the key sizes it needs, not with
+    OpenSSL's `ee key too small` alone. The level is the configuration's,
+    and a 512-bit RSA key is too small for every level above 0.
+
+    covers: H4
+    """
+    var dir = _certs("small")
+    var tls = load_tls(dir + "/cert.pem", dir + "/key.pem", True)
+    assert_false(tls.ok())
+    assert_false(tls.context.on())
+    assert_true(
+        "the certificate " + dir + "/cert.pem has a key too small for this OpenSSL's"
+        " security level " in tls.error,
+        tls.error,
+    )
+    assert_true(", which needs at least " in tls.error, tls.error)
+    assert_true("reissue it with a larger key" in tls.error, tls.error)
+    assert_false("\n" in tls.error, tls.error)
+    _drop(dir)
+
+
+def test_each_security_level_names_the_key_it_needs() raises:
+    """The sizes the key-size refusal quotes are OpenSSL's for each level
+    (`SSL_CTX_set_security_level(3)`), and a level past them is named alone.
+
+    covers: H4
+    """
+    assert_equal(
+        security_level_needs(2),
+        "2, which needs at least 2048 bits for an RSA key or 224 for an EC key",
+    )
+    assert_true("1024 bits" in security_level_needs(1) and " 160 " in security_level_needs(1))
+    assert_true("3072 bits" in security_level_needs(3) and " 256 " in security_level_needs(3))
+    assert_true("7680 bits" in security_level_needs(4) and " 384 " in security_level_needs(4))
+    assert_true("15360 bits" in security_level_needs(5) and " 512 " in security_level_needs(5))
+    assert_equal(security_level_needs(6), "6")
 
 
 def test_a_missing_file_is_refused_naming_it() raises:

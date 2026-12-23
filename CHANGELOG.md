@@ -21,6 +21,12 @@ default is listed under **Behaviour changes**
   and stayed there when started from a terminal; with none they refused it
   as an unreadable key. Each now exits 78 saying the key is encrypted and
   how to write it decrypted. No passphrase is taken.
+- **A certificate key too small for OpenSSL's security level is refused
+  saying so.** The refusal was OpenSSL's `ee key too small`, beside a
+  fix about PEM files and passphrases. m0serve, its `--doctor` and the
+  Mojo host now name the level in force and the smallest RSA and EC keys
+  it takes (at level 2, OpenSSL's usual default, 2048 and 224 bits), and
+  say the level comes from OpenSSL's configuration. Still 78.
 
 ### Added
 

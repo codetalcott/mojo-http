@@ -11,6 +11,8 @@ writes DIR/cert.pem and DIR/key.pem and prints DIR. KIND is one of:
   mismatch  a valid certificate beside a key that is not its own
   encrypted a valid certificate beside its own key, encrypted with the
             passphrase `m0-test` (the refusal that must not ask for it)
+  small     valid, but on a 512-bit RSA key, which every OpenSSL security
+            level above 0 refuses (the key-size refusal's arm)
 
 Uses the `openssl` command on PATH (`$OPENSSL` names another): OpenSSL 3
 and 4 and macOS's LibreSSL all make these. The dated kinds go through
@@ -67,8 +69,9 @@ def _openssl(d: Path, *args: str) -> None:
 def make(kind: str, d: Path) -> None:
     d.mkdir(parents=True, exist_ok=True)
     (d / "m0-cert.cnf").write_text(CONFIG)
-    if kind in ("valid", "mismatch", "encrypted"):
-        _openssl(d, "req", "-x509", "-newkey", "rsa:2048", "-nodes",
+    if kind in ("valid", "mismatch", "encrypted", "small"):
+        bits = "512" if kind == "small" else "2048"
+        _openssl(d, "req", "-x509", "-newkey", "rsa:" + bits, "-nodes",
                  "-config", "m0-cert.cnf", "-extensions", "ext", "-days", "2",
                  "-keyout", "key.pem", "-out", "cert.pem")
         if kind == "mismatch":
@@ -89,13 +92,13 @@ def make(kind: str, d: Path) -> None:
                  "-keyfile", "key.pem", "-in", "req.pem", "-out", "cert.pem",
                  "-startdate", start, "-enddate", end)
     else:
-        sys.exit(f"tls_cert: unknown kind {kind!r}: valid, expired, future, mismatch"
-                 " or encrypted")
+        sys.exit(f"tls_cert: unknown kind {kind!r}: valid, expired, future, mismatch,"
+                 " encrypted or small")
 
 
 def main(argv: list[str]) -> int:
     if len(argv) != 3:
-        sys.exit("usage: tls_cert.py valid|expired|future|mismatch|encrypted DIR")
+        sys.exit("usage: tls_cert.py valid|expired|future|mismatch|encrypted|small DIR")
     make(argv[1], Path(argv[2]))
     print(argv[2])
     return 0
