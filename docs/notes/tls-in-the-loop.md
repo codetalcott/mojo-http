@@ -315,6 +315,18 @@ the context would override the suites check's level 0 and hide a floor
 removed, as the default did, and level 3 turns session tickets off
 (SPEC H5).
 
+OpenSSL's `ee key too small` names neither the level nor the size it
+wants, and the refusal's fix spoke of PEM files and passphrases. Since
+2026-12-22 the loader reads the level off the context
+(`SSL_CTX_get_security_level`) and names it with the smallest RSA and EC
+keys it takes, from `SSL_CTX_set_security_level(3)`, the same in 3.6 and
+4.1: `has a key too small for this OpenSSL's security level 2, which
+needs at least 2048 bits for an RSA key or 224 for an EC key`, and
+level 3 under a configuration that sets it. A key too small in a CA
+certificate of the chain (`ca key too small`) or a digest too weak in
+one's signature (`ca md too weak`) still reaches the operator in
+OpenSSL's words: neither was tried.
+
 `testssl.sh` 3.2.5 was run against the lifted server on 2026-12-15
 (`bin/m0serve` at `20f344c0`, two workers, OpenSSL 3.6.4, an M4, a
 certificate from a local CA): grade A+, nothing HIGH or CRITICAL, and
@@ -367,8 +379,9 @@ fork, by `m0_wsgi.checks`' one list, so `--doctor` reports the same with
 the same exit (SPEC H4). One half of the pair is a usage error. An
 expired certificate, one not yet valid, an unreadable file, a key that is
 not the certificate's (OpenSSL finds that as it loads the key), a key
-encrypted with a passphrase, and an OpenSSL that cannot be opened are
-each 78, naming the file, the date or the paths tried. The spike loaded
+encrypted with a passphrase, a key too small for the security level
+(above), and an OpenSSL that cannot be opened are each 78, naming the
+file, the date, the key sizes the level needs or the paths tried. The spike loaded
 its context in each worker after the fork: an unreadable key printed the
 banner, forked, and exited 78, while `--doctor` exited 0 for the same
 arguments.

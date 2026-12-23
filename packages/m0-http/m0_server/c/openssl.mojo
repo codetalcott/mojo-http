@@ -64,6 +64,9 @@ comptime ERR_LIB_X509 = 11
 comptime SSL_R_HTTP_REQUEST = 156
 """`sslerr.h`: the first bytes on a TLS port were a plain HTTP request."""
 comptime X509_R_KEY_VALUES_MISMATCH = 116
+comptime SSL_R_EE_KEY_TOO_SMALL = 399
+"""`sslerr.h` (3.x and 4.x): the certificate's key is too small for the
+context's security level."""
 comptime _ERR_REASON_MASK = 0x7FFFFF
 """`ERR_GET_REASON`'s mask for a library error (`err.h`)."""
 comptime _ERR_LIB_OFFSET = 23
@@ -285,6 +288,37 @@ def _no_passphrase(buf: Int, size: c_int, rwflag: c_int, asked: Int) abi("C") ->
     return c_int(-1)
 
 
+def security_level_needs(level: Int) -> String:
+    """OpenSSL's security `level` and the smallest certificate key it takes,
+    for the refusal of a key too small for it: `2, which needs at least
+    2048 bits for an RSA key or 224 for an EC key`. The sizes are
+    `SSL_CTX_set_security_level(3)`'s, the same in 3.6 and 4.1; level 0
+    refuses no key, and a level past 5 is named alone."""
+    var rsa: Int
+    var ec: Int
+    if level == 1:
+        rsa = 1024
+        ec = 160
+    elif level == 2:
+        rsa = 2048
+        ec = 224
+    elif level == 3:
+        rsa = 3072
+        ec = 256
+    elif level == 4:
+        rsa = 7680
+        ec = 384
+    elif level == 5:
+        rsa = 15360
+        ec = 512
+    else:
+        return String(level)
+    return (
+        String(level) + ", which needs at least " + String(rsa)
+        + " bits for an RSA key or " + String(ec) + " for an EC key"
+    )
+
+
 struct OpenSslFns(ImplicitlyCopyable, Movable):
     """Every OpenSSL entry point the server calls, and the wrapper for each.
 
@@ -302,6 +336,7 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
     var _ctx_use_chain: _CtxUseChainFn
     var _ctx_use_key: _CtxUseKeyFn
     var _ctx_check_key: _CtxIntFn
+    var _ctx_security_level: _CtxIntFn
     var _ctx_set_options: _CtxSetOptionsFn
     var _ctx_ctrl: _CtxCtrlFn
     var _ctx_set_num_tickets: _CtxSetNumTicketsFn
@@ -355,6 +390,9 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         )
         self._ctx_use_key = _checked[_CtxUseKeyFn](handle, "SSL_CTX_use_PrivateKey_file", path)
         self._ctx_check_key = _checked[_CtxIntFn](handle, "SSL_CTX_check_private_key", path)
+        self._ctx_security_level = _checked[_CtxIntFn](
+            handle, "SSL_CTX_get_security_level", path
+        )
         self._ctx_set_options = _checked[_CtxSetOptionsFn](handle, "SSL_CTX_set_options", path)
         self._ctx_ctrl = _checked[_CtxCtrlFn](handle, "SSL_CTX_ctrl", path)
         self._ctx_set_num_tickets = _checked[_CtxSetNumTicketsFn](
@@ -532,6 +570,18 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         var ok = self._ctx_use_chain(ctx, Int(cert_c.unsafe_ptr()))
         _ = cert_c
         if ok != 1:
+            # The context never sets a security level, so the one in force is
+            # OpenSSL's configuration's, and OpenSSL's own words for this
+            # (`ee key too small`) name neither the level nor what it needs.
+            if self.first_error_is(ERR_LIB_SSL, SSL_R_EE_KEY_TOO_SMALL):
+                self.clear_errors()
+                raise Error(
+                    "the certificate " + cert + " has a key too small for this"
+                    " OpenSSL's security level "
+                    + security_level_needs(Int(self._ctx_security_level(ctx)))
+                    + ": reissue it with a larger key (the level is set by OpenSSL's"
+                    " configuration, OPENSSL_CONF or its openssl.cnf)"
+                )
             raise Error("cannot load the certificate " + cert + ": " + self.errors())
         var key_c = c_string(key)
         ok = self._ctx_use_key(ctx, Int(key_c.unsafe_ptr()), c_int(_SSL_FILETYPE_PEM))

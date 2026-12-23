@@ -28,11 +28,12 @@ comptime TLS_PAIR_FIX = "give both (M0_TLS_CERT and M0_TLS_KEY), or neither"
 """The fix for `tls_half`'s refusal, m0serve's and the Mojo host's."""
 
 comptime TLS_LOAD_FIX = (
-    "give --tls-cert a PEM certificate chain, the server's first, and"
-    " --tls-key its private key, not encrypted; set M0_LIBSSL to a libssl from OpenSSL 3"
-    " where none is found"
+    "give --tls-cert a PEM certificate chain, the server's first, with a key"
+    " large enough for OpenSSL's security level, and --tls-key that key, not"
+    " encrypted; set M0_LIBSSL to a libssl from OpenSSL 3 where none is found"
 )
-"""The fix for a pair `load_tls` refused, m0serve's and the Mojo host's."""
+"""The fix for a pair `load_tls` refused, m0serve's and the Mojo host's: one
+for every refusal, each of which says in its own words what is wrong."""
 
 
 def tls_half(cert: String, key: String) -> String:

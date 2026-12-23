@@ -142,6 +142,18 @@ RULES = [
          "            if encrypted:\n",
          "            if False:\n",
          gate=UNIT, expect="test_an_encrypted_key_is_refused_without_asking_for_its_passphrase"),
+    rule("a key too small for the security level named", OPENSSL,
+         "self.first_error_is(ERR_LIB_SSL, SSL_R_EE_KEY_TOO_SMALL)",
+         "False",
+         gate=UNIT, expect="test_a_key_too_small_for_the_security_level_is_refused_naming_it"),
+    rule("the security level's sizes", OPENSSL,
+         "        rsa = 2048\n",
+         "        rsa = 1024\n",
+         gate=UNIT, expect="test_each_security_level_names_the_key_it_needs"),
+    rule("the key-size refusal through the doctor", OPENSSL,
+         "                    \" OpenSSL's security level \"\n",
+         "                    \" OpenSSL's level \"\n",
+         gate=DOCTOR, expect="the key-size refusal does not name the level"),
     # OpenSSL's own answer to the passphrase, which waits at a terminal: the
     # doctor's arm that runs the server on one, not the unit test, which
     # runs on none in CI and would wait on one here.
