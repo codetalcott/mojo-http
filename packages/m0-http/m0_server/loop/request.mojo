@@ -39,8 +39,8 @@ from std.sys import stderr
 
 from m0_server.loop.state import (
     LoopState, TIMER_BODY, UNUSED, _arm_reads, _await_write, _begin_request,
-    _close_slot, _notice_once, _rearm_reads, _slot_of, _spend_read_edge,
-    _start_head, _stop_reads,
+    _close_slot, _lend_recv, _notice_once, _rearm_reads, _settle_recv, _slot_of,
+    _spend_read_edge, _start_head, _stop_reads,
 )
 from m0_server.loop.response import (
     _finish_response, _send_error_to_fd, _send_interim, _take_owed_interim,
@@ -228,14 +228,14 @@ def _read_body[T: HTTPService, B: EventLoopBackend](
     slot closed, or the body refused."""
     var body_st = st.provision_pool.provisions[slot].body_state.value()
 
-    # recv into per-slot staging buffer (avoids per-recv heap alloc)
-    st.provision_pool.provisions[slot].recv_staging.clear()
-    var want = st.provision_pool.provisions[slot].recv_staging.capacity()
+    # recv into the loop's staging buffer (avoids per-recv heap alloc)
+    st.provision_pool.staging.clear()
+    var want = st.provision_pool.staging.capacity()
     var bytes_read: UInt
     try:
         bytes_read = conn_recv(
             st.tls, slot, fd_val,
-            spare_capacity(st.provision_pool.provisions[slot].recv_staging),
+            spare_capacity(st.provision_pool.staging),
         )
     except recv_err:
         if recv_err.would_block():
@@ -250,9 +250,9 @@ def _read_body[T: HTTPService, B: EventLoopBackend](
         # TLS: as the head's read (`LoopTls.ended`).
         st.provision_pool.provisions[slot].peer_eof = True
 
-    st.provision_pool.provisions[slot].recv_staging._len = Int(bytes_read)
+    st.provision_pool.staging._len = Int(bytes_read)
     st.provision_pool.provisions[slot].recv_buffer.extend(
-        Span(st.provision_pool.provisions[slot].recv_staging)
+        Span(st.provision_pool.staging)
     )
     if bytes_read == UInt(want):
         # More of the body may wait in the socket, which no edge will
@@ -454,7 +454,7 @@ def _handle_read_headers[T: HTTPService, B: EventLoopBackend](
     st.provision_pool.provisions[slot].compact_buffer()
 
     # recv straight into the connection's buffer, past whatever
-    # it already holds. Still exactly ONE read of `recv_staging.capacity()`
+    # it already holds. Still exactly ONE read of `staging.capacity()`
     # bytes per call -- the 8 KB header rule in `_drain_pipelined` depends
     # on that size -- but the staging copy that used to follow it is gone:
     # `List.extend` was 2.7 % of the loop thread and this was its largest
@@ -467,7 +467,8 @@ def _handle_read_headers[T: HTTPService, B: EventLoopBackend](
     # dribbled request died on its second byte.
     var recv_eof = False
     var have = len(st.provision_pool.provisions[slot].recv_buffer)
-    var want = st.provision_pool.provisions[slot].recv_staging.capacity()
+    var want = st.provision_pool.staging.capacity()
+    _lend_recv(st, slot)
     st.provision_pool.provisions[slot].recv_buffer.reserve(have + want)
     try:
         bytes_read = conn_recv(
@@ -482,6 +483,7 @@ def _handle_read_headers[T: HTTPService, B: EventLoopBackend](
         if recv_err.would_block():
             # No new data — check for pipelined data already in recv_buffer.
             if len(st.provision_pool.provisions[slot].recv_buffer) == 0:
+                _settle_recv(st, slot)
                 return
             bytes_read = 0
         else:
@@ -754,7 +756,7 @@ def _drain_pipelined[T: HTTPService, B: EventLoopBackend](
     #
     # HEADERS need it for the identical reason, and used not to have it.
     # The read path performs exactly ONE `recv` of
-    # `recv_staging.capacity()` (4096) per call, so a request whose headers
+    # `staging.capacity()` (4096) per call, so a request whose headers
     # exceed what the eager read plus one edge could take -- 8192 bytes,
     # measured exactly -- left the remainder sitting unread in the socket
     # buffer with no edge left to announce it. On epoll that request
@@ -1096,12 +1098,12 @@ def _linger_discard[T: HTTPService, B: EventLoopBackend](
     sending raises an edge per segment), so no gate fails without it.
     """
     for _ in range(LINGER_READS_PER_EVENT):
-        st.provision_pool.provisions[slot].recv_staging.clear()
+        st.provision_pool.staging.clear()
         var n: UInt
         try:
             n = conn_recv(
                 st.tls, slot, fd_val,
-                spare_capacity(st.provision_pool.provisions[slot].recv_staging),
+                spare_capacity(st.provision_pool.staging),
             )
         except linger_err:
             if linger_err.would_block():

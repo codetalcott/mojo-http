@@ -76,10 +76,8 @@ struct ConnectionProvision(Movable):
     """
 
     var recv_buffer: Bytes
-    """Accumulated receive data."""
-
-    var recv_staging: Bytes
-    """Staging buffer for recv syscalls; reused across requests to avoid per-recv allocation."""
+    """Accumulated receive data. Lent for as long as it has bytes to keep
+    (`SpareBuffers`): empty, with no allocation, on a connection that waits."""
 
     var parsed_headers: Optional[ParsedRequestHeaders]
     """Parsed headers (available after header parsing completes)."""
@@ -204,9 +202,6 @@ struct ConnectionProvision(Movable):
     encoded buffer (`slot_send_offset`) never holds: what the metrics' bytes
     sent add to it."""
 
-    var encoding_buffer: Bytes
-    """Pre-allocated buffer for response encoding; swapped into slot_response to avoid per-request allocation."""
-
     var body_fd: Int
     """An open file whose bytes are still owed to this connection, or -1.
 
@@ -233,9 +228,7 @@ struct ConnectionProvision(Movable):
     non-blocking loop."""
 
     def __init__(out self, config: ServerConfig):
-        # Empty, not `capacity=socket_buffer_size`: see `ensure_buffers`.
         self.recv_buffer = Bytes()
-        self.recv_staging = Bytes()
         self.parsed_headers = None
         self.state = ConnectionState.reading_headers()
         self.body_state = None
@@ -253,7 +246,6 @@ struct ConnectionProvision(Movable):
         self.response_status = 0
         self.response_body_len = 0
         self.response_file_len = 0
-        self.encoding_buffer = Bytes()
         self.body_fd = -1
         self.body_fd_offset = 0
         self.body_fd_remaining = 0
@@ -275,36 +267,6 @@ struct ConnectionProvision(Movable):
             self.body_fd = -1
         self.body_fd_offset = 0
         self.body_fd_remaining = 0
-
-    def ensure_buffers(mut self, size: Int):
-        """Size this connection's buffers, once, the first time it is used.
-
-        The pool builds every provision up front — `max_connections` of them,
-        1024 by default — so sizing the buffers in `__init__` meant a server
-        allocated for its worst case before accepting anything. Three buffers
-        at `socket_buffer_size` each is ~12 KB per provision, and it is
-        resident, not merely reserved: measured at 26.4 MB RSS at startup
-        against 13.4 MB with a 64-slot pool, and it multiplies per worker
-        (26 / 45 / 78 MB at 1 / 2 / 4 workers).
-
-        Sizing here instead makes the cost track the concurrency actually
-        reached. Provisions are never reconstructed — `release` only clears a
-        bit — so a slot keeps its buffers once it has been used, and the peak
-        is the high-water mark of concurrent connections rather than the
-        configured ceiling. A server that never sees more than 20 at once
-        pays for 20.
-
-        `recv_staging`'s capacity is load-bearing rather than an
-        optimization: the read path passes `capacity()` as the recv size and
-        then sets `_len` from the result, so a zero-capacity buffer would
-        read nothing at all. Hence one place that guarantees the sizing,
-        called before a slot is handed out.
-        """
-        if self.recv_staging.capacity() > 0:
-            return
-        self.recv_buffer.reserve(size)
-        self.recv_staging.reserve(size)
-        self.encoding_buffer.reserve(size)
 
     def pending_len(self) -> Int:
         """The bytes of `recv_buffer` from the request being read on: what no
@@ -360,7 +322,6 @@ struct ConnectionProvision(Movable):
         else:
             self.recv_buffer.clear()
             self.head_start = 0
-        self.recv_staging.clear()
         self.state = ConnectionState.reading_headers()
         self.body_state = None
         if not keep_pipelined:
@@ -376,7 +337,6 @@ struct ConnectionProvision(Movable):
         self.response_status = 0
         self.response_body_len = 0
         self.response_file_len = 0
-        # encoding_buffer is NOT cleared here — it's already been moved out and replaced.
 
 
 @fieldwise_init
@@ -402,6 +362,69 @@ struct ProvisionError(Movable, Writable):
         writer.write(self.value[ProvisionPoolExhaustedError])
 
 
+# What `SpareBuffers` keeps, in all and of one buffer: 256 buffers of the
+# default size, as many as 256 busy connections hand round. A buffer that a
+# large request or response grew past the second goes back to the
+# allocator, which gives it to whoever asks next (review record LF25).
+comptime SPARE_BYTES_KEEP = 1024 * 1024
+comptime SPARE_BUFFER_KEEP = 64 * 1024
+
+
+struct SpareBuffers(Movable):
+    """The loop's receive and encoding buffers that no connection is using.
+
+    A connection has one while it has bytes to keep: a receive buffer from a
+    read until everything in it is answered, an encoding buffer from a
+    response's encoding until it is on the wire. Waiting for a request, or
+    holding a quiet stream, it has neither. Each connection used to keep
+    both, and a staging buffer beside them, from its accept on: 12 KiB for a
+    socket that says nothing (SPEC C29,
+    docs/notes/what-an-idle-connection-costs.md).
+
+    Last in, first out, so a busy loop works in the few it used last. The
+    lending sites are in `loop/state.mojo` (`_lend_recv`, `_settle_recv`,
+    `_lend_response`, `_drop_response`), one owner each, as the per-slot
+    resets have.
+    """
+
+    var free: List[Bytes]
+    var held: Int
+    """The capacity in `free`, in bytes."""
+    var size: Int
+    """What a new one is given: one read."""
+
+    def __init__(out self, size: Int):
+        self.free = List[Bytes]()
+        self.held = 0
+        self.size = size
+
+    def lend(mut self) -> Bytes:
+        """An empty buffer with room for one read."""
+        if len(self.free) == 0:
+            return Bytes(capacity=self.size)
+        var buffer = self.free.pop()
+        self.held -= buffer.capacity()
+        return buffer^
+
+    def take_back(mut self, mut buffer: Bytes):
+        """Take `buffer`'s allocation, leaving it empty with none. Kept for
+        the next `lend`, or freed: one smaller than a read, which would only
+        be grown again (a stream's frame, sized to its text), one grown past
+        `SPARE_BUFFER_KEEP`, or one more than `SPARE_BYTES_KEEP` holds."""
+        var taken = Bytes()
+        swap(taken, buffer)
+        var size = taken.capacity()
+        if (
+            size < self.size
+            or size > max(SPARE_BUFFER_KEEP, self.size)
+            or self.held + size > SPARE_BYTES_KEEP
+        ):
+            return
+        taken.clear()
+        self.held += size
+        self.free.append(taken^)
+
+
 struct ProvisionPool(Movable):
     """Pool of ConnectionProvision objects with bitmask slab allocator.
 
@@ -413,13 +436,19 @@ struct ProvisionPool(Movable):
     var bitmask: List[UInt64]
     var num_words: Int
     var capacity: Int
-    var buffer_size: Int
-    """Size each provision's buffers are given on first use."""
+    var staging: Bytes
+    """Where a read lands before its bytes go on: a request's body to its
+    connection's buffer, a WebSocket's frames to their parser, a refused
+    request's rest nowhere. One for the loop, because each such read is
+    over before the next begins. Its capacity is the size of every read."""
+    var spare: SpareBuffers
+    """The buffers no connection is using."""
 
     def __init__(out self, capacity: Int, config: ServerConfig):
         self.provisions = List[ConnectionProvision](capacity=capacity)
         self.capacity = capacity
-        self.buffer_size = config.socket_buffer_size
+        self.staging = Bytes(capacity=config.socket_buffer_size)
+        self.spare = SpareBuffers(config.socket_buffer_size)
         self.num_words = (capacity + 63) // 64
 
         # Initialize bitmask: all bits=1 (free)
@@ -444,10 +473,7 @@ struct ProvisionPool(Movable):
                 var bit_pos = Int(count_leading_zeros(word))
                 # Clear bit (mark in-use)
                 self.bitmask[w] = word & ~(UInt64(1) << UInt64(63 - bit_pos))
-                var index = w * 64 + bit_pos
-                # First use of this slot sizes its buffers; a no-op after that.
-                self.provisions[index].ensure_buffers(self.buffer_size)
-                return index
+                return w * 64 + bit_pos
         raise ProvisionPoolExhaustedError()
 
     def release(mut self, index: Int):

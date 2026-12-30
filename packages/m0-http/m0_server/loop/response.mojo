@@ -29,7 +29,7 @@ from m0_server.websocket import is_ws_upgrade_response
 from m0_server.loop.state import (
     LoopState, STREAM_KEEPALIVE_PROBES, STREAM_REFUSED_RETRY_S, UNUSED,
     _arm_send_deadline, _await_write, _close_slot, _end_request,
-    _keep_stream_close, _notice_once, _owe_flush, _record_response,
+    _keep_stream_close, _lend_response, _notice_once, _owe_flush, _record_response,
     _slot_of, _stream_idle, _ws_linger,
 )
 from m0_server.loop.request import _drain_pipelined
@@ -572,9 +572,7 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
     )
     st.provision_pool.provisions[slot].response_file_len = file_body
 
-    var scratch = Bytes()
-    swap(st.provision_pool.provisions[slot].encoding_buffer, scratch)
-    st.slot_response[slot] = response^.encode_into(scratch^)
+    st.slot_response[slot] = response^.encode_into(_lend_response(st))
     # What the interim `100 Continue` still owes goes first, so the client
     # reads it whole before this (`_send_interim`, review record LF73).
     if len(st.provision_pool.provisions[slot].interim_owed) > 0:

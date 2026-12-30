@@ -386,7 +386,7 @@ struct WSGIHandler(ThreadHandler):
     var ws_parked: List[List[UInt8]]
     """Per slot: messages taken off the wire that the channel or the window
     refused — `[opcode u8][len u32 LE][payload]` records, FIFO. Bounded by
-    ONE `recv_staging` batch past the window, because the loop stops
+    ONE read past the window, because the loop stops
     reading the socket while this is non-empty. Parked is owed: nothing
     here is ever dropped, only delivered late."""
     var ws_parked_count: Int

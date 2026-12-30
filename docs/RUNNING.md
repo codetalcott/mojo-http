@@ -392,7 +392,9 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
 - `--max-connections N` (or `M0_MAX_CONNECTIONS`) is the connections one
   event loop holds open at once: 1024 by default, at most 65536. It counts
   per loop, so `--workers 4` holds four times as many, and so does
-  `--threads 4`. **Streams leave a reserve:** held SSE streams and
+  `--threads 4`. The count costs memory at startup, under 1 KiB a
+  connection, and an idle one adds nothing to it but its TLS session, about
+  14 KiB ([measured](notes/what-an-idle-connection-costs.md)). **Streams leave a reserve:** held SSE streams and
   WebSockets take all but a sixteenth of the slots, at most 16 (1008 of
   the default 1024). The stream after that is answered `503` with
   `Retry-After: 5`, so the health path and ordinary requests are still

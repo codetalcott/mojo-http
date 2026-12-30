@@ -2399,6 +2399,26 @@ echo "smoke-slot-buffers OK"
 python3 scripts/emit.py --covers C17 --task smoke-slot-buffers
 """
 
+# A connection that waits holds no buffer (SPEC C29): the footprint of
+# m0serve with 900 connections in each of three idle states, and in one
+# that does need a buffer, the control.
+[tool.poe.tasks.smoke-idle-memory]
+help = "An idle connection, a kept-alive one and a quiet SSE hold each cost m0serve under 1 KiB"
+deps = ["build-serve"]
+shell = """
+. scripts/smoke/lib.sh
+out=$SMOKE_DIR
+python3 scripts/idle_memory_probe.py "$PWD/bin/m0serve" $(free_port) apps/wsgi_bare "$out/im.log" > "$out/im.out" 2>&1 \
+  || { cat "$out/im.out"; fail; }
+cat "$out/im.out"
+for state in silent used hold; do
+  kib=$(grep "^idle_${state}_kib_per_conn " "$out/im.out" | cut -d' ' -f2)
+  python3 scripts/emit.py "idle_memory.${state}_kib_per_conn" "$kib" --unit KiB --limit 1 --task smoke-idle-memory
+done
+echo "smoke-idle-memory OK"
+python3 scripts/emit.py --covers C29 --task smoke-idle-memory
+"""
+
 # RFC 9112 §9.3: a server MUST be able to receive pipelined requests. The
 # bytes of request N+1 arrive in the same read that completes request N and
 # get no readiness event of their own, so answering them takes deliberate

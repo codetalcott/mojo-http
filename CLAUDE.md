@@ -233,7 +233,9 @@ history for both.
   `_arm_ws_linger`; a phase to `_stream_idle`, `_ws_linger`,
   `_record_response` and `_farewell_streams`; the header clock's stamp,
   and the reclaim queues a full loop takes a slot back from (SPEC C23),
-  to `_start_head`, `_end_request` and `_close_slot`. Change a reset there, never
+  to `_start_head`, `_end_request` and `_close_slot`; a buffer lent to the
+  slot or given back (SPEC C29: a waiting connection holds none), to
+  `_lend_recv`, `_settle_recv`, `_lend_response` and `_drop_response`. Change a reset there, never
   beside a call site: each bug of the class (review B1, B2, the arm-once
   bug) was a site that forgot a reset or made one twice.
   `test_slot_lifecycle.mojo` drives the transitions.

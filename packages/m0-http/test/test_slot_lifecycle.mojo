@@ -57,7 +57,6 @@ from m0_server.loop.state import (
     LoopState,
     RECLAIM_HEAD_FLOOR_NS,
     RECLAIM_IDLE_FLOOR_NS,
-    SLOT_BUFFER_KEEP,
     SSE_FLUSH_MS,
     TIMER_BODY,
     TIMER_SSE_FLUSH,
@@ -86,6 +85,7 @@ from m0_server.offload import OffloadPool, make_stream_ack_pair
 from m0_server.loop.timers import _on_timer
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.io.bytes import Bytes
+from m0_server.server import SPARE_BUFFER_KEEP, SPARE_BYTES_KEEP, SpareBuffers
 from m0_server.server_config import ServerConfig
 from m0_server.uri import URI
 from test.support import _run_parked, _stream_pair
@@ -442,81 +442,189 @@ def test_a_closed_slot_lets_go_of_its_response() raises:
     close(Fd(c_int(pair[1])))
 
 
-def _close_with_buffers(
-    mut st: LoopState, recv_capacity: Int, encode_capacity: Int
-) raises -> Int:
-    """Open a connection on `st`, grow its receive and encode buffers to the
-    capacities given, close it, and return its slot."""
-    var app = NoApp()
-    var backend = FakeBackend()
+def _open_slot(mut st: LoopState) raises -> Tuple[Int, Int, Int]:
+    """A connection on `st`, waiting for its first request: its slot, the
+    loop's end and the client's."""
     var pair = _stream_pair()
     var slot = st.provision_pool.borrow()
     st.slot_fds[slot] = pair[0]
     st.fd_to_slot[pair[0]] = slot
-    st.active_count = 1
-    st.provision_pool.provisions[slot].recv_buffer = Bytes(length=recv_capacity, fill=0x61)
-    st.provision_pool.provisions[slot].encoding_buffer = Bytes(capacity=encode_capacity)
-    _close_slot(app, backend, st, slot, pair[0])
-    close(Fd(c_int(pair[1])))
-    assert_equal(st.slot_fds[slot], UNUSED)
-    return slot
+    st.active_count += 1
+    st.provision_pool.provisions[slot].state = ConnectionState.reading_headers()
+    return (slot, pair[0], pair[1])
 
 
-def test_a_closed_slot_gives_back_a_grown_buffer() raises:
-    """`_close_slot` gives back a receive or encode buffer a large request
-    or response grew past `SLOT_BUFFER_KEEP` (review record LF25). Cleared,
-    each kept its capacity, and a slot is never rebuilt: a burst of uploads
-    stayed resident for the life of the process. The slot's next connection
-    starts from one read, as its first did.
+def _held(st: LoopState, slot: Int) -> Int:
+    """The bytes of buffer the slot's connection has to itself."""
+    return (
+        st.provision_pool.provisions[slot].recv_buffer.capacity()
+        + st.slot_response[slot].capacity()
+    )
+
+
+def test_a_waiting_connection_holds_no_buffer() raises:
+    """A connection has a receive buffer while part of a request is in it
+    and an encoding buffer while a response is going out, and neither while
+    it waits: before its first byte, and between requests. Each kept both
+    and a staging buffer from its accept on, 12 KiB for a socket that says
+    nothing.
+
+    covers: C29
+    """
+    var app = NoApp()
+    var backend = FakeBackend()
+    var st = _loop(_config())
+    var opened = _open_slot(st)
+    var slot = opened[0]
+    var fd = opened[1]
+    var peer = opened[2]
+    assert_equal(_held(st, slot), 0, "an accepted connection was given a buffer")
+
+    # The accept's eager read, which finds nothing.
+    _on_read(app, backend, st, fd, False)
+    assert_equal(_held(st, slot), 0, "a read of nothing kept its buffer")
+
+    # Half a head is something to keep, and the rest lands behind it.
+    _send_all(peer, String("GET /a HTTP/1.1\r\nHo"))
+    _on_read(app, backend, st, fd, False)
+    assert_true(_held(st, slot) > 0, "the partial head has no buffer")
+    assert_equal(st.provision_pool.provisions[slot].pending_len(), 19)
+    _on_read(app, backend, st, fd, False)
+    assert_equal(
+        st.provision_pool.provisions[slot].pending_len(), 19,
+        "a read of nothing lost the partial head",
+    )
+    _send_all(peer, String("st: x\r\n\r\n"))
+    _on_read(app, backend, st, fd, False)
+    var got = List[UInt8]()
+    _ = _read_available(peer, got)
+    assert_true(String(unsafe_from_utf8=Span(got)).startswith("HTTP/1.1 200 OK"))
+    assert_equal(st.provision_pool.provisions[slot].keepalive_count, 1)
+    assert_equal(_held(st, slot), 0, "an answered connection kept a buffer")
+
+    # Two requests and a half in one read: both answered, the half kept.
+    var one = String("GET /b HTTP/1.1\r\nHost: x\r\n\r\n")
+    _send_all(peer, one + one + "GET /c")
+    _on_read(app, backend, st, fd, False)
+    assert_equal(st.provision_pool.provisions[slot].keepalive_count, 3)
+    assert_equal(st.provision_pool.provisions[slot].pending_len(), 6)
+    _send_all(peer, String(" HTTP/1.1\r\nHost: x\r\n\r\n"))
+    _on_read(app, backend, st, fd, False)
+    assert_equal(st.provision_pool.provisions[slot].keepalive_count, 4)
+    assert_equal(_held(st, slot), 0)
+
+    # Both buffers of every one of those requests are the same two.
+    assert_equal(len(st.provision_pool.spare.free), 2)
+    _close_slot(app, backend, st, slot, fd)
+    close(Fd(c_int(peer)))
+
+
+def test_a_quiet_stream_holds_no_buffer() raises:
+    """A stream whose head has landed gives back the head's buffer and its
+    request's, so a hold costs its connection and not the request that
+    opened it. A request pipelined behind it keeps the buffer: a chunked
+    stream's end goes on to it.
+
+    covers: C29
+    """
+    var app = NoApp()
+    var backend = FakeBackend()
+    var st = _loop(_config())
+    var opened = _open_slot(st)
+    var slot = opened[0]
+    var request = String("GET /events HTTP/1.1\r\nHost: x\r\n\r\n")
+
+    def opens_a_stream(mut st: LoopState, slot: Int, received: String, request: String):
+        st.slot_sse[slot] = True
+        st.provision_pool.provisions[slot].recv_buffer = Bytes(received.as_bytes())
+        st.provision_pool.provisions[slot].recv_buffer.reserve(4096)
+        st.provision_pool.provisions[slot].request_end = request.byte_length()
+        st.slot_response[slot] = Bytes(length=4096, fill=0x61)
+
+    st.streams_held = 1
+    opens_a_stream(st, slot, request, request)
+    # As if it had been pipelined behind another request, answered already.
+    st.provision_pool.provisions[slot].head_start = 10
+    _stream_idle(backend, st, slot, opened[1])
+    assert_equal(_held(st, slot), 0, "a quiet stream kept a buffer")
+    assert_equal(st.provision_pool.provisions[slot].head_start, 0)
+
+    opens_a_stream(st, slot, request + "GET /next", request)
+    _stream_idle(backend, st, slot, opened[1])
+    assert_equal(
+        len(st.provision_pool.provisions[slot].recv_buffer),
+        request.byte_length() + 9,
+        "the stream dropped the request pipelined behind it",
+    )
+    _close_slot(app, backend, st, slot, opened[1])
+    assert_equal(_held(st, slot), 0)
+    close(Fd(c_int(opened[2])))
+
+
+def test_a_grown_buffer_is_not_kept() raises:
+    """A receive or encoding buffer a large request or response grew past
+    `SPARE_BUFFER_KEEP` goes to the allocator, from a close and from the end
+    of a request alike (review record LF25). Cleared, each kept its
+    capacity, and a slot is never rebuilt: a burst of uploads stayed
+    resident for the life of the process.
 
     covers: C17
     """
+    var app = NoApp()
+    var backend = FakeBackend()
     var st = _loop(_config())
-    var slot = _close_with_buffers(st, 4 << 20, 4 << 20)
-    assert_equal(
-        st.provision_pool.provisions[slot].recv_buffer.capacity(),
-        st.provision_pool.buffer_size,
-        "the closed slot kept its grown receive buffer",
-    )
-    assert_equal(len(st.provision_pool.provisions[slot].recv_buffer), 0)
-    assert_equal(
-        st.provision_pool.provisions[slot].encoding_buffer.capacity(),
-        st.provision_pool.buffer_size,
-        "the closed slot kept its grown encode buffer",
-    )
+    for closes in [True, False]:
+        var opened = _open_slot(st)
+        var slot = opened[0]
+        st.provision_pool.provisions[slot].recv_buffer = Bytes(length=4 << 20, fill=0x61)
+        st.provision_pool.provisions[slot].request_end = 4 << 20
+        st.slot_response[slot] = Bytes(length=4 << 20, fill=0x61)
+        if not closes:
+            _end_request(backend, st, slot, opened[1])
+            assert_equal(_held(st, slot), 0)
+        _close_slot(app, backend, st, slot, opened[1])
+        close(Fd(c_int(opened[2])))
+        assert_equal(_held(st, slot), 0)
+        assert_equal(len(st.provision_pool.spare.free), 0, "a grown buffer was kept")
 
 
-def test_a_closed_slot_keeps_an_ordinary_buffer() raises:
-    """At or under `SLOT_BUFFER_KEEP` the buffers stay, so ordinary requests
-    and pages reuse them from one connection to the next."""
-    var st = _loop(_config())
-    var slot = _close_with_buffers(st, SLOT_BUFFER_KEEP, SLOT_BUFFER_KEEP)
-    assert_equal(st.provision_pool.provisions[slot].recv_buffer.capacity(), SLOT_BUFFER_KEEP)
-    assert_equal(len(st.provision_pool.provisions[slot].recv_buffer), 0)
-    assert_equal(st.provision_pool.provisions[slot].encoding_buffer.capacity(), SLOT_BUFFER_KEEP)
+def test_the_spare_buffers_keep_what_the_next_request_can_use() raises:
+    """`SpareBuffers` lends the buffer it took back last, empty; keeps one
+    of a read's size up to `SPARE_BUFFER_KEEP`, and one the server is
+    configured to read into whatever its size; frees one too small to read
+    into, which a lend would have to grow; and holds no more than
+    `SPARE_BYTES_KEEP` in all, counting what it lends out again."""
+    var spare = SpareBuffers(4096)
+    var fresh = spare.lend()
+    assert_equal(fresh.capacity(), 4096)
+    fresh.append(1)
+    var address = Int(fresh.unsafe_ptr())
+    spare.take_back(fresh)
+    assert_equal(fresh.capacity(), 0, "the lender kept the allocation")
+    assert_equal(spare.held, 4096)
+    var again = spare.lend()
+    assert_equal(Int(again.unsafe_ptr()), address)
+    assert_equal(len(again), 0, "lent with another connection's bytes in it")
+    assert_equal(spare.held, 0)
 
+    for shape in [(0, 0), (4095, 0), (4096, 1), (SPARE_BUFFER_KEEP, 1), (SPARE_BUFFER_KEEP + 1, 0)]:
+        var one = SpareBuffers(4096)
+        var buffer = Bytes(capacity=shape[0])
+        one.take_back(buffer)
+        assert_equal(len(one.free), shape[1], String("a buffer of ", shape[0]))
+        assert_equal(buffer.capacity(), 0)
 
-def test_a_closed_slot_keeps_buffers_within_its_configured_size() raises:
-    """A server configured to read more than `SLOT_BUFFER_KEEP` at a time
-    gives every slot buffers that size from its first connection, and those
-    are the slot's ordinary buffers: past `SLOT_BUFFER_KEEP` the threshold
-    is the configured size, so a close does not trade each for a new one of
-    the same size. Held with buffers between the two sizes, which a close
-    must leave as they are; a replacement AT the configured size cannot be
-    told from no replacement, since the allocator hands the block it just
-    took back straight back (tried: the same address both ways)."""
-    var config = _config()
-    config.socket_buffer_size = 4 * SLOT_BUFFER_KEEP
-    var st = _loop(config)
-    var slot = _close_with_buffers(st, 2 * SLOT_BUFFER_KEEP, 2 * SLOT_BUFFER_KEEP)
-    assert_equal(
-        st.provision_pool.provisions[slot].recv_buffer.capacity(), 2 * SLOT_BUFFER_KEEP,
-        "the close replaced a receive buffer within the configured size",
-    )
-    assert_equal(
-        st.provision_pool.provisions[slot].encoding_buffer.capacity(), 2 * SLOT_BUFFER_KEEP,
-        "the close replaced an encode buffer within the configured size",
-    )
+    var wide = SpareBuffers(2 * SPARE_BUFFER_KEEP)
+    var configured = wide.lend()
+    wide.take_back(configured)
+    assert_equal(len(wide.free), 1, "the configured read size was not kept")
+
+    var full = SpareBuffers(4096)
+    for _ in range(SPARE_BYTES_KEEP // 4096 + 10):
+        var buffer = Bytes(capacity=4096)
+        full.take_back(buffer)
+    assert_equal(full.held, SPARE_BYTES_KEEP)
+    assert_equal(len(full.free), SPARE_BYTES_KEEP // 4096)
 
 
 def test_a_request_begins_with_no_idle_deadline() raises:
@@ -1991,9 +2099,7 @@ def test_a_half_closed_request_is_answered_with_a_close() raises:
     # The first request exactly one read long, the second still in the
     # socket when the first is answered.
     var sizing = _loop(_config())
-    var want = sizing.provision_pool.provisions[
-        sizing.provision_pool.borrow()
-    ].recv_staging.capacity()
+    var want = sizing.provision_pool.staging.capacity()
     var head = String("GET /a HTTP/1.1\r\nHost: x\r\nX-Pad: ")
     var first = head + String("p") * (want - head.byte_length() - 4) + "\r\n\r\n"
     assert_equal(first.byte_length(), want)
@@ -2034,7 +2140,7 @@ def test_a_half_closed_head_longer_than_a_read_is_answered() raises:
     var fd = pair[0]
     var peer = pair[1]
     var slot = st.provision_pool.borrow()
-    var want = st.provision_pool.provisions[slot].recv_staging.capacity()
+    var want = st.provision_pool.staging.capacity()
     st.slot_fds[slot] = fd
     st.fd_to_slot[fd] = slot
     st.active_count = 1
@@ -2250,7 +2356,7 @@ def test_a_pipelined_burst_is_answered_one_read_at_a_time() raises:
 
     covers: A41
     """
-    var want = _loop(_config()).provision_pool.buffer_size
+    var want = _loop(_config()).provision_pool.staging.capacity()
     var per_read = want // 27 + 1
 
     var tight = _config()
@@ -2306,7 +2412,7 @@ def test_a_filled_read_behind_a_pool_thread_is_registered_again() raises:
     var fd = pair[0]
     var peer = pair[1]
     var slot = st.provision_pool.borrow()
-    var want = st.provision_pool.provisions[slot].recv_staging.capacity()
+    var want = st.provision_pool.staging.capacity()
     st.slot_fds[slot] = fd
     st.fd_to_slot[fd] = slot
     st.active_count = 1

@@ -1450,6 +1450,11 @@ jobs:
       # subscribers held by both workers -- ASGI's realtime surface without ASGI.
       - name: Smoke test the Django realtime example
         run: uv run poe smoke-django-realtime
+      # A waiting connection has no receive or encoding buffer (SPEC C29):
+      # m0serve's own footprint, 900 connections in each idle state, beside
+      # the same number holding half a request, which do need theirs.
+      - name: Smoke test that an idle connection holds no buffer
+        run: uv run poe smoke-idle-memory
       # What a Python application sees under TLS (SPEC H8): the scheme, Django's
       # CSRF check on the https origin, a hold through the pool replayed from
       # the journal, wss, and a view's own `ssl` beside the server's OpenSSL.

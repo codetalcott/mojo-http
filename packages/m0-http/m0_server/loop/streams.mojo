@@ -230,12 +230,12 @@ def _read_websocket[T: HTTPService, B: EventLoopBackend](
     complete data messages go to the handler, whose queued
     replies the pass's outbox drain sends.
     """
-    st.provision_pool.provisions[slot].recv_staging.clear()
+    st.provision_pool.staging.clear()
     var ws_read: UInt
     try:
         ws_read = conn_recv(
             st.tls, slot, fd_val,
-            spare_capacity(st.provision_pool.provisions[slot].recv_staging),
+            spare_capacity(st.provision_pool.staging),
         )
     except ws_recv_err:
         if ws_recv_err.would_block():
@@ -245,9 +245,9 @@ def _read_websocket[T: HTTPService, B: EventLoopBackend](
     if ws_read == 0:
         _close_slot(handler, backend, st, slot, fd_val)
         return
-    st.provision_pool.provisions[slot].recv_staging._len = Int(ws_read)
+    st.provision_pool.staging._len = Int(ws_read)
     var ws_res = st.slot_ws_state[slot].feed(
-        Span(st.provision_pool.provisions[slot].recv_staging)
+        Span(st.provision_pool.staging)
     )
     # The close code, told to the handler the moment it is parsed
     # (SPEC L28): before the echo, whose send fails when the
@@ -340,7 +340,7 @@ def _read_websocket[T: HTTPService, B: EventLoopBackend](
             _stop_reads(backend, st, slot, fd_val)
         st.slot_ws_state[slot].inbound_suspended = True
     elif (
-        ws_read == UInt(st.provision_pool.provisions[slot].recv_staging.capacity())
+        ws_read == UInt(st.provision_pool.staging.capacity())
         and st.slot_fds[slot] != UNUSED
     ):
         # ONE recv per event does not drain an edge-triggered
