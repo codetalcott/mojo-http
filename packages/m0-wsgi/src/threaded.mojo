@@ -444,7 +444,10 @@ def _serve_one[T: ThreadHandler](block: ThreadBlock) raises:
     var blocking = server[].blocking_threads
     var executor_mode = server[].asgi_executor
     var use_offload = serves_offloaded(opts[], executor_mode, blocking)
-    var pool = OffloadPool(server[].config.max_connections if use_offload else 0)
+    var pool = OffloadPool(
+        server[].config.max_connections if use_offload else 0,
+        opts[].pool_inflight(executor_mode, server[].config.max_connections),
+    )
     # This mode refused a GIL-enabled interpreter at startup, so the pool
     # wakes eagerly (`OffloadPool.parallel`).
     pool.set_parallel(True)

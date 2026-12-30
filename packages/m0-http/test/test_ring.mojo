@@ -92,6 +92,26 @@ def test_peek_reads_the_head_without_taking_it() raises:
     assert_false(dead.peek(seen))
 
 
+def test_a_pop_at_a_position_takes_that_value_or_none() raises:
+    """`pop_at` takes the head the caller judged, and nothing else: once
+    another consumer has it, the value behind it stays where it is, on a
+    ring that has wrapped as on a fresh one."""
+    var ring = Ring(4)
+    var out = -1
+    assert_false(ring.pop_at(0, out), "an empty ring gave something")
+    for i in range(10):
+        assert_true(ring.push(i * 10))
+        assert_true(ring.push(i * 10 + 1))
+        var judged = ring.pops()
+        assert_true(ring.pop(out))
+        assert_equal(out, i * 10)
+        assert_false(ring.pop_at(judged, out), "the value behind the judged one was taken")
+        assert_true(ring.pop_at(ring.pops(), out))
+        assert_equal(out, i * 10 + 1)
+        assert_true(ring.is_empty())
+    assert_equal(ring.pops(), 20)
+
+
 def test_a_disabled_ring_refuses_everything() raises:
     """`Ring()` is what a lane gets with rings off: both sides read it as
     "datagrams", and nothing here can be pushed, popped or found."""

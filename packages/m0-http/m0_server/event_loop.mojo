@@ -66,7 +66,7 @@ from m0_server.loop.streams import (
     _resume_suspended_reads,
 )
 from m0_server.loop.offload import (
-    _admit_waiting, _flush_submits, _retry_owed_acks, _service_completions,
+    _admit_waiting, _flush_submits, _retry_owed_acks, _service_completions, _shed_overdue,
     service_direct_completions,
 )
 from m0_server.loop.shutdown import (
@@ -315,7 +315,7 @@ def _wait_for_events[B: EventLoopBackend](
     # The look's deadline, when one comes before the wait would end: a
     # wait in nanoseconds instead of `timeout`. -1 for none.
     var look_ns = -1
-    if timeout > 0 and st.offload.jobs_pending():
+    if timeout > 0 and st.offload.jobs_pending(st.config.queue_timeout_ms > 0):
         var bound = POOL_WAKE_WAIT_MS if timeout > POOL_WAKE_WAIT_MS else timeout
         var now = perf_counter_ns()
         var due = st.offload.next_look(now)
@@ -530,7 +530,10 @@ def _run_pass[T: HTTPService, B: EventLoopBackend](
     # pending once every deadline has been judged. A peek per lane and
     # one clock read when the rings are empty, which is the common case.
     if st.offload.ring_active():
-        _ = st.offload.wake_aged(perf_counter_ns())
+        var looked = perf_counter_ns()
+        # Before the wake: a request refused here needs nobody woken.
+        _shed_overdue(handler, backend, st, looked)
+        _ = st.offload.wake_aged(looked)
 
     # The deadlines: idle, send, linger and header, once a second.
     _sweep_deadlines(handler, backend, st)
