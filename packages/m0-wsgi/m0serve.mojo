@@ -69,7 +69,7 @@ from m0_server.broadcast import BroadcastBus
 from m0_postgres import PgLib
 from m0_server.event_loop import run_event_loop
 from m0_server.offload import (
-    OffloadPool, OFFLOAD_MAX_INFLIGHT,
+    OffloadPool,
 )
 from m0_server.accept_share import AcceptShare, accept_sharing_wanted
 from m0_server.connection import ListenConfig, NoTLSListener
@@ -924,6 +924,9 @@ def _run_doctor(mut opts: ServeOptions) -> Int:
     # What the listener asks the kernel for (SPEC C28), which holds it at
     # its own setting where that is lower.
     report.add_int(String("server"), String("backlog"), opts.listen_backlog())
+    # Milliseconds a request may wait for a handler thread; 0 is for ever
+    # (SPEC E49).
+    report.add_int(String("server"), String("queue_timeout"), limits.queue_timeout_ms)
     # The requests a loop hands its asyncio executor at once (SPEC L43), as
     # `_serve_offloaded` builds its pool for them; 0 where no executor
     # serves the application.
@@ -1405,11 +1408,10 @@ def _serve_offloaded(
     # A lone executor takes as many requests as the loop has connections
     # (SPEC L43): every one of them may be awaiting at once. A mount set,
     # whose lanes share the pool's tables with handler threads, keeps the
-    # pool's own bound, and so does a pool with no executor (0).
-    var inflight = opts.executor_inflight_for(executor, config.max_connections)
+    # pool's own bound, and so does a pool with no executor.
     var pool = OffloadPool(
         config.max_connections,
-        inflight if inflight > 0 else OFFLOAD_MAX_INFLIGHT,
+        opts.pool_inflight(executor, config.max_connections),
     )
     # Without a GIL a parked thread beside a queued job is an idle core,
     # so the pool wakes eagerly there (`OffloadPool.parallel`). A Python

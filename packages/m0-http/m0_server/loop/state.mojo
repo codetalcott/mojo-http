@@ -82,6 +82,10 @@ comptime STREAM_KEEPALIVE_PROBES = 3
 # of a loop's slots but its reserve (`ServerConfig.stream_limit`, SPEC C20):
 # long enough that a page's reconnect loop does not spin on a full server.
 comptime STREAM_REFUSED_RETRY_S = 5
+# The `Retry-After` of the 503 a request gets for waiting too long for a
+# handler thread (`ServerConfig.queue_timeout_ms`, SPEC E49): the shortest
+# there is, since the queue it was refused from is a fraction of a second.
+comptime QUEUE_SHED_RETRY_S = 1
 # The comment that follows an event on an SSE stream, this long after the
 # event was written, unless something else was written there first (SPEC
 # I47; docs/notes/a-comment-after-an-event.md). Safari's `fetch` reader,

@@ -58,6 +58,17 @@ default is listed under **Behaviour changes**
 
 ### Added
 
+- **m0serve can shed load: `--queue-timeout MS`** (or `M0_QUEUE_TIMEOUT`;
+  SPEC E49; off by default). A request that has waited MS for a handler
+  thread is answered `503` with `Retry-After` and never reaches the
+  application; once a queue has stood for MS, so is one that has waited a
+  tenth of it. Offered two and three times what a Django view can serve,
+  m0serve with a one-second timeout served 0.99 to 1.02 of its capacity at a
+  median of 103 ms. Without one it served at most a tenth of it in time
+  (Linux, 2026-12-30: docs/notes/shedding-load.md). It needs
+  `--blocking-threads`, and is refused with exit 78 where no handler thread
+  exists: `--workers N` alone, and an ASGI application. `/__metrics` counts
+  refusals as `http_requests_shed_total`.
 - **A client's renegotiation and its key updates are gated** (SPEC H12).
   Nothing the server does changes. The TLS context has always refused a
   TLS 1.2 client's renegotiation, but OpenSSL refuses one by default too,

@@ -28,7 +28,7 @@ from std.sys.info import CompilationTarget, num_performance_cores
 
 from m0_server.offload import (
     match_path_prefix, _WAKE_MAX_LANES, EXECUTOR_MAX_INFLIGHT,
-    OFFLOAD_MAX_INFLIGHT, executor_inflight,
+    OFFLOAD_MAX_INFLIGHT, QUEUE_TARGET_SHARE, executor_inflight,
 )
 from m0_server.c.platform import SC_NPROCESSORS_ONLN
 from m0_server.c.socket import SOMAXCONN
@@ -238,6 +238,10 @@ struct ServeOptions(Copyable, Movable):
     before a loop accepts them (SPEC C28); -1 asks for the platform's
     `SOMAXCONN`, as every listener did before (C12). The kernel holds it
     at its own setting (`net.core.somaxconn`, `kern.ipc.somaxconn`)."""
+    var queue_timeout: Int
+    """`--queue-timeout` / `M0_QUEUE_TIMEOUT`: the longest a request waits
+    for a handler thread, in milliseconds, before the loop answers it 503
+    (SPEC E49); 0, the default, never does."""
     var executor_inflight: Int
     """`M0_EXECUTOR_INFLIGHT`: how many requests a loop hands an ASGI
     application served alone on the asyncio executor at once, never more
@@ -384,6 +388,7 @@ struct ServeOptions(Copyable, Movable):
         self.replay_frames = DEFAULT_REPLAY_FRAMES
         self.max_connections = -1
         self.backlog = -1
+        self.queue_timeout = 0
         self.executor_inflight = -1
         self.ws_origins = List[String]()
         self.ws_origins_from_flag = False
@@ -483,6 +488,21 @@ struct ServeOptions(Copyable, Movable):
                         String(SOMAXCONN),
                     )
                 )
+        raw = getenv("M0_QUEUE_TIMEOUT", "")
+        if raw.byte_length() > 0:
+            try:
+                opts.queue_timeout = parse_queue_timeout(raw)
+            except:
+                opts.env_ignored.append(
+                    _ignored(
+                        "M0_QUEUE_TIMEOUT", raw,
+                        String(
+                            "0 or a whole number of milliseconds from ",
+                            QUEUE_TIMEOUT_MIN, " to ", QUEUE_TIMEOUT_MAX,
+                        ),
+                        String(defaults.queue_timeout_ms),
+                    )
+                )
         raw = getenv("M0_WS_ORIGIN", "")
         if raw.byte_length() > 0:
             try:
@@ -559,6 +579,20 @@ struct ServeOptions(Copyable, Movable):
         if len(self.mount_prefixes) > 0:
             return OFFLOAD_MAX_INFLIGHT
         return executor_inflight(max_connections, self.executor_inflight)
+
+    def pool_inflight(self, executor: Bool, max_connections: Int) -> Int:
+        """The jobs a loop's pool holds at once: what it is built for.
+
+        A lone executor's is `executor_inflight_for`; handler threads take
+        `OFFLOAD_MAX_INFLIGHT`, past which a request runs on the loop. Not
+        with a queue timeout: the loop is what answers a request that waited
+        too long, and in a view it answers nobody. So the pool then holds a
+        job for every connection, which is all there can be, and no request
+        runs on the loop (SPEC E49)."""
+        if self.queue_timeout > 0:
+            return max_connections
+        var inflight = self.executor_inflight_for(executor, max_connections)
+        return inflight if inflight > 0 else OFFLOAD_MAX_INFLIGHT
 
     def loop_connections(self) -> Int:
         """Connections one loop holds: `--max-connections` (or
@@ -647,6 +681,15 @@ struct ServeOptions(Copyable, Movable):
             sc.body_read_timeout,
             "s) after its headers was refused; raise --body-timeout or"
             " M0_BODY_TIMEOUT if clients upload that slowly",
+        )
+        sc.queue_timeout_ms = self.queue_timeout
+        sc.queue_shed_notice = String(
+            "m0serve: a request was answered 503: it had waited too long for a"
+            " handler thread under --queue-timeout ", self.queue_timeout,
+            " (M0_QUEUE_TIMEOUT). A request waits that many milliseconds at"
+            " most, and ", self.queue_timeout // QUEUE_TARGET_SHARE,
+            " once a queue has stood that long; --metrics counts them as"
+            " http_requests_shed_total",
         )
         sc.stream_cap_notice = stream_cap_notice(sc, "m0serve")
         sc.slots_full_notice = slots_full_notice(sc, reclaim_from_env())
@@ -752,6 +795,33 @@ def parse_backlog(text: String) raises -> Int:
             + String(BACKLOG_MAX) + ", got '" + text + "'"
         )
     return count
+
+
+comptime QUEUE_TIMEOUT_MIN = 10
+"""The least `--queue-timeout` takes, in milliseconds. The loop looks at a
+queue every `POOL_WAKE_WAIT_MS` and holds a standing one to a tenth of the
+timeout, and a tenth of less is under one look."""
+
+comptime QUEUE_TIMEOUT_MAX = 600_000
+"""The most `--queue-timeout` takes: ten minutes, past any client's."""
+
+
+def parse_queue_timeout(text: String) raises -> Int:
+    """`--queue-timeout`: milliseconds, 0 for never."""
+    var ms: Int
+    try:
+        ms = parse_int(String(text.strip()), "--queue-timeout")
+    except:
+        ms = -1
+    if ms != 0 and (ms < QUEUE_TIMEOUT_MIN or ms > QUEUE_TIMEOUT_MAX):
+        raise Error(
+            String(
+                "--queue-timeout must be 0 (never) or a whole number of"
+                " milliseconds from ", QUEUE_TIMEOUT_MIN, " to ",
+                QUEUE_TIMEOUT_MAX, ", got '", text, "'",
+            )
+        )
+    return ms
 
 
 def parse_executor_inflight(text: String) raises -> Int:
@@ -1668,6 +1738,7 @@ def _takes_value(name: String) -> Bool:
         or name == "--replay-frames"
         or name == "--max-connections"
         or name == "--backlog"
+        or name == "--queue-timeout"
         or name == "--max-keepalive-requests"
         or name == "--idle-timeout"
         or name == "--body-timeout"
@@ -1811,6 +1882,8 @@ def _apply(mut opts: ServeOptions, name: String, value: String) raises:
         opts.max_connections = parse_max_connections(value)
     elif name == "--backlog":
         opts.backlog = parse_backlog(value)
+    elif name == "--queue-timeout":
+        opts.queue_timeout = parse_queue_timeout(value)
     elif name == "--max-keepalive-requests":
         var cap = parse_int(value, "--max-keepalive-requests")
         if cap < 0:
@@ -1999,6 +2072,12 @@ def usage() -> String:
         "                              4096 on Linux, 128 on macOS; M0_BACKLOG).\n"
         "                              Lower it to bound how long a connection\n"
         "                              waits unseen when the server is overloaded\n"
+        "  --queue-timeout MS          answer 503 with Retry-After to a request that\n"
+        "                              has waited MS for a handler thread, and,\n"
+        "                              once a queue has stood that long, to each\n"
+        "                              that has waited a tenth of it (default 0 =\n"
+        "                              never; M0_QUEUE_TIMEOUT). Needs handler\n"
+        "                              threads: --blocking-threads\n"
         "  --max-keepalive-requests N  close a keep-alive connection after N\n"
         "                              requests (default 1000, 0 = never;\n"
         "                              M0_MAX_KEEPALIVE_REQUESTS)\n"

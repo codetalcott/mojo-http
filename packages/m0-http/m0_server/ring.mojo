@@ -145,6 +145,22 @@ struct Ring(Copyable, Movable):
         atomic_at(self._seq_addr(mine))[].store(pos + Int64(self.mask) + 1)
         return True
 
+    def pop_at(self, pos: Int, mut out: Int) -> Bool:
+        """Take the value at position `pos`, only if it is still the oldest;
+        False when another consumer has it. For a caller that judged the
+        head it peeked and must not take the one behind it instead."""
+        if self.base == 0:
+            return False
+        var cell = pos & self.mask
+        if atomic_at(self._seq_addr(cell))[].load() != Int64(pos + 1):
+            return False
+        var expected = Int64(pos)
+        if not atomic_at(self.base)[].compare_exchange(expected, Int64(pos + 1)):
+            return False
+        out = Int(_value_at(self._val_addr(cell))[])
+        atomic_at(self._seq_addr(cell))[].store(Int64(pos + self.mask + 1))
+        return True
+
     def pops(self) -> Int:
         """How many values have been taken since the ring was built: the
         head position. The progress signal the loop's stall check reads —

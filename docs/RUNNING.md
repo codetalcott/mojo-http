@@ -443,6 +443,31 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
   were all answered either way, the last 4.2 s after they arrived against
   0.9 s. `--doctor` reports it as `server.backlog`
   ([Capabilities](SPEC.md), C28).
+- `--queue-timeout MS` (or `M0_QUEUE_TIMEOUT`; 10 to 600000, off by
+  default) answers `503` with `Retry-After: 1` to a request that has waited
+  too long for a handler thread, so that a server behind its load spends
+  its time on requests somebody is still waiting for. Two waits are too
+  long:
+  - **MS**, always.
+  - **A tenth of MS, once the queue has stood for MS**: the oldest request
+    in it had waited more than that tenth at every look for that long. That
+    is overload rather than a burst, and it ends when MS has passed with
+    nothing refused. This wait leaves one request queued for each handler
+    thread; MS leaves none.
+
+  A refused request never reached the application, so a client may send it
+  again whatever its method, and its connection stays open. `/__metrics`
+  counts them as `http_requests_shed_total`, and the first prints a line.
+
+  It needs handler threads, since it is their queue it times. `--workers N`
+  alone runs the application on the event loop and is refused with exit 78:
+  add `--blocking-threads 1`. So is an ASGI application, whose requests all
+  start at once in its asyncio loop. Beside `--mount` it reaches the WSGI
+  and compiled mounts, and not an ASGI one. The Mojo host has no such flag.
+  With it on, a loop holds a job for each of its connections: 13 MB more at
+  16,384 connections and 1 MB at the default 1,024 (macOS, 2026-12-30).
+  The row is E49 in [Capabilities](SPEC.md), and the note is
+  [what it was measured to do](notes/shedding-load.md).
 - **The server raises its own open-file limit** to what its connections
   need (each loop's count, twice on Linux, where a stream's heartbeat
   timer is a descriptor of its own; what the server holds itself; and 256) before
@@ -531,7 +556,8 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
 These flags have an `M0_*` variable: `--host`, `--port`, `--workers`,
 `--threads`, `--blocking-threads`, `--access-log`, `--qos`,
 `--spawn-workers`, `--max-body`, `--body-timeout`, `--max-connections`,
-`--backlog`, `--replay-frames`, `--max-keepalive-requests`, `--ws-origin`,
+`--backlog`, `--queue-timeout`, `--replay-frames`,
+`--max-keepalive-requests`, `--ws-origin`,
 `--pg-listen`, `--tls-cert` and `--tls-key`, each named in `--help`. These
 variables have no flag: `M0_SSE_HEARTBEAT_MS`, `M0_SSE_FLUSH_MS`,
 `M0_STREAM_KEEPALIVE_S`, `M0_THREAD_HEADER`, `M0_INVERTED`, `M0_GRANT_KEY`,

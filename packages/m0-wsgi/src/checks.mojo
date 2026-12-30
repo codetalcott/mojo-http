@@ -45,6 +45,7 @@ from std.sys.info import CompilationTarget
 
 from m0_server.address import NetworkType, join_host_port, parse_address
 from m0_server.c.process import DESCRIPTOR_MARGIN, process_exit
+from m0_server.offload import pool_rings_enabled
 from m0_server.server_config import ServerConfig
 from m0_http import GRANT_KEY_ENV, threads_conflict
 from m0_http.parallel_runtime import parallel_runtime_linked
@@ -135,6 +136,25 @@ comptime REALTIME_ASGI_CONFLICT = (
     " --realtime."
 )
 comptime _REALTIME_FIX = "drop --realtime; an ASGI app streams natively"
+comptime QUEUE_TIMEOUT_NO_THREADS = (
+    "--queue-timeout (M0_QUEUE_TIMEOUT) is how long a request waits for a"
+    " handler thread, and this server has none: the application runs on the"
+    " event loop, and what waits for it waits in the kernel. Add"
+    " --blocking-threads 1 or more"
+)
+comptime QUEUE_TIMEOUT_NO_THREADS_FIX = (
+    "add --blocking-threads 1 or more; one thread to a worker serves a"
+    " CPU-bound application at the rate the loop does"
+)
+comptime QUEUE_TIMEOUT_ASYNC = (
+    "--queue-timeout (M0_QUEUE_TIMEOUT) is how long a request waits for a"
+    " handler thread, and an ASGI application has none: every request starts"
+    " at once in its asyncio loop, and waits there. Unset it, and bound the"
+    " application's own concurrency"
+)
+comptime QUEUE_TIMEOUT_ASYNC_FIX = (
+    "unset it, and bound the application's own concurrency"
+)
 
 
 struct ServeCheck(Copyable, Movable):
@@ -203,6 +223,9 @@ struct CheckFacts(Copyable, Movable):
     var macos: Bool
     var parallel_runtime: Bool
     var grant_key_set: Bool
+    var pool_rings: Bool
+    """Whether the pool's queues are ones the loop can see into; False only
+    under the A/B knob `M0_POOL_RING=0`."""
     var libpq_probed: Bool
     var libpq_error: String
     """Why the library could not be opened; empty when it was found."""
@@ -224,10 +247,12 @@ struct CheckFacts(Copyable, Movable):
         macos: Bool,
         parallel_runtime: Bool,
         grant_key_set: Bool,
+        pool_rings: Bool = True,
     ):
         self.macos = macos
         self.parallel_runtime = parallel_runtime
         self.grant_key_set = grant_key_set
+        self.pool_rings = pool_rings
         self.libpq_probed = False
         self.libpq_error = String("")
         self.libpq_found = String("")
@@ -245,6 +270,7 @@ struct CheckFacts(Copyable, Movable):
             CompilationTarget.is_macos(),
             parallel_runtime_linked(),
             getenv(GRANT_KEY_ENV, "").byte_length() > 0,
+            pool_rings_enabled(),
         )
 
     def libpq(mut self, var error: String, var found: String):
@@ -558,6 +584,14 @@ def flag_checks(opts: ServeOptions, facts: CheckFacts) -> List[ServeCheck]:
         "set --max-connections (M0_MAX_CONNECTIONS) to " + String(MAX_CONNECTIONS)
         + " or fewer, and serve more with --workers or --threads", EXIT_CONFIG)
 
+    if opts.queue_timeout > 0:
+        _rule(out, "queue-timeout-vs-rings", facts.pool_rings,
+            "the loop can see the pool's queues",
+            "--queue-timeout (M0_QUEUE_TIMEOUT) times the pool's queues, and"
+            " M0_POOL_RING=0 keeps them in the kernel, where the loop cannot"
+            " see them: unset M0_POOL_RING",
+            "unset M0_POOL_RING", EXIT_CONFIG)
+
     # The journal's depth, whatever named it (flag or `M0_REPLAY_FRAMES`),
     # capped whether or not `--realtime` is given, though only `--realtime`
     # keeps a journal: there each loop keeps that many frames of up to 64 KB,
@@ -672,6 +706,23 @@ def app_checks(
             "no WSGI mount is left without a thread",
             wsgi_lanes_unserved_message(unserved, opts.blocking_threads),
             "add --blocking-threads " + String(len(wsgi_lanes(opts))) + " or more",
+            EXIT_CONFIG)
+    if opts.queue_timeout > 0:
+        # A queue timeout with nothing to time (SPEC E49). Refused rather
+        # than ignored: an operator who set it is counting on it. Without a
+        # pool the application runs on the loop and requests wait in the
+        # kernel, where nothing here can see them; an asyncio application
+        # queues inside its own loop.
+        var threads = pool_thread_count(opts, executor, opts.blocking_threads)
+        if compiled_mount_threads_needed(opts) > 0:
+            threads += opts.blocking_threads
+        _rule(out, "queue-timeout-threads", threads > 0,
+            String(
+                "a request waits ", opts.queue_timeout,
+                " ms at most for one of ", threads, " handler thread(s)",
+            ),
+            QUEUE_TIMEOUT_ASYNC if executor else QUEUE_TIMEOUT_NO_THREADS,
+            QUEUE_TIMEOUT_ASYNC_FIX if executor else QUEUE_TIMEOUT_NO_THREADS_FIX,
             EXIT_CONFIG)
     if descriptor_limit >= 0:
         # Last, and before any pool is built: under a hard limit this low a

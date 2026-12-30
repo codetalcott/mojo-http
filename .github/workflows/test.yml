@@ -1455,6 +1455,11 @@ jobs:
       # the same number holding half a request, which do need theirs.
       - name: Smoke test that an idle connection holds no buffer
         run: uv run poe smoke-idle-memory
+      # Past what the handler threads can serve (SPEC E49): one thread offered
+      # three times its rate under --queue-timeout, the same without it, and
+      # a burst that must be refused nothing.
+      - name: Smoke test the queue timeout under overload
+        run: uv run poe smoke-queue-timeout
       # What a Python application sees under TLS (SPEC H8): the scheme, Django's
       # CSRF check on the https origin, a hold through the pool replayed from
       # the journal, wss, and a view's own `ssl` beside the server's OpenSSL.

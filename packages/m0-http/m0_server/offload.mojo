@@ -168,9 +168,8 @@ loop's answer is to run that one request on its own thread rather than
 drop it; for an asyncio executor's, which would run it there with
 `run_until_complete`, the request waits for room instead (SPEC L39,
 `OffloadLoopState.waiting_slots`). Pool threads complete through rings
-sized for `OFFLOAD_MAX_INFLIGHT` jobs, which is all a pool with handler
-threads lets be in flight. An executor alone may have more
-(`executor_inflight`, SPEC L43); its completions are queued in its own
+sized for the pool's `max_inflight`. An executor alone may have more than a
+pool's default (`executor_inflight`, SPEC L43); its completions are queued in its own
 state, sized by `job_entries()`, and announced in datagrams of at most
 `SUBMIT_BATCH_MAX` slots.
 """
@@ -637,6 +636,57 @@ struct LaneWatch(Copyable, Movable):
         )
 
 
+def pool_rings_enabled() -> Bool:
+    """Whether a pool hands its jobs over in memory: always, but for the A/B
+    knob `M0_POOL_RING=0`. A queue the loop cannot see into cannot be timed,
+    so `--queue-timeout` is refused beside it."""
+    return getenv("M0_POOL_RING", "") != "0"
+
+
+comptime QUEUE_TARGET_SHARE = 10
+"""A standing queue is shed down to this share of the queue timeout: a
+hundred milliseconds of a second (`LaneShed`)."""
+
+
+struct LaneShed(Copyable, Movable):
+    """Whether one lane's queue is overloaded, by the wait of the job at the
+    ring's head (`OffloadPool.take_overdue`, SPEC E49).
+
+    A burst makes a queue that drains; overload makes one that stands. So a
+    job is refused once it has waited the whole timeout, and, while the
+    queue STANDS, once it has waited the target, a tenth of that. The queue
+    stands when its head's wait has been above the target at every look for
+    a whole timeout, and goes on standing until a timeout has passed with
+    nothing refused. Refusing at the timeout alone keeps a server at its
+    full rate and every answer a timeout late: the queue is then exactly a
+    timeout long for as long as the overload lasts. The two times are
+    CoDel's (RFC 8289), whose queue is of packets.
+
+    Loop-only."""
+
+    var above_since: Int
+    """The first of the unbroken run of looks that found the head past the
+    target; 0 when the last did not."""
+    var last_shed: Int
+    """When a job of this lane was last refused; 0 before the first."""
+
+    def __init__(out self):
+        self.above_since = 0
+        self.last_shed = 0
+
+    def look(mut self, waited: Int, now: Int, timeout_ns: Int) -> Bool:
+        """The loop's look at a head that has waited `waited`; whether the
+        queue stands."""
+        if waited <= timeout_ns // QUEUE_TARGET_SHARE:
+            self.above_since = 0
+            return False
+        if self.above_since == 0:
+            self.above_since = now
+        return now - self.above_since >= timeout_ns or (
+            self.last_shed != 0 and now - self.last_shed < timeout_ns
+        )
+
+
 struct OffloadPool(Movable):
     """Job storage plus the two channels; created by the caller, not the loop.
 
@@ -823,10 +873,9 @@ struct OffloadPool(Movable):
     pokes, and a thread that takes a job pokes a sibling for the rest.
     Always off without rings."""
     var debug: Bool
-    """`M0_POOL_DEBUG` was set at construction: the pool stamps `submit_ns`
-    whether or not the elastic rules are on (a pool thread reads it to
-    histogram its ring wait), and the loop and the threads print their
-    counters at shutdown. Read once here so the per-request path never
+    """`M0_POOL_DEBUG` was set at construction: a pool thread histograms its
+    ring wait, and the loop and the threads print their counters at
+    shutdown. Read once here so the per-request path never
     consults the environment."""
 
     var submit_ns: List[Int]
@@ -853,6 +902,9 @@ struct OffloadPool(Movable):
     """The word counting pool threads that hold a job and are parked for
     the interpreter lock, or 0 where there is none (`BlockingPool.start`
     sets it, to its turn block's). See `_gil_waited`."""
+
+    var lane_shed: List[LaneShed]
+    """Per lane: whether its queue is overloaded (`take_overdue`)."""
 
     var last_look: Int
     """The clock `wake_aged` last looked at, 0 before its first look.
@@ -963,7 +1015,7 @@ struct OffloadPool(Movable):
         self.stream_ack_write = -1
         self.hold_notify_fd = -1
         self.sweep_every_pass = False
-        self.ring_enabled = capacity > 0 and getenv("M0_POOL_RING", "") != "0"
+        self.ring_enabled = capacity > 0 and pool_rings_enabled()
         self.elastic = self.ring_enabled and getenv("M0_POOL_ELASTIC", "") != "0"
         self.debug = getenv("M0_POOL_DEBUG", "") != ""
         self.thread_base = 0
@@ -976,6 +1028,8 @@ struct OffloadPool(Movable):
         self.lane_watch.append(LaneWatch())
         self.job_number = List[Int](length=entries, fill=-1)
         self.gil_waiters_addr = 0
+        self.lane_shed = List[LaneShed]()
+        self.lane_shed.append(LaneShed())
         self.last_look = 0
         self.lane_gil_free = List[Bool]()
         self.lane_gil_free.append(False)
@@ -1006,12 +1060,12 @@ struct OffloadPool(Movable):
         # lane 1 on whatever the knob says.
         self.job_rings = List[Ring]()
         self.job_rings.append(
-            Ring(OFFLOAD_MAX_INFLIGHT) if self.ring_enabled else Ring()
+            Ring(self.max_inflight) if self.ring_enabled else Ring()
         )
         self.done_ring = Ring()
         self.wake_base = 0
         if self.ring_enabled:
-            self.done_ring = Ring(OFFLOAD_MAX_INFLIGHT * 2)
+            self.done_ring = Ring(self.max_inflight * 2)
             self.wake_base = external_call["malloc", Int, Int](_WAKE_BYTES)
             for w in range(_WAKE_BYTES // 8):
                 atomic_at(self.wake_base + w * 8)[] = Atomic[Int64](0)
@@ -1319,7 +1373,7 @@ struct OffloadPool(Movable):
         rings are off. A lane past the wake block's last line never gets
         here: `add_lane` refuses it first."""
         if self.ring_enabled:
-            return Ring(OFFLOAD_MAX_INFLIGHT)
+            return Ring(self.max_inflight)
         return Ring()
 
     def _ring_for(self, lane: Int) -> Ring:
@@ -1617,8 +1671,8 @@ struct OffloadPool(Movable):
         return self.debug
 
     def submitted_ns(self, slot: Int) -> Int:
-        """When the loop parked `slot`'s request (`park_request`); 0 when
-        neither the elastic rules nor `M0_POOL_DEBUG` stamp it."""
+        """When the loop parked `slot`'s request (`park_request`); 0 before
+        its first."""
         if slot < 0 or slot >= len(self.submit_ns):
             return 0
         return self.submit_ns[slot]
@@ -1726,11 +1780,12 @@ struct OffloadPool(Movable):
             return True
         return False
 
-    def jobs_pending(self) -> Bool:
-        """Whether any lane's ring holds a job no thread has taken. What
-        bounds the loop's wait (`POOL_WAKE_WAIT_MS`); always False under
-        the eager rules, where a pending job already has its wake."""
-        if not self.elastic:
+    def jobs_pending(self, timed: Bool = False) -> Bool:
+        """Whether any lane's ring holds a job no thread has taken and the
+        loop has a reason to look at. What bounds the loop's wait
+        (`POOL_WAKE_WAIT_MS`). Under the eager rules a pending job already
+        has its wake, so only a queue timeout (`timed`) is such a reason."""
+        if not self.elastic and not timed:
             return False
         for lane in range(len(self.job_rings)):
             if not self.job_rings[lane].is_empty():
@@ -1805,6 +1860,43 @@ struct OffloadPool(Movable):
                 _ = atomic_at(self._aged_wakes_addr(lane))[].fetch_add(1)
                 woken += 1
         return woken
+
+    def take_overdue(mut self, now: Int, timeout_ns: Int, mut slots: List[Int]):
+        """Take off every lane's ring the jobs that have waited too long for
+        a handler thread, oldest first, into `slots` (SPEC E49). Each is the
+        loop's again: its request parked, no thread holding it, and an
+        answer owed.
+
+        Too long is `timeout_ns`, or a tenth of it while the lane's queue
+        stands (`LaneShed`). A standing queue is never refused down past one
+        job for each of the lane's threads, which those threads will take as
+        they come back: behind views longer than the target every queued job
+        is past it, and a thread that came back to an empty ring would wait
+        for the next request to arrive.
+
+        The loop asks, and not the thread that takes a job. It costs no
+        turn at the interpreter lock, and it answers while every thread is
+        inside a view, which is when a queue is longest."""
+        for lane in range(len(self.job_rings)):
+            ref ring = self.job_rings[lane]
+            while True:
+                var pos = ring.pops()
+                var slot = 0
+                if not ring.peek(slot):
+                    self.lane_shed[lane].above_since = 0
+                    break
+                var waited = now - self.submit_ns[slot]
+                var standing = self.lane_shed[lane].look(waited, now, timeout_ns)
+                if waited < timeout_ns and not (
+                    standing
+                    and self.lane_watch[lane].pushed - pos > self.thread_count(lane)
+                ):
+                    break
+                # The job that was judged or none: a thread may have taken
+                # it since, and the one behind it has waited less.
+                if ring.pop_at(pos, slot):
+                    self.lane_shed[lane].last_shed = now
+                    slots.append(slot)
 
     def next_look(self, now: Int, age_ns: Int) -> Int:
         """When the loop must next run `wake_aged` for a pending job to be
@@ -2070,9 +2162,9 @@ struct OffloadPool(Movable):
     def park_request(mut self, slot: Int, var request: HTTPRequest):
         """Hand a request to the slot. Call immediately before `submit`, and
         only while `OffloadLoopState.accepting`, which guarantees a free
-        entry. Stamps `submit_ns` — the age `wake_aged` measures from (and,
-        under `M0_POOL_DEBUG`, what a pool thread's ring-wait histogram
-        measures from, elastic or not)."""
+        entry. Stamps `submit_ns`, whatever the wake rules: the age
+        `wake_aged` and `take_overdue` measure from, and what a pool
+        thread's ring-wait histogram does under `M0_POOL_DEBUG`."""
         var e = self._entry(slot)
         if e == Int(NO_ENTRY):
             if len(self.free_entries) == 0:
@@ -2080,8 +2172,7 @@ struct OffloadPool(Movable):
             e = self.free_entries.pop()
             self.slot_entry[slot] = Int32(e)
         self.requests[e] = request^
-        if self.elastic or self.debug:
-            self.submit_ns[slot] = perf_counter_ns()
+        self.submit_ns[slot] = perf_counter_ns()
 
     def add_lane(mut self, var prefix: String) raises:
         """Declare a submit lane serving `prefix`; returns nothing, appends.
@@ -2121,6 +2212,7 @@ struct OffloadPool(Movable):
         self.lane_pops.append(0)
         self.lane_progress.append(0)
         self.lane_watch.append(LaneWatch())
+        self.lane_shed.append(LaneShed())
         self.lane_gil_free.append(False)
 
     def submit_read_fd(self, lane: Int) -> Int:
@@ -2631,7 +2723,7 @@ struct OffloadPool(Movable):
         Retried rather than dropped, either way: a lost completion is a
         connection that never answers and a slot that is never released,
         which is a hang rather than a slow request. Neither can actually
-        fill — at most `OFFLOAD_MAX_INFLIGHT` completions exist at once and
+        fill — at most `max_inflight` completions exist at once and
         both are sized for them — so the retry is a backstop, not a spin.
         """
         if self.ring_enabled:
@@ -2795,7 +2887,8 @@ struct OffloadLoopState(Movable):
     """How many slots have `ack_owed > 0`; lets every pass skip the scan."""
 
     var inflight: Int
-    """Jobs submitted and not yet completed. Bounded by OFFLOAD_MAX_INFLIGHT."""
+    """Jobs submitted and not yet completed. Bounded by the pool's
+    `max_inflight`."""
 
     var stream_gen: List[Int]
     """The generation the head of each slot's current channel stream
@@ -3189,11 +3282,11 @@ struct OffloadLoopState(Movable):
             return False
         return self.pool()[].done_pending()
 
-    def jobs_pending(self) -> Bool:
+    def jobs_pending(self, timed: Bool = False) -> Bool:
         """`OffloadPool.jobs_pending`, False when the pool is disabled."""
         if not self.enabled():
             return False
-        return self.pool()[].jobs_pending()
+        return self.pool()[].jobs_pending(timed)
 
     def wake_aged(self, now: Int) -> Int:
         """`OffloadPool.wake_aged` at the pool's threshold, 0 when the

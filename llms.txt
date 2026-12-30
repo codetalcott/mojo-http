@@ -76,6 +76,10 @@ a proxy.
 - `--backlog N` (`M0_BACKLOG`, the system's limit) is the accept queue the
   listener asks for, 1 to 65535. A shorter one bounds how long a connection
   waits unseen when the server is behind.
+- `--queue-timeout MS` (`M0_QUEUE_TIMEOUT`, off) answers 503 with
+  `Retry-After` to a request that has waited MS for a handler thread, or a
+  tenth of it once the queue has stood for MS. The application never saw
+  it. Needs `--blocking-threads`; refused (78) for an ASGI application.
 - `--static PREFIX=DIR` serves files from the server with sendfile, ETags
   and byte ranges; a miss falls through to the application.
 - `--tls-cert FILE --tls-key FILE` (`M0_TLS_CERT`, `M0_TLS_KEY`) serves

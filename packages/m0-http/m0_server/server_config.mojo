@@ -98,6 +98,16 @@ struct ServerConfig(Copyable, Movable):
     loop's slots in use, whether an idle one was then taken back for it or
     it was refused (SPEC C23)."""
 
+    var queue_timeout_ms: Int
+    """The longest a request waits for a handler thread before the loop
+    answers it 503, in milliseconds; 0, the default, never does (SPEC E49).
+    While a queue stands it is held to a tenth of this (`LaneShed`). It
+    reaches a pool lane alone: an asyncio executor queues in its own loop."""
+
+    var queue_shed_notice: String
+    """What the loop prints, once, when it first refuses a request for
+    `queue_timeout_ms`."""
+
     var tls: TlsContext
     """TLS on every connection when `tls.on()`: the context the entry point
     built before the bind and the fork (`m0_server.tls_context.load_tls`).
@@ -130,6 +140,8 @@ struct ServerConfig(Copyable, Movable):
         self.body_timeout_notice = String("")
         self.stream_cap_notice = String("")
         self.slots_full_notice = String("")
+        self.queue_timeout_ms = 0
+        self.queue_shed_notice = String("")
         self.tls = TlsContext()
 
     def stream_reserve(self) -> Int:

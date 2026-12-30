@@ -1580,6 +1580,284 @@ def test_the_wait_is_bounded_only_while_a_job_is_pending() raises:
     assert_false(pool.jobs_pending())
 
 
+comptime _QUEUE_T = 1_000_000_000
+"""The queue tests' timeout, a second; its tenth is the target."""
+comptime _QUEUE_STEP = _QUEUE_T // 100
+
+
+def _queue_at(mut pool: OffloadPool, slot: Int, at: Int, path: String = "/q") raises:
+    """Submit `slot`'s job as if it had been at `at`."""
+    pool.park_request(slot, _request(path))
+    assert_true(pool.submit(slot, path))
+    pool.submit_ns[slot] = at
+
+
+def _overdue(mut pool: OffloadPool, now: Int) raises -> List[Int]:
+    """The loop's look at `now`: the slots it took back, each answered and
+    released, so its number leaves the lane's books as the loop has it."""
+    var slots = List[Int]()
+    pool.take_overdue(now, _QUEUE_T, slots)
+    for i in range(len(slots)):
+        assert_true(
+            Bool(pool.requests[pool._held_entry(slots[i])]),
+            "a refused job's request was gone",
+        )
+        pool.discard(slots[i])
+    return slots^
+
+
+def test_a_job_that_waited_the_timeout_is_taken_back() raises:
+    """A job no thread has taken is the loop's again once it has waited the
+    whole timeout, oldest first, whatever the queue looks like and with
+    every thread inside a view; one pushed later stays until its own time.
+
+    covers: E49
+    """
+    var pool = OffloadPool(8)
+    if not pool.ring_active():
+        return
+    pool.note_thread(0, 4)
+    var t0 = 1_000_000_000_000
+    _queue_at(pool, 1, t0)
+    _queue_at(pool, 2, t0 + 5)
+    assert_equal(len(_overdue(pool, t0 + _QUEUE_T - 1)), 0)
+    var first = _overdue(pool, t0 + _QUEUE_T)
+    assert_equal(len(first), 1)
+    assert_equal(first[0], 1)
+    assert_equal(_next_slot(pool), 2)
+    assert_equal(len(_overdue(pool, t0 + 2 * _QUEUE_T)), 0)
+
+
+def test_a_request_is_timed_from_its_arrival_under_the_eager_rules_too() raises:
+    """`M0_POOL_ELASTIC=0` turns the wake rules off and not the clock: a
+    request parked a moment ago has waited a moment. Unstamped, it read as
+    having waited since the clock began and was refused at the first look."""
+    _ = setenv("M0_POOL_ELASTIC", "0", True)
+    var pool = OffloadPool(8)
+    _ = setenv("M0_POOL_ELASTIC", "", True)
+    if not pool.ring_active():
+        return
+    assert_false(pool.elastic_active())
+    pool.note_thread(0, 1)
+    pool.park_request(1, _request("/q"))
+    assert_true(pool.submit(1))
+    var now = perf_counter_ns()
+    assert_equal(len(_overdue(pool, now)), 0)
+    assert_equal(len(_overdue(pool, now + _QUEUE_T)), 1)
+
+
+def test_a_burst_that_drains_inside_the_timeout_is_refused_nothing() raises:
+    """32 requests at once for a 200 ms view on eight threads: the last
+    eight wait 600 ms, six times the target, and every one is served. A
+    burst makes a queue that drains, and the timeout is a second."""
+    var pool = OffloadPool(32)
+    if not pool.ring_active():
+        return
+    pool.note_thread(0, 8)
+    var t0 = 1_000_000_000_000
+    for slot in range(32):
+        _queue_at(pool, slot, t0)
+    var served = 0
+    for look in range(100):
+        var now = t0 + look * _QUEUE_STEP
+        if look % 20 == 0:
+            for _ in range(min(8, 32 - served)):
+                assert_equal(_next_slot(pool), served)
+                served += 1
+        assert_equal(len(_overdue(pool, now)), 0, "a burst was refused")
+    assert_equal(served, 32)
+
+
+def _stand(mut pool: OffloadPool, t0: Int, depth: Int) raises -> Int:
+    """Overload, up to the moment the queue is found to stand: a job pushed
+    and one taken each step, `depth` always queued, so the head has waited
+    `depth` steps at every look, past the target and well short of the
+    timeout. Returns the look at which the timeout has passed, not taken
+    yet. Slot numbers go round 0 to 63."""
+    var pushed = 0
+    for back in range(depth):
+        _queue_at(pool, pushed % 64, t0 - (depth - back) * _QUEUE_STEP)
+        pushed += 1
+    for look in range(100):
+        var now = t0 + look * _QUEUE_STEP
+        assert_equal(len(_overdue(pool, now)), 0, "refused before the queue had stood a timeout")
+        pool.discard(_next_slot(pool))
+        _queue_at(pool, pushed % 64, now)
+        pushed += 1
+    return t0 + _QUEUE_T
+
+
+def test_a_standing_queue_is_held_to_the_target() raises:
+    """Overload makes a queue that stands: once its head has waited past
+    the target at every look for a whole timeout, every job past the target
+    is taken back, and so is each that passes it from then on, though none
+    had waited a third of the timeout. A timeout with nothing refused ends
+    it: the next queue is judged from its beginning."""
+    var pool = OffloadPool(64)
+    if not pool.ring_active():
+        return
+    pool.note_thread(0, 1)
+    var now = _stand(pool, 1_000_000_000_000, 30)
+    # Queued: one job a step for 30 steps, so 20 have waited past ten.
+    var taken = _overdue(pool, now)
+    assert_equal(len(taken), 20)
+    var head = -1
+    assert_true(pool.job_rings[0].peek(head))
+    assert_equal(pool.submit_ns[head], now - 10 * _QUEUE_STEP)
+    # A step on, the next has passed it too.
+    assert_equal(len(_overdue(pool, now + _QUEUE_STEP)), 1)
+
+    # The threads catch up: the queue empties, and a timeout goes by.
+    while not pool.job_rings[0].is_empty():
+        pool.discard(_next_slot(pool))
+    var later = now + _QUEUE_STEP + _QUEUE_T
+    assert_equal(len(_overdue(pool, later)), 0)
+    for slot in range(8):
+        _queue_at(pool, slot, later)
+    for look in range(50):
+        assert_equal(
+            len(_overdue(pool, later + look * _QUEUE_STEP)), 0,
+            "a new queue was refused as the old one's",
+        )
+
+
+def test_a_queue_that_falls_to_the_target_no_longer_stands() raises:
+    """The head's wait has to be past the target at EVERY look for a
+    timeout. Each look that finds it at or under the target starts the
+    count again, so a server that keeps catching up refuses nothing."""
+    var pool = OffloadPool(64)
+    if not pool.ring_active():
+        return
+    pool.note_thread(0, 1)
+    var t0 = 1_000_000_000_000
+    for wave in range(5):
+        var start = t0 + wave * 60 * _QUEUE_STEP
+        for slot in range(8):
+            _queue_at(pool, slot, start)
+        for look in range(55):
+            assert_equal(
+                len(_overdue(pool, start + look * _QUEUE_STEP)), 0,
+                "a wave that drained was refused",
+            )
+        for _ in range(8):
+            pool.discard(_next_slot(pool))
+        # Nothing looks while the ring is empty; the next wave's first look
+        # finds its head fresh.
+
+
+def test_a_look_at_an_empty_ring_ends_the_queue() raises:
+    """A queue that was taken to nothing is over, though nobody saw its head
+    fresh again: the next one, first looked at when it is already past the
+    target, is not the old one still standing."""
+    var pool = OffloadPool(64)
+    if not pool.ring_active():
+        return
+    pool.note_thread(0, 1)
+    var t0 = 1_000_000_000_000
+    _queue_at(pool, 1, t0)
+    assert_equal(len(_overdue(pool, t0 + 50 * _QUEUE_STEP)), 0)
+    pool.discard(_next_slot(pool))
+    assert_equal(len(_overdue(pool, t0 + 60 * _QUEUE_STEP)), 0)
+    for slot in range(2, 6):
+        _queue_at(pool, slot, t0 + 100 * _QUEUE_STEP)
+    assert_equal(
+        len(_overdue(pool, t0 + 150 * _QUEUE_STEP)), 0,
+        "a new queue was refused as the old one's",
+    )
+
+
+def test_a_standing_queue_keeps_a_job_for_each_thread() raises:
+    """Behind views longer than the target every queued job is past it, and
+    a thread that came back to an empty ring would wait for the next
+    request. One job for each of the lane's threads is left, until it has
+    waited the timeout like any other."""
+    var pool = OffloadPool(64)
+    if not pool.ring_active():
+        return
+    pool.note_thread(0, 4)
+    var now = _stand(pool, 1_000_000_000_000, 30)
+    # 26 of the 30 could go by depth and 20 by age: age decides.
+    assert_equal(len(_overdue(pool, now)), 20)
+    # Nobody comes back for a while: all ten pass the target, six go.
+    assert_equal(len(_overdue(pool, now + 20 * _QUEUE_STEP)), 6)
+    assert_equal(len(_overdue(pool, now + 60 * _QUEUE_STEP)), 0)
+    # The four left were pushed 4 to 1 steps before `now`.
+    assert_equal(len(_overdue(pool, now + _QUEUE_T)), 4)
+
+
+def test_each_lane_is_judged_by_its_own_queue() raises:
+    """One mount's overload refuses nothing of another's: a lane's head,
+    its standing and its threads are its own."""
+    var pool = OffloadPool(64)
+    if not pool.ring_active():
+        return
+    pool.add_lane("/slow")
+    pool.add_lane("")
+    pool.note_thread(0, 1)
+    pool.note_thread(1, 1)
+    var t0 = 1_000_000_000_000
+    for slot in range(4):
+        _queue_at(pool, slot, t0, "/slow/x")
+    _queue_at(pool, 40, t0 + _QUEUE_T - 5 * _QUEUE_STEP, "/fast")
+    _queue_at(pool, 41, t0 + _QUEUE_T - 5 * _QUEUE_STEP, "/fast")
+    var taken = _overdue(pool, t0 + _QUEUE_T)
+    assert_equal(len(taken), 4)
+    for i in range(4):
+        assert_equal(taken[i], i)
+    assert_equal(len(_overdue(pool, t0 + _QUEUE_T + 10 * _QUEUE_STEP)), 0)
+    assert_equal(_next_slot(pool, 1), 40)
+
+
+def test_a_pool_holds_every_job_it_was_built_for() raises:
+    """A pool built for more than `OFFLOAD_MAX_INFLIGHT` jobs has rings as
+    deep: under a queue timeout a request must never find one full, which
+    would run it on the loop that does the timing. Both ways: every job is
+    taken and every completion read. On the first lane, whose ring the pool
+    is built with, and on one added after it."""
+    var jobs = 600
+    var pool = OffloadPool(jobs, jobs)
+    if not pool.ring_active():
+        return
+    pool.add_lane("/a")
+    pool.add_lane("/m")
+    # A loop in the middle of a pass: one that waits is poked for every
+    # completion, and Linux's channel is full at 555 with nobody reading.
+    pool.set_loop_parked(False)
+    var paths: List[String] = ["/a/x", "/m/x"]
+    for lane in range(2):
+        for slot in range(jobs):
+            pool.park_request(slot, _request(paths[lane]))
+            assert_true(
+                pool.submit(slot, paths[lane]), "the ring filled before the pool"
+            )
+        for slot in range(jobs):
+            assert_equal(_next_slot(pool, lane), slot)
+            pool.put_response(slot, OK("ok", "text/plain"))
+            pool.complete(slot)
+        var done = List[Int]()
+        pool.drain_completions_into(done, False)
+        assert_equal(len(done), jobs)
+        for slot in range(jobs):
+            _ = pool.take_response(slot)
+
+
+def test_a_queue_timeout_bounds_the_wait_under_the_eager_rules_too() raises:
+    """With `M0_POOL_ELASTIC=0` a pending job already has its wake, so the
+    loop slept its full second on top of it, and would look at a timed
+    queue once a second. A timed queue is a reason to look."""
+    _ = setenv("M0_POOL_ELASTIC", "0", True)
+    var pool = OffloadPool(8)
+    _ = setenv("M0_POOL_ELASTIC", "", True)
+    if not pool.ring_active():
+        return
+    pool.park_request(3, _request("/a"))
+    assert_true(pool.submit(3))
+    assert_false(pool.jobs_pending())
+    assert_true(pool.jobs_pending(timed=True))
+    assert_equal(_next_slot(pool), 3)
+    assert_false(pool.jobs_pending(timed=True))
+
+
 def test_the_loop_looks_when_a_heads_threshold_runs_out() raises:
     """The look's timing (`OffloadPool.next_look`). A job pushed beside a
     busy thread wakes nobody at the push -- the elastic rule -- and the
