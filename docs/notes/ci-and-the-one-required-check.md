@@ -245,6 +245,12 @@ Both stay capped at 35, twice the slowest of each. `unit-gates` at 30 would
 leave its 17.6-minute run 1.7 times its length, where every cap here is
 about twice.
 
+On 2026-12-30 `unit-gates` reached its cap, 45 minutes by then: main's run was
+cancelled on ubuntu with every step it had reached green. The Mojo pool's
+sabotage was its last long step, 15 to 18 of the job's 33 to 45 minutes in
+that day's three runs, and it grows by a compile with every rule. It is a job
+of its own now, `pool-sabotage`, on ubuntu alone.
+
 The runner's CPU moves a job more than the split does. On an EPYC 7763 the
 two ran 15.8-17.5 and 15.9-17.6 minutes, even, and an EPYC 9V45 ran
 `unit-tests` in 10.4-11.2. #486's own run drew a 7763 for `unit-tests`
