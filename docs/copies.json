@@ -79,7 +79,7 @@
    "page": "apps/site/home.md",
    "opens": "- A slow view does not",
    "rows": {
-    "E17": "eb0f70e91422"
+    "E17": "adcf8f0762c4"
    }
   },
   {
@@ -474,7 +474,7 @@
    "page": "llms.txt",
    "opens": "Zero-config topology follows the protocol: WSGI gets one loop with a pool",
    "rows": {
-    "E17": "eb0f70e91422",
+    "E17": "adcf8f0762c4",
     "E20": "f459037c30c2"
    }
   },
@@ -1601,7 +1601,7 @@
   },
   {
    "page": "apps/site/home.md",
-   "opens": "No HTTP/2: terminate it at a proxy, as with gunicorn. TLS needs none:",
+   "opens": "No HTTP/2: terminate it at a proxy. TLS needs none:",
    "rows": {
     "H1": "9f1f8c36a272",
     "H10": "53c50c53bd2a"

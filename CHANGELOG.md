@@ -13,6 +13,23 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
+### Changed
+
+- **A fast request beside slow views starts at once** (SPEC E47). When
+  every handler thread that was busy was inside a slow view, m0serve
+  waited 200 µs before waking an idle one. It now wakes one as the request
+  arrives. At 2,000 requests a second beside four 200 ms views, the median
+  Django request on Linux takes 0.16 ms, down from 0.51 and the same as
+  with no slow view.
+- **Handler threads stop trading the GIL over a queue of short requests**
+  (SPEC E48). Once two or more were awake at saturation they took turns a
+  millisecond at a time and could go on for seconds, each adding a
+  millisecond to the p99. One now drains the queue and the others park.
+  A trivial Django view at 16 connections serves 1.13x the requests on
+  Linux and 1.07x on macOS (Apple M4 and an aarch64 VM on it), with about
+  a half and a third of the p99. Views that wait or compute for 200 µs or
+  more keep their threads, and so does every application under `--mount`.
+
 ### Fixed
 
 - **A key encrypted with a passphrase is refused, not waited on.** Given

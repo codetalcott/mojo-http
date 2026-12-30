@@ -27,7 +27,7 @@ from m0_server.loop.state import LoopState
 from m0_server.service import HTTPService
 from m0_server.offload import (
     JOB_STOP, JOB_REQUEST, JOB_NONE, JOB_WS_MESSAGE,
-    OffloadPool, OffloadLoopState, OFFLOAD_MAX_INFLIGHT, NO_ENTRY, STREAM_GEN_NONE,
+    LaneWatch, OffloadPool, OffloadLoopState, OFFLOAD_MAX_INFLIGHT, NO_ENTRY, STREAM_GEN_NONE,
     EXECUTOR_MAX_INFLIGHT, executor_inflight, SUBMIT_RETRY_FIRST_NS, SUBMIT_RETRY_MAX_NS,
     make_stream_ack_pair, drain_ack_fd, stream_gen_seed,
     COMPLETE_BATCH_MAX, SUBMIT_BATCH_MAX, TAG_JOB_BATCH, POOL_SPIN_NS,
@@ -1088,6 +1088,237 @@ def test_submit_wakes_nobody_while_a_sibling_is_busy() raises:
     pool.note_parked(0, -2)
     pool.note_thread(0, -2)
     assert_equal(_next_slot(pool), 2)
+
+
+def _stuck_lane(mut pool: OffloadPool, threads: Int) raises:
+    """Lane 0 with `threads` threads, all but one parked, and the busy one
+    inside a view: it took slot 7's job, and the loop has looked twice
+    since, a threshold (`_STUCK_T`) apart. The loop's clock runs from the
+    job's own push, so no real time is spent."""
+    pool.note_thread(0, threads)
+    pool.note_parked(0, threads - 1)
+    pool.park_request(7, _request("/slow"))
+    assert_true(pool.submit(7))
+    assert_equal(pool.wakes_in_flight(0), 0)
+    assert_equal(_next_slot(pool), 7)
+    var t0 = pool.submit_ns[7]
+    # The look that first sees the job taken, and one a threshold later.
+    _ = pool.wake_aged(t0 + 1, _STUCK_T)
+    _ = pool.wake_aged(t0 + 1 + _STUCK_T, _STUCK_T)
+    _ = pool.wake_aged(t0 + 1 + 2 * _STUCK_T, _STUCK_T)
+
+
+comptime _STUCK_T = 1_000_000_000
+"""The stuck tests' threshold: a second, which no pause between two lines
+of a test crosses."""
+
+
+def test_submit_wakes_a_sibling_when_every_busy_thread_is_stuck() raises:
+    """The one busy thread has been inside its view for a threshold, so it
+    is not coming back for the next job: the push wakes a parked sibling
+    itself, and the job does not wait the threshold out behind it. One
+    wake: a second push finds the first job still queued, which already has
+    its thread on the way.
+
+    covers: E47
+    """
+    var pool = OffloadPool(8)
+    if not pool.elastic_active():
+        return
+    _stuck_lane(pool, 3)
+    pool.park_request(1, _request("/fast"))
+    assert_true(pool.submit(1))
+    assert_equal(pool.wakes_in_flight(0), 1)
+    pool.park_request(2, _request("/fast"))
+    assert_true(pool.submit(2))
+    assert_equal(pool.wakes_in_flight(0), 1)
+
+
+def test_submit_wakes_nobody_beside_a_thread_that_just_took_a_job() raises:
+    """One thread is stuck in a view and another took a job after the last
+    look: that one is coming back in microseconds, so the push wakes
+    nobody. Once its job is answered and it has parked, the stuck thread is
+    the only busy one again and the next push wakes.
+
+    covers: E47
+    """
+    var pool = OffloadPool(8)
+    if not pool.elastic_active():
+        return
+    _stuck_lane(pool, 3)
+    # A sibling wakes and takes the first fast job.
+    pool.park_request(1, _request("/fast"))
+    assert_true(pool.submit(1))
+    assert_equal(pool.wakes_in_flight(0), 1)
+    pool.note_parked(0, -1)
+    sleep(0.0002)
+    assert_equal(_next_slot(pool), 1)
+    assert_equal(pool.wakes_in_flight(0), 0)
+    pool.park_request(2, _request("/fast"))
+    assert_true(pool.submit(2))
+    assert_equal(pool.wakes_in_flight(0), 0)
+    # It comes back for that one too, answers both, and parks.
+    assert_equal(_next_slot(pool), 2)
+    for slot in range(1, 3):
+        pool.put_response(slot, OK("fast"))
+        pool.complete(slot)
+    assert_equal(len(pool.drain_completions()), 2)
+    for slot in range(1, 3):
+        _ = pool.take_response(slot)
+    pool.note_parked(0, 1)
+    pool.park_request(3, _request("/fast"))
+    assert_true(pool.submit(3))
+    assert_equal(pool.wakes_in_flight(0), 1)
+
+
+def test_submit_wakes_nobody_beside_a_thread_between_two_jobs() raises:
+    """A thread that is neither parked nor spinning and has no job out is
+    on its way to the ring: the push wakes nobody, whatever the others are
+    stuck in.
+
+    covers: E47
+    """
+    var pool = OffloadPool(8)
+    if not pool.elastic_active():
+        return
+    _stuck_lane(pool, 3)
+    pool.note_parked(0, -1)
+    pool.park_request(1, _request("/fast"))
+    assert_true(pool.submit(1))
+    assert_equal(pool.wakes_in_flight(0), 0)
+
+
+def test_a_gil_free_lane_keeps_its_own_threshold() raises:
+    """A Mojo or hold mount's lane is looked at 10 µs after a push already,
+    and a wake at every push cost its trivial route a fifth of its rate:
+    the stuck rule leaves it alone.
+
+    covers: E47
+    """
+    var pool = OffloadPool(8)
+    if not pool.elastic_active():
+        return
+    pool.set_lane_gil_free(0)
+    _stuck_lane(pool, 3)
+    pool.park_request(1, _request("/native"))
+    assert_true(pool.submit(1))
+    assert_equal(pool.wakes_in_flight(0), 0)
+
+
+def test_a_job_whose_thread_waited_for_the_interpreter_is_not_stuck() raises:
+    """A pool thread takes its job and then waits for the GIL, a slice for
+    each thread ahead of it, so its job has been out as long as a slow
+    view's when it starts to run. The loop looks while the pool's waiter
+    word is up and counts nothing; the thread gets the GIL, and a push then
+    wakes nobody beside it. Once the job has been running for a threshold
+    it is stuck like any other, and a push wakes.
+
+    covers: E47
+    """
+    var pool = OffloadPool(8)
+    if not pool.elastic_active():
+        return
+    var waiters = List[Int64](length=1, fill=1)
+    pool.gil_waiters_addr = Int(waiters.unsafe_ptr())
+    _stuck_lane(pool, 3)
+    waiters[0] = 0
+    pool.park_request(1, _request("/fast"))
+    assert_true(pool.submit(1))
+    assert_equal(pool.wakes_in_flight(0), 0)
+    assert_equal(_next_slot(pool), 1)
+    pool.put_response(1, OK("fast"))
+    pool.complete(1)
+    assert_equal(len(pool.drain_completions()), 1)
+    _ = pool.take_response(1)
+    var t1 = pool.submit_ns[1]
+    for look in range(3):
+        _ = pool.wake_aged(t1 + 1 + (3 + look) * _STUCK_T, _STUCK_T)
+    pool.park_request(2, _request("/fast"))
+    assert_true(pool.submit(2))
+    assert_equal(pool.wakes_in_flight(0), 1)
+    pool.gil_waiters_addr = 0
+    _ = waiters
+
+
+def test_a_burst_taken_late_is_not_stuck() raises:
+    """The age that counts is the time since a thread TOOK the job, never
+    since the push: at saturation the last job of a burst has waited its
+    turn behind the others and is microseconds from done when the next
+    burst arrives. The thread takes a job pushed two thresholds ago, the
+    loop has not looked since, and the push wakes nobody.
+
+    covers: E47
+    """
+    var pool = OffloadPool(8)
+    if not pool.elastic_active():
+        return
+    pool.note_thread(0, 2)
+    pool.note_parked(0, 1)
+    pool.park_request(1, _request("/burst"))
+    assert_true(pool.submit(1))
+    # Two looks pass with the job still queued; the wake they send is the
+    # age check's, retired here so the count below is the push's.
+    var t0 = pool.submit_ns[1]
+    for look in range(3):
+        _ = pool.wake_aged(t0 + 1 + look * _STUCK_T, _STUCK_T)
+    pool.note_parked(0, -1)
+    sleep(0.0002)
+    assert_equal(_next_slot(pool), 1)
+    pool.note_parked(0, 1)
+    assert_equal(pool.wakes_in_flight(0), 0)
+    pool.park_request(2, _request("/burst"))
+    assert_true(pool.submit(2))
+    assert_equal(pool.wakes_in_flight(0), 0)
+
+
+def test_the_lane_watch_counts_what_a_recount_finds() raises:
+    """`LaneWatch` keeps running counts, and a count that drifted by one
+    would leave a lane that never wakes early again, or always does, with
+    nothing failing. Two thousand pushes, pops, answers and looks in a
+    fixed pseudo-random order, each followed by a recount from the list of
+    jobs that are out.
+
+    covers: E47
+    """
+    var watch = LaneWatch()
+    var queued = List[Int]()
+    var taken = List[Int]()
+    var pops = 0
+    var now = 1_000
+    var seed = 12_345
+    var stuck_seen = 0
+    for _ in range(2_000):
+        seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648
+        var step = (seed >> 8) % 8
+        now += (seed >> 12) % 60
+        # At most four out, or the queue only grows and nothing is stuck.
+        if step < 3 and len(queued) + len(taken) < 4:
+            queued.append(watch.push())
+        elif step < 5 and len(queued) > 0:
+            taken.append(queued.pop(0))
+            pops += 1
+        elif step < 7 and len(taken) > 0:
+            # Answers come back in any order.
+            watch.back(taken.pop((seed >> 16) % len(taken)))
+        else:
+            if watch.due(now, 100):
+                watch.look(pops, now)
+        var fresh = 0
+        var since_mark = 0
+        for number in queued:
+            fresh += 1 if number >= watch.known else 0
+            since_mark += 1 if number >= watch.mark else 0
+        for number in taken:
+            fresh += 1 if number >= watch.known else 0
+            since_mark += 1 if number >= watch.mark else 0
+        assert_equal(watch.out, len(queued) + len(taken))
+        assert_equal(watch.fresh, fresh)
+        assert_equal(watch.since_mark, since_mark)
+        if watch.stuck(now, 100):
+            stuck_seen += 1
+            assert_equal(len(queued), 0)
+    # The order above does reach the state the rule is about.
+    assert_true(stuck_seen > 0)
 
 
 def test_submit_wakes_nobody_while_a_sibling_spins() raises:
@@ -2327,6 +2558,85 @@ def test_a_job_behind_a_slow_sibling_is_taken_once_the_loop_wakes_a_parked_one()
     threads.join_all()
     assert_true(threads.all_ok())
     assert_equal(pool.thread_count(0), 0)
+
+
+def _stand_down_thread(arg: Int) -> Int:
+    """A registered thread that stands down once, notes what it was handed
+    back, then serves like any other until its pill."""
+    var block = ThreadBlock(arg)
+    ref pool = Pointer[OffloadPool, MutUntrackedOrigin](
+        unsafe_from_address=block.get(BLK_USER)
+    )[]
+    var buf = _job_buffer()
+    var tid = pool.register_thread(0)
+    var handed = pool.stand_down(0, buf, tid)
+    block.set(_BLK_SERVED, handed.kind)
+    while handed.kind != JOB_STOP:
+        var job = pool.next_job(0, buf, tid)
+        if job.kind == JOB_STOP:
+            break
+        _ = pool.take_request(job.slot)
+        pool.put_response(job.slot, OK(String("x")))
+        pool.complete(job.slot)
+    pool.unregister_thread(tid, 0)
+    block.set(BLK_STATUS, STATUS_OK)
+    return 0
+
+
+def test_a_thread_that_stood_down_is_woken_when_the_ring_does_not_move() raises:
+    """`stand_down` parks a thread with a job on the ring, on the word of a
+    sibling that has one in hand. Here that sibling never comes back, as if
+    its job were a slow view: the job is still there twenty milliseconds
+    on, and the loop's age check wakes the thread that stood down, which
+    takes it.
+
+    covers: E48
+    """
+    var pool = OffloadPool(8)
+    if not pool.elastic_active():
+        return
+    # The sibling: on the lane, never parked, and never seen again.
+    pool.note_thread(0, 1)
+    pool.park_request(1, _request("/queued"))
+    assert_true(pool.submit(1))
+    _ = pool.wake_aged(perf_counter_ns(), 1_000_000_000)
+    var threads = ThreadSet(1)
+    pool.reserve_threads(1)
+    var body = _stand_down_thread
+    threads.block(0).set(BLK_USER, pool.addr())
+    threads.spawn(0, Pointer(to=body).unsafe_bitcast[Int]()[])
+    _await_parked(pool, 1)
+    sleep(0.02)
+    assert_true(pool.jobs_pending())
+    assert_equal(len(pool.drain_completions()), 0)
+    assert_equal(pool.wake_aged(perf_counter_ns(), 1_000_000), 1)
+    assert_true(_await_completion(pool, 1, 2_000_000_000) >= 0)
+    pool.note_thread(0, -1)
+    pool.stop(1)
+    threads.join_all()
+    assert_true(threads.all_ok())
+    assert_equal(threads.block(0).get(_BLK_SERVED), JOB_NONE)
+
+
+def test_only_a_registered_thread_of_an_elastic_gil_pool_stands_down() raises:
+    """A park that leaves the ring to somebody else is safe only where the
+    loop looks for it (elastic), where a second thread is a GIL waiter and
+    not a core (`parallel`), and where the wake is by name (registered).
+    Anywhere else `stand_down` returns at once: parking here would block
+    this test for good.
+
+    covers: E48
+    """
+    var buf = _job_buffer()
+    var pool = OffloadPool(8)
+    if not pool.elastic_active():
+        return
+    assert_equal(pool.stand_down(0, buf, -1).kind, JOB_NONE)
+    pool.reserve_threads(1)
+    var tid = pool.register_thread(0)
+    pool.set_parallel(True)
+    assert_equal(pool.stand_down(0, buf, tid).kind, JOB_NONE)
+    pool.unregister_thread(tid, 0)
 
 
 def test_a_parked_thread_is_woken_for_every_job() raises:

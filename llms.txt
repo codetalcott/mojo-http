@@ -7,11 +7,11 @@
 > cross-worker publish, needing on one machine neither Channels nor Redis
 > nor a second process; across machines, Postgres NOTIFY is the bus. It is
 > Pushpin's GRIP pattern (`Grip-Hold`, `Grip-Channel`) moved into the
-> server that runs the view. On throughput it is level with the fast
-> servers: per core it ties uvicorn with uvloop on bare ASGI on macOS and
-> trails it a little on Linux, ties Granian on bare WSGI, and leads
-> uvicorn on the fast-request tail under mixed load; the benchmarks page
-> has the numbers, each rendered from a dated artifact.
+> server that runs the view. On throughput it is level with Granian on
+> bare WSGI and behind Granian 3 on bare ASGI, where per core it ties
+> uvicorn with uvloop on macOS and trails uvicorn with zuvloop and zttp.
+> It leads uvicorn on uvloop or asyncio on the fast-request tail under
+> mixed load. The benchmarks page has the numbers, each dated.
 
 Platforms: macOS arm64 (13+), Linux x86_64 and aarch64 with glibc 2.35+
 (Ubuntu 22.04, Debian 12, RHEL 10 and later; not RHEL 9 or Amazon Linux
