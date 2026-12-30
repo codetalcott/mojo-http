@@ -286,8 +286,8 @@ Starlette 1.10.0, uvicorn 0.54.0, CPython 3.14.7; `fasthtml` at `638facb`,
 on an M4). The first run of `uv run poe fasthtml-canary`, the comparison
 moved into the tree as `scripts/fasthtml_compare/` (SPEC L36): 31
 applications, of which both servers served 21 and neither served 10, and no
-difference beyond the four [the FastHTML page](FASTHTML.md) lists. Of the
-10, eight import a package the run does not install, `todos2` uses a
+difference beyond the four [the FastHTML page](FASTHTML.md) then listed. Of
+the 10, eight import a package the run does not install, `todos2` uses a
 `database` name python-fasthtml no longer exports, and `00_game_of_life`
 schedules a task at import (L26). The pty terminal example is not in the
 run; served by hand the same day, the shell it starts held no server
@@ -297,6 +297,33 @@ the run repeats such a request and reports the count. Not re-run: two
 workers, and the September scenarios the tree's copy leaves out (Game of
 Life's broadcast, the chat example, the SSE clock under 40 clients, the
 chunked chatbot).
+
+**Re-run at the newest releases, 2026-12-30** (python-fasthtml 0.15.16,
+Starlette 1.11.2, uvicorn 0.58.0, CPython 3.14.7; `fasthtml` at `8174f5f`,
+`fasthtml-example` at `4e1ae53`; m0serve from `main` at `6571ff2f`, macOS
+27.2.1 on an M4). `uv run poe fasthtml-canary`: 31 applications, of which
+both servers served 22 and neither served 9, and one finding, the one the
+weekly run of 2026-12-23 reported from Linux at python-fasthtml 0.15.9. A
+multipart upload sent chunked, to a handler taking an `UploadFile`, was one
+of the four differences on the page, and both servers now answer it `200`
+with the file.
+
+FastHTML changed, and neither server did. Through 0.15.5 its `parse_form`
+read a request with no `Content-Length` as an empty form. uvicorn's scope
+keeps `transfer-encoding: chunked` and got a `400`; m0serve's carries the
+de-chunked length (L25) and got the file. From 0.15.6 (FastHTML commit
+`d2a0e89`) an empty form is a `Content-Length` that is present and no
+longer than the closing boundary, so a request without one is parsed.
+Checked the same day by serving the `surface` scenario at 0.15.5 and at
+0.15.6 from one `bin/m0serve`, every other package at the same version: the
+`400` is there at 0.15.5 and gone at 0.15.6.
+
+The difference is off the page's list, so the run fails if the two servers
+answer that request differently again. The scope's headers still differ, as
+L25 has them. `00_game_of_life` now starts under both servers: the example
+no longer schedules a task at import. Of the 9, eight import a package the
+run does not install and `todos2` still uses `database`. Not re-run: two
+workers.
 
 ## In production — 2026-09-12, textshelf's streams on the hold mount (m0serve 1.2.0)
 

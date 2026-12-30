@@ -42,7 +42,10 @@ def scenario(srv, steps):
     add("POST /json", c.post("/json", json={"k": ["v", 1, None], "u": "é✓"}))
     add("POST /form", c.post("/form", data={"x": ["1", "2"], "y": "é ✓ &="}))
     add("POST /upload sized", c.post("/upload", files={"myFile": ("résumé ✓.bin", b"z" * 200000, "application/octet-stream")}))
-    # The same multipart body with no Content-Length.
+    # The same multipart body with no Content-Length. Through python-fasthtml
+    # 0.15.5 this was a listed difference: FastHTML read the missing length as
+    # an empty form, so uvicorn's scope got a 400 and m0serve's (L25) the file.
+    # From 0.15.6 both hand the handler the file, and a difference here fails.
     req = httpx.Request("POST", srv.base + "/upload", files={"myFile": ("c.bin", b"z" * 200000, "application/octet-stream")})
     raw = req.read()
     add("POST /upload chunked", c.post("/upload", content=(raw[i:i + 8192] for i in range(0, len(raw), 8192)),

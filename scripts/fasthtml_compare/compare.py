@@ -76,15 +76,6 @@ EXPECTED = [
         "row": "L25",
     },
     {
-        "id": "chunked-upload",
-        "scenario": "surface", "step": "POST /upload chunked",
-        "m0": "got 200000 bytes", "uv": "Missing required field",
-        "what": "a multipart upload sent chunked, to a handler taking an `UploadFile`",
-        "m0serve": "the handler receives the file",
-        "uvicorn": "FastHTML answers `400`: it reads a missing `Content-Length` as an empty form",
-        "row": "L25",
-    },
-    {
         "id": "encoded-slash",
         "scenario": "surface", "step": "GET /p/slash",
         "m0": "name=a%2Fb", "uv": "404 Not Found",
