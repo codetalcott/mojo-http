@@ -29,6 +29,14 @@ default is listed under **Behaviour changes**
   Linux and 1.07x on macOS (Apple M4 and an aarch64 VM on it), with about
   a half and a third of the p99. Views that wait or compute for 200 µs or
   more keep their threads, and so does every application under `--mount`.
+- **An idle connection holds no buffer** (SPEC C29). Each connection kept
+  a receive, a staging and an encoding buffer of 4 KiB from its accept to
+  its close. They are lent now, while a request is arriving or a response
+  is going out. 10,000 keep-alive connections between requests took
+  101 MB on Linux and take none past the tables sized at startup, under
+  1 KiB a connection of `--max-connections`. An idle TLS connection went
+  from 19.7 to 13.6 KiB, and a quiet SSE hold from 8.2 to 0.2. Throughput
+  is the same.
 
 ### Fixed
 

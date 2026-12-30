@@ -100,14 +100,6 @@ comptime STREAM_REFUSED_RETRY_S = 5
 # as immediate after a click. `M0_SSE_FLUSH_MS` overrides it; 0 sends none.
 comptime SSE_FLUSH_MS = 150
 comptime SSE_FLUSH_COMMENT = ": flush\n\n"
-# The most of a grown buffer a slot keeps once its connection closes. A
-# slot's receive and encode buffers start at one read (4 KiB) and grow to
-# the largest request or response they have held; `_close_slot` hands one
-# past this (or past the configured read size, if that is larger) back to
-# the allocator, so a burst of uploads is not pinned to the slots it used
-# (review record LF25). Ordinary requests and pages stay under it and keep
-# their buffers warm from one connection to the next.
-comptime SLOT_BUFFER_KEEP = 64 * 1024
 comptime UNUSED: Int = -1
 # A loop whose every slot is in use takes one back for a new connection
 # from a connection one of its deadlines is already counting down (SPEC
@@ -664,6 +656,51 @@ def _head_arriving(st: LoopState, slot: Int) -> Bool:
     )
 
 
+# The four sites a connection's buffers are lent and given back at
+# (`SpareBuffers`). A buffer is given back where the connection starts to
+# wait, never by whoever finds it waiting.
+
+
+@always_inline
+def _lend_recv(mut st: LoopState, slot: Int):
+    """A read of a request's head is about to happen: a buffer to read into,
+    unless the connection still has its own, with part of a request in it."""
+    if st.provision_pool.provisions[slot].recv_buffer.capacity() == 0:
+        st.provision_pool.provisions[slot].recv_buffer = st.provision_pool.spare.lend()
+
+
+@always_inline
+def _settle_recv(mut st: LoopState, slot: Int):
+    """The connection waits: give its receive buffer back, unless something
+    in it is still to be answered.
+
+    What is past `request_end` is: a request pipelined behind the one being
+    answered, which a stream's end goes on to. Between requests
+    `request_end` is 0, so anything at all is, a partial head the most
+    ordinary case. `head_start` is 0 whenever the buffer is empty."""
+    if (
+        st.provision_pool.provisions[slot].request_end
+        < len(st.provision_pool.provisions[slot].recv_buffer)
+    ):
+        return
+    st.provision_pool.provisions[slot].head_start = 0
+    st.provision_pool.spare.take_back(st.provision_pool.provisions[slot].recv_buffer)
+
+
+@always_inline
+def _lend_response(mut st: LoopState) -> Bytes:
+    """A buffer to encode a response into, on its way to `slot_response`."""
+    return st.provision_pool.spare.lend()
+
+
+@always_inline
+def _drop_response(mut st: LoopState, slot: Int):
+    """What the slot was sending has landed, or never will: give its buffer
+    back."""
+    st.provision_pool.spare.take_back(st.slot_response[slot])
+    st.slot_send_offset[slot] = 0
+
+
 def _end_request[B: EventLoopBackend](
     mut backend: B, mut st: LoopState, slot: Int, fd_val: Int,
 ):
@@ -672,13 +709,8 @@ def _end_request[B: EventLoopBackend](
     owns."""
     st.provision_pool.provisions[slot].keepalive_count += 1
     st.provision_pool.provisions[slot].prepare_for_new_request(keep_pipelined=True)
-    # Park the buffer just sent as the slot's encode scratch instead of
-    # dropping its allocation. The swap hands back whatever was parked
-    # there — the empty stand-in `_finish_response` left behind — so the
-    # two rotate for the life of the connection.
-    swap(st.slot_response[slot], st.provision_pool.provisions[slot].encoding_buffer)
-    st.slot_response[slot].clear()
-    st.slot_send_offset[slot] = 0
+    _drop_response(st, slot)
+    _settle_recv(st, slot)
     # Not perf_counter_ns(): the header deadline governs how long a client may
     # take to SEND a request, not how long it may wait before starting one.
     # Stamping it here made every keep-alive gap longer than header_read_timeout
@@ -730,8 +762,8 @@ def _stream_idle[B: EventLoopBackend](
     and no idle deadline: a stale one from the keep-alive request that
     preceded the stream open would sweep the stream closed mid-flight.
     """
-    st.slot_response[slot] = Bytes()
-    st.slot_send_offset[slot] = 0
+    _drop_response(st, slot)
+    _settle_recv(st, slot)
     if st.slot_ws[slot]:
         st.provision_pool.provisions[slot].state = ConnectionState.streaming_ws()
         if not st.slot_ws_state[slot].closing:
@@ -806,8 +838,7 @@ def _ws_linger[B: EventLoopBackend](
     parked queue grew with what the client sent next (review record LF15).
     """
     _arm_ws_linger(st, slot)
-    st.slot_response[slot] = Bytes()
-    st.slot_send_offset[slot] = 0
+    _drop_response(st, slot)
     st.provision_pool.provisions[slot].state = ConnectionState.streaming_ws()
     if not st.slot_ws_state[slot].inbound_suspended:
         _ = _arm_reads(backend, st, slot, fd_val)
@@ -1106,8 +1137,7 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
     # The answer still owed goes with the connection. Left, a client that
     # vanished with a large response unsent held its buffer until the slot
     # answered someone else (review record LF26).
-    st.slot_response[slot] = Bytes()
-    st.slot_send_offset[slot] = 0
+    _drop_response(st, slot)
     # A client that vanished mid-transfer still leaves an open file behind.
     # This is the one place every close goes through, which is why the
     # release lives here rather than beside each caller.
@@ -1126,27 +1156,11 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
         st.fd_to_slot[fd_val] = UNUSED
     st.provision_pool.provisions[slot].prepare_for_new_request()
     st.provision_pool.provisions[slot].keepalive_count = 0
-    # A buffer a large request or response grew goes back to the allocator
-    # with the connection (review record LF25). Cleared, it kept its
-    # capacity, and a slot is never rebuilt: 64 concurrent 4 MiB uploads
-    # pinned some 400 MB to the slots they used, and each 64 more on other
-    # slots pinned as much again. Replaced, the memory serves whichever
-    # connection asks next -- the process keeps it, as its allocator keeps
-    # what is freed, but a second burst reuses it rather than adding to it --
-    # and the slot's next connection starts from one read, as its first did.
-    # A buffer no larger than the configured read size is the slot's
-    # ordinary one, and stays. Nothing outside the loop holds either buffer:
-    # a request's body is copied out of the receive buffer before it is
-    # handed on.
-    var keep = max(SLOT_BUFFER_KEEP, st.provision_pool.buffer_size)
-    if st.provision_pool.provisions[slot].recv_buffer.capacity() > keep:
-        st.provision_pool.provisions[slot].recv_buffer = Bytes(
-            capacity=st.provision_pool.buffer_size
-        )
-    if st.provision_pool.provisions[slot].encoding_buffer.capacity() > keep:
-        st.provision_pool.provisions[slot].encoding_buffer = Bytes(
-            capacity=st.provision_pool.buffer_size
-        )
+    # Its receive buffer too, now that the reset has emptied it: grown by a
+    # large request it goes to the allocator, not to the slot's next
+    # connection (review record LF25). Nothing outside the loop holds it: a
+    # request's body is copied out before it is handed on.
+    _settle_recv(st, slot)
     if release_provision:
         st.provision_pool.release(slot)
     st.active_count -= 1
