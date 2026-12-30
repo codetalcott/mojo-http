@@ -88,6 +88,53 @@ shapes were indistinguishable from the outside), and `M0_INVERTED` is
 documented where the other topology knobs are, with the one-CPU guidance
 this note measured.
 
+## A worker to every core — 2026-12-30
+
+One usable CPU is also what each worker has under `--workers N` on N of them,
+and the table above never asked that. Four workers pinned to four CPUs of the
+same VM, the load on the other four, medians of six alternated rounds of 3 s,
+requests per second:
+
+| connections a worker | pump | inverted | ratio | Granian 3.0.0 | uvicorn 0.58.0, uvloop and httptools | uvicorn, zuvloop and zttp |
+|---:|---:|---:|---:|---:|---:|---:|
+| 16 | 255,736 | 458,241 | **1.79x** | 250,101 | 298,255 | 387,245 |
+| 64 | 365,974 | 536,077 | **1.47x** | 366,063 | 301,705 | 440,034 |
+| 256 | 441,641 | 557,754 | **1.27x** | 399,751 | 293,666 | 430,452 |
+
+The application answers two bytes; CPython 3.13.11, every m0serve and Granian
+row on uvloop 0.24.0, m0serve built from `70a3786b` with a loop switch that was
+not kept. The load generator used up to 3.73 of its four CPUs in the last row,
+so 1.27x may be low.
+
+With one worker on the same four CPUs the inversion served 1.11x the pump at 16
+connections and 0.71x at 256, near September's 1.07x and 0.72x. On macOS it
+served 0.83x and 0.62x.
+
+**It is still not the default.** The plan asked for two things before the
+question was put again, and the second failed: a fast request beside a view that
+blocks for 50 ms, no slower than under uvicorn. With sixteen fast connections
+beside four blocking ones, both m0serve shapes answered in 50 ms at the median
+and uvicorn in 0.16.
+
+That is where connections go, not how many threads serve them. A one-thread
+worker that is blocked does not accept, so the kernel gives new connections to
+workers that are free. Accept sharing ([its note](accept-sharing.md)) then evens
+the count and hands some to the blocked one. With `M0_ACCEPT_SHARE=0` the
+inverted workers answered in 0.06 ms at the median and 0.11 at p99, against
+uvicorn's 0.16 and 3.8.
+
+**What it costs.** The pump's loop thread goes on answering while the
+application blocks its asyncio loop. Inverted, there is no such thread: with a
+view blocking for 3 s, the health path answered at once under the pump and
+after 2.7 s inverted (macOS).
+
+**zuvloop was tried first and is not taken.** Ahead of uvloop it served 1.02x
+and 1.05x on the pump on Linux at 16 and 256 connections, and 0.86x and 1.03x on
+macOS, where the pump then makes 0.47 to 0.50 context switches a request against
+0.29 to 0.34. It runs all its ready callbacks and then sleeps, where uvloop polls
+once more first. Inverted on Linux it served 1.15x and 1.11x with one worker, and
+1.01 to 1.02x with four (zuvloop 0.0.22).
+
 ## Two results worth keeping, both negative
 
 **The over-sized pool costs nothing on one CPU.** `pool_cpus` sizes the

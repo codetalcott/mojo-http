@@ -111,7 +111,7 @@ Everything else is opt-in:
 | `--threads N` | free-threaded CPython (3.14t or newer, GIL off), N loops in one process | WSGI only on this toolchain: an ASGI app is refused with exit 78 ([why](ROADMAP.md#known-issues)) |
 | `--reload [--reload-dir DIR]` | development | re-forks workers when a watched `.py` changes |
 | `--qos` (`M0_QOS`) | on macOS under CPU contention | the loop runs at user-interactive QoS and pool and executor threads at user-initiated, which keeps them on performance cores; ignored elsewhere |
-| `M0_INVERTED=1` | an ASGI app on **one** usable CPU | environment variable, not a flag: the Mojo event loop runs inside the asyncio loop on one thread instead of beside it on two. Unmounted, pool-free ASGI without `--realtime` only. Where it wins and where it loses: [Benchmarks](BENCHMARKS.md) |
+| `M0_INVERTED=1` | an ASGI app on Linux with no CPU to spare: one usable CPU, or `--workers N` on N of them | environment variable, not a flag: the Mojo event loop runs inside the asyncio loop on one thread instead of beside it on two. With four workers on four CPUs it served 1.79x, 1.47x and 1.27x the requests at 16, 64 and 256 connections a worker; one worker with CPUs to spare serves fewer at 256. A view that blocks its asyncio loop then holds up the health path as well. Unmounted, pool-free ASGI without `--realtime` only. [The measurements](notes/inversion-on-a-constrained-box.md#a-worker-to-every-core--2026-12-30) |
 
 Any topology flag or `M0_*` topology variable turns the zero-config pool
 off for an unmounted application: `--workers 4` alone runs each worker's

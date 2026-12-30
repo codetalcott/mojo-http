@@ -1,7 +1,7 @@
 # The loop inversion — in progress 2026-08-28
 
 > **Built.** Design item 6 landed 2026-09-08, and `M0_INVERTED=1` ships as
-> an opt-in for an ASGI application on one usable CPU
+> an opt-in for an ASGI application with no CPU to spare
 > ([Running m0serve](../RUNNING.md#which-mode);
 > [inversion on a constrained box](inversion-on-a-constrained-box.md)).
 
