@@ -118,6 +118,9 @@ off for an unmounted application: `--workers 4` alone runs each worker's
 views on its loop, and `--workers 4 --blocking-threads 8` keeps a pool of
 eight per worker. A mount set that cannot run without handler threads (a
 Mojo or hold mount, or an ASGI mount beside a WSGI one) keeps its pool.
+A view may call its own server while something else is free to answer:
+another worker, or a handler thread in a pool. One worker with no pool runs
+the view on its loop, and the call waits until its client gives up.
 `--realtime` sits beside a pool or a mount, and a mounted server mixes a
 WSGI pool with an ASGI executor in one process. The design behind the split
 is [Why two execution modes](WSGI_VS_ASGI.md).

@@ -19,6 +19,7 @@ from std.time import perf_counter_ns, sleep
 
 from m0_server import HTTPService, HTTPRequest, HTTPResponse, OK
 from m0_server.accept_share import (
+    ACCEPT_RECALL_NS,
     AcceptShare, accept_share_slots, ACCEPT_SHARE_FIRST_WORKER_SLOT,
     ACCEPT_SHARE_WORKER_STRIDE, ACCEPT_SHARE_BUSY_NS, STATE_LEFT,
     STATE_NOT_STARTED, STATE_PARKED, HandoffPost, mark_reaped,
@@ -32,7 +33,7 @@ from m0_server.c.fcntl import set_nonblocking
 from m0_server.c.socket import iovec_t, send, recv, close, setsockopt, SocketOption, SOL_SOCKET
 from m0_server.c.socketpair import socketpair_dgram
 from m0_server.c.platform import MSG_DONTWAIT, PlatformBackend
-from m0_server.loop.accept import _admit_handoffs
+from m0_server.loop.accept import _admit_handoffs, _recall_handoffs
 from m0_server.loop.state import LoopState, UNUSED, _close_slot
 from m0_server.server_config import ServerConfig
 
@@ -531,6 +532,206 @@ def test_pick_names_the_least_loaded_sibling_or_itself() raises:
     page.store(_word_slot(1, 1), 2)
     page.store(_word_slot(2, 1), 2)
     assert_equal(me.pick(2, now), 0)
+
+
+def test_a_handoff_to_a_stuck_sibling_is_taken_back() raises:
+    """A sibling that sits in one pass on top of what it was sent loses it
+    to the sender: the connection, with its peer, and the count.
+
+    covers: E50
+    """
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = share.copy()
+    w0.bind(0, page.addr(0))
+    w0.start()
+    var began = perf_counter_ns()
+    page.store(_word_slot(1, 0), began)  # worker 1 has just entered a pass
+    assert_equal(w0.pick(1, perf_counter_ns()), 1, "a pass this young is willing")
+
+    var conn = _stream_pair()
+    assert_true(w0.send(1, conn[0], "10.0.0.7", 7007))
+    close(Fd(c_int(conn[0])))
+    assert_true(w0.recall_at != 0, "nothing is watching what was sent")
+    var host = String("")
+    var port = 0
+    var sent = perf_counter_ns()
+    # Not yet: this is how long a sibling between two receives may take.
+    assert_equal(w0.recall(host, port, sent), RECV_FD_EMPTY)
+    assert_equal(page.load(_word_slot(1, 2)), 1, "pending was retired early")
+    # The wait ends just past the deadline, and never later than asked.
+    var wait = w0.recall_wait_ms(sent, 1000)
+    assert_true(wait >= 1 and wait <= ACCEPT_RECALL_NS // 1_000_000 + 1)
+    assert_equal(w0.recall_wait_ms(sent, 1), 1)
+    assert_equal(w0.recall_wait_ms(sent + 10 * ACCEPT_RECALL_NS, 1000), 1)
+
+    var late = sent + ACCEPT_RECALL_NS
+    w0.pass_begin(sent)
+    assert_false(w0.recall_due(), "a pass that began before the deadline looked")
+    w0.pass_begin(late + 1)
+    assert_true(w0.recall_due(), "a pass that began past the deadline did not look")
+    var fd = w0.recall(host, port, late)
+    assert_true(fd >= 0, "the hand-off was left with a sibling that is stuck")
+    assert_equal(host, "10.0.0.7")
+    assert_equal(port, 7007)
+    assert_equal(page.load(_word_slot(1, 2)), 0, "pending still counts it")
+    assert_equal(w0.handoffs_recalled, 1)
+    # Nothing is left to watch, and the loop's wait is its own again.
+    assert_equal(w0.recall(host, port, late), RECV_FD_EMPTY)
+    assert_equal(w0.recall_at, 0)
+    assert_equal(w0.recall_wait_ms(late, 1000), 1000)
+    close(Fd(c_int(fd)))
+    assert_true(_peer_gone(conn[1]), "what came back is not what was sent, or leaked")
+    close(Fd(c_int(conn[1])))
+
+
+def test_a_sibling_that_is_coming_round_keeps_its_handoff() raises:
+    """Receiving, starting another pass and parking each start the watch
+    again: only a sibling where nothing moved is stuck. A burst whose
+    requests each take a millisecond is a sibling that receives one at a
+    time, and taking its queue would put the burst back on the acceptor.
+
+    covers: E50
+    """
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = share.copy()
+    w0.bind(0, page.addr(0))
+    w0.start()
+    var began = perf_counter_ns()
+    page.store(_word_slot(1, 0), began)
+    var conn = _stream_pair()
+    var behind = _stream_pair()
+    assert_true(w0.send(1, conn[0], "10.0.0.1", 1))
+    assert_true(w0.send(1, behind[0], "10.0.0.2", 2))
+    var host = String("")
+    var port = 0
+    var t = perf_counter_ns() + ACCEPT_RECALL_NS
+    # It received the first: `taken` moved.
+    page.store(_word_slot(1, 3), 1)
+    assert_equal(w0.recall(host, port, t), RECV_FD_EMPTY, "taken from a sibling receiving")
+    # It is in another pass.
+    t += ACCEPT_RECALL_NS
+    page.store(_word_slot(1, 0), began + 1)
+    assert_equal(w0.recall(host, port, t), RECV_FD_EMPTY, "taken from a sibling in a new pass")
+    # It parked, for however long: the datagram wakes it.
+    t += ACCEPT_RECALL_NS
+    page.store(_word_slot(1, 0), STATE_PARKED)
+    assert_equal(w0.recall(host, port, t), RECV_FD_EMPTY)
+    t += 10 * ACCEPT_RECALL_NS
+    assert_equal(w0.recall(host, port, t), RECV_FD_EMPTY, "taken from a parked sibling")
+    assert_true(w0.recall_at != 0, "the watch ended with a hand-off still queued")
+    # And nothing moving since is stuck, whatever it did before.
+    page.store(_word_slot(1, 0), began + 2)
+    assert_equal(w0.recall(host, port, t), RECV_FD_EMPTY)
+    var fd = w0.recall(host, port, t + ACCEPT_RECALL_NS)
+    assert_true(fd >= 0, "a sibling that stopped moving kept its hand-off")
+    close(Fd(c_int(fd)))
+    # What it has received and not retired is not still queued.
+    assert_equal(page.load(_word_slot(1, 2)), 1)
+    assert_equal(w0.recall(host, port, t + 2 * ACCEPT_RECALL_NS), RECV_FD_EMPTY)
+    assert_equal(w0.recall_at, 0, "a hand-off already received is still watched")
+    for pair in [conn, behind]:
+        close(Fd(c_int(pair[0])))
+        close(Fd(c_int(pair[1])))
+
+
+def test_nothing_is_taken_back_from_a_sibling_that_left_or_by_one() raises:
+    """A sibling that has left passes on what it was sent, and one that has
+    not started admits it when it does. A worker that has left itself takes
+    nothing back, and its drain's wait is not cut short for a watch.
+
+    covers: E50
+    """
+    for gone in [STATE_LEFT, STATE_NOT_STARTED]:
+        var page = SharedAtomics(accept_share_slots(2))
+        var share = AcceptShare(2)
+        var w0 = share.copy()
+        w0.bind(0, page.addr(0))
+        w0.start()
+        page.store(_word_slot(1, 0), perf_counter_ns())
+        var conn = _stream_pair()
+        assert_true(w0.send(1, conn[0], "10.0.0.1", 1))
+        page.store(_word_slot(1, 0), gone)
+        var host = String("")
+        var port = 0
+        var late = perf_counter_ns() + 2 * ACCEPT_RECALL_NS
+        assert_equal(w0.recall(host, port, late), RECV_FD_EMPTY)
+        assert_equal(w0.recall_at, 0)
+        assert_equal(page.load(_word_slot(1, 2)), 1, "the sibling's count was touched")
+        close(Fd(c_int(conn[0])))
+        close(Fd(c_int(conn[1])))
+
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = share.copy()
+    w0.bind(0, page.addr(0))
+    w0.start()
+    page.store(_word_slot(1, 0), perf_counter_ns())
+    var conn = _stream_pair()
+    assert_true(w0.send(1, conn[0], "10.0.0.1", 1))
+    w0.leave()
+    assert_equal(w0.recall_at, 0)
+    var host = String("")
+    var port = 0
+    var late = perf_counter_ns() + 2 * ACCEPT_RECALL_NS
+    assert_equal(w0.recall(host, port, late), RECV_FD_EMPTY, "a leaver took one back")
+    close(Fd(c_int(conn[0])))
+    close(Fd(c_int(conn[1])))
+
+
+def test_what_is_taken_back_is_placed_again() raises:
+    """The loop's own half: a connection taken back goes to a free sibling
+    when one is lighter, and is admitted here when none is. The stuck one is
+    never picked again, though it is the lightest.
+
+    covers: E50
+    """
+    for free_sibling in [False, True]:
+        var page = SharedAtomics(accept_share_slots(3))
+        var share = AcceptShare(3)
+        var w0 = share.copy()
+        w0.bind(0, page.addr(0))
+        w0.start()
+        var w2 = share.copy()
+        w2.bind(2, page.addr(0))
+        var config = ServerConfig()
+        config.max_connections = 4
+        var st = LoopState(Fd(-1), config, String(""), True, accept_share=w0)
+        var backend = PlatformBackend()
+        var handler = _Quiet()
+        page.store(_word_slot(1, 0), perf_counter_ns())
+        # Worker 2 is parked with nothing, or inside a long pass of its own.
+        page.store(_word_slot(2, 0), STATE_PARKED if free_sibling else 1)
+        var conn = _stream_pair()
+        assert_true(st.accept_share.send(1, conn[0], "10.0.0.3", 3003))
+        close(Fd(c_int(conn[0])))
+        # This worker holds one, so a free sibling holding none is lighter.
+        st.active_count = 1
+        sleep(Float64(ACCEPT_RECALL_NS + 1_000_000) / 1e9)
+        _recall_handoffs(handler, backend, st)
+        assert_equal(st.accept_share.handoffs_recalled, 1)
+        assert_equal(page.load(_word_slot(1, 2)), 0)
+        if free_sibling:
+            assert_equal(st.active_count, 1, "kept, with a lighter sibling free")
+            var host = String("")
+            var port = 0
+            var fd = w2.receive(host, port)
+            assert_true(fd >= 0, "the free sibling was not given it")
+            assert_equal(port, 3003)
+            close(Fd(c_int(fd)))
+        else:
+            assert_equal(st.active_count, 2, "not admitted here with nobody free")
+            var slot = -1
+            for s in range(st.max_conns):
+                if st.slot_fds[s] != UNUSED:
+                    slot = s
+            assert_true(slot >= 0)
+            assert_equal(st.provision_pool.provisions[slot].peer_host, "10.0.0.3")
+            assert_equal(st.provision_pool.provisions[slot].peer_port, 3003)
+            _close_slot(handler, backend, st, slot, st.slot_fds[slot])
+        assert_true(_peer_gone(conn[1]), "the connection leaked")
+        close(Fd(c_int(conn[1])))
 
 
 def test_a_sibling_that_has_not_started_is_never_picked() raises:

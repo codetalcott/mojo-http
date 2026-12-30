@@ -868,8 +868,11 @@ Properties of the design, not defects to fix in passing. Each names its note.
   (`_admit_connection`). A send that fails for any reason keeps the
   connection where it is, never drops it; `pending` is raised by the sender
   before it sends and retired by the receiver at the END of the pass that
-  admitted it; `leave` wins over the per-pass stores. One worker pays
-  nothing (`active()` is false). `M0_ACCEPT_SHARE=0` is the A/B knob;
+  admitted it; `leave` wins over the per-pass stores. A sibling that sits
+  in one pass without receiving what it was sent loses it to the sender
+  after 5 ms (`recall`, SPEC E50): `pick` cannot see a view that has just
+  begun, and refusing every sibling mid-pass would undo the spread. One
+  worker pays nothing (`active()` is false). `M0_ACCEPT_SHARE=0` is the A/B knob;
   `smoke-accept-spread` gates both CI legs, its knob-off negative arm on
   macOS only. On macOS each channel stays in flight (`_anchor_channels`) or
   XNU's collector flushes its hand-offs, and `recv_fd` omits `MSG_DONTWAIT`,

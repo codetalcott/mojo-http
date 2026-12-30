@@ -4216,6 +4216,13 @@ python3 scripts/accept_spread.py --reaped --modes fork,spawn --port $(free_port 
 python3 scripts/tls_cert.py valid "$SMOKE_DIR/tls" > /dev/null || fail 'could not make a certificate'
 python3 scripts/accept_spread.py --reaped --modes fork,spawn --port $(free_port 2) \
   --tls "$SMOKE_DIR/tls/cert.pem" "$SMOKE_DIR/tls/key.pem" || exit 1
+# A connection handed to a worker stuck in a view is taken back (SPEC E50): a
+# view that calls its own server is answered on every one of three held
+# connections, forked and spawned (a spawned worker takes back through read
+# ends it adopted by number). Before, each call on one of the three waited
+# out the view's own 10 s timeout. The arm fails if nothing was taken back.
+python3 scripts/accept_spread.py --self-call --modes fork,spawn --port $(free_port 2) || exit 1
+python3 scripts/emit.py --covers E50 --task smoke-accept-spread
 # The negative arm on macOS, where the bare race is all but deterministic:
 # with the knob off the same probe must see the skew, or the gate is not
 # testing the mechanism. Linux's race sometimes lands within 2:1 on its own,

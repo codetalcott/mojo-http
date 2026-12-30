@@ -358,7 +358,8 @@ def _shutdown_finish[T: HTTPService, B: EventLoopBackend](
             + " connections to siblings, received "
             + String(st.accept_share.handoffs_in)
             + ", forwarded " + String(st.accept_share.handoffs_forwarded)
-            + " after it left",
+            + " after it left, took back "
+            + String(st.accept_share.handoffs_recalled),
             file=stderr,
         )
 

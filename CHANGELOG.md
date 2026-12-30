@@ -47,6 +47,14 @@ default is listed under **Behaviour changes**
 
 ### Fixed
 
+- **A view that calls its own server is answered under `--workers N`**
+  (SPEC E50). The worker that accepts a connection passes it to the one
+  holding the fewest, which could be the worker whose view had just opened
+  it: the call then waited for the view that made it, until its client
+  timed out. It depended on how many connections were open elsewhere: with
+  three keep-alive connections across two workers, every such request on
+  one of them timed out. The sender now takes a connection back from a
+  worker that has sat in one view for 5 ms without receiving it.
 - **A key encrypted with a passphrase is refused, not waited on.** Given
   one by `--tls-key` (or `M0_TLS_KEY`), m0serve, its `--doctor` and the
   Mojo host stopped before the bind at OpenSSL's `Enter PEM pass phrase:`
