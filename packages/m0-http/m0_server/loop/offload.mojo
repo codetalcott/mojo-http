@@ -5,7 +5,8 @@ a job, and this is the loop's half of the hand-off; the pool's half is
 `m0_server/offload.mojo`. An executor's submits are buffered and
 flushed once per pass (`_flush_submits`), and what a batch could not carry
 waits (`_hold_unsent`), as a request that finds an executor lane full does
-(`_admit_waiting`). A finished job comes back over the
+(`_admit_waiting`). A request that waits too long for a pool thread is
+taken back and refused (`_shed_overdue`). A finished job comes back over the
 completion channel, or directly under the loop inversion
 (`service_direct_completions`), and `_complete_one` answers it. Stream
 credit the ack channel refused is retried every pass (`_retry_owed_acks`).
@@ -14,13 +15,15 @@ credit the ack channel refused is retried every pass (`_retry_owed_acks`).
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.loop.tls import conn_send
 from m0_server.http import HTTPRequest, HTTPResponse
-from m0_server.http.common_response import InternalError
+from m0_server.http.common_response import InternalError, ServiceUnavailable
 from m0_server.http.chunked import encode_chunk
 from m0_server.io.bytes import Bytes
 from m0_server.service import HTTPService
 from m0_server.websocket import is_ws_upgrade_response
 
-from m0_server.loop.state import LoopState, UNUSED, _close_slot
+from m0_server.loop.state import (
+    LoopState, QUEUE_SHED_RETRY_S, UNUSED, _close_slot, _notice_once,
+)
 from m0_server.loop.request import _drain_pipelined
 from m0_server.loop.response import _finish_response
 from m0_server.loop.streams import _deliver_bus_frames
@@ -284,6 +287,32 @@ def _complete_one[T: HTTPService, B: EventLoopBackend](
     # A request pipelined behind the one this pool thread just answered
     # is already in recv_buffer; nothing else will ever announce it.
     _drain_pipelined(handler, backend, st, slot, st.slot_fds[slot])
+
+
+def _shed_overdue[T: HTTPService, B: EventLoopBackend](
+    mut handler: T, mut backend: B, mut st: LoopState, now: Int,
+):
+    """Answer 503 to the requests that have waited too long for a handler
+    thread (`OffloadPool.take_overdue`, SPEC E49), once per pass and only
+    with a queue timeout set.
+
+    The application never sees one, so a client may send it again whatever
+    its method, and its connection stays open. Each is completed as a job a
+    thread had answered: a client that left while it waited is closed
+    here, and a request pipelined behind it is served next.
+    """
+    if st.config.queue_timeout_ms <= 0:
+        return
+    ref pool = st.offload.pool()[]
+    var overdue = List[Int]()
+    pool.take_overdue(now, st.config.queue_timeout_ms * 1_000_000, overdue)
+    if len(overdue) == 0:
+        return
+    st.metrics.requests_shed += len(overdue)
+    _notice_once(st.config.queue_shed_notice)
+    for i in range(len(overdue)):
+        pool.put_response(overdue[i], ServiceUnavailable(QUEUE_SHED_RETRY_S))
+        _complete_one(handler, backend, st, overdue[i])
 
 
 def service_direct_completions[T: HTTPService, B: EventLoopBackend](

@@ -113,6 +113,10 @@ struct ServerMetrics(Movable):
     """Streams answered 503 because streams already held every slot the
     loop lets them take (monotonic; SPEC C20)."""
 
+    var requests_shed: Int
+    """Requests answered 503 for waiting too long for a handler thread
+    (monotonic; SPEC E49)."""
+
     var connections_reclaimed: Int
     """Connections closed to give their slot to a new one, every slot being
     in use: idle between requests, or a head arriving for at least a second
@@ -154,6 +158,7 @@ struct ServerMetrics(Movable):
         self.latency_count = 0
         self.streams_held = 0
         self.streams_refused = 0
+        self.requests_shed = 0
         self.connections_reclaimed = 0
         self.connections_refused = 0
         self.stream_drain_visits = 0
@@ -258,6 +263,10 @@ struct ServerMetrics(Movable):
             " streams held every slot but the loop's reserve\n",
             "# TYPE http_streams_refused_total counter\n",
             "http_streams_refused_total ", String(self.streams_refused), "\n",
+            "# HELP http_requests_shed_total Requests answered 503 for"
+            " waiting too long for a handler thread\n",
+            "# TYPE http_requests_shed_total counter\n",
+            "http_requests_shed_total ", String(self.requests_shed), "\n",
             "# HELP http_connections_reclaimed_total Connections closed to"
             " give their slot to a new one when every slot was in use\n",
             "# TYPE http_connections_reclaimed_total counter\n",

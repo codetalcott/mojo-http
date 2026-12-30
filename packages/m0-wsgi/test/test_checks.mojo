@@ -580,6 +580,58 @@ def test_a_descriptor_limit_below_the_startup_is_refused_before_anything_starts(
     assert_equal(startup_descriptors(three, False), 8 + 3 * 16)
 
 
+def test_a_queue_timeout_with_nothing_to_time_is_refused_with_78() raises:
+    """`--queue-timeout` times the wait for a handler thread, so a server
+    with none is refused, naming the fix: `--workers N` alone, whose
+    application runs on the loop, and an ASGI application, which queues
+    inside its own. A WSGI pool passes, a compiled mount's pool passes, and
+    without the flag the rule is not there. With the pool's rings off
+    (`M0_POOL_RING=0`) the loop cannot see the queue, and that is refused
+    before the application is imported.
+
+    covers: E49
+    """
+    var on_loop = _opts([
+        String("app.wsgi"), String("--workers"), String("4"),
+        String("--queue-timeout"), String("1000"),
+    ])
+    var c = _first(app_checks(on_loop, None, False, None))
+    assert_equal(c.name, "queue-timeout-threads")
+    assert_equal(c.code, EXIT_CONFIG)
+    assert_true("runs on the event loop" in c.detail, c.detail)
+    assert_true("add --blocking-threads 1" in c.fix, c.fix)
+    c = _first(app_checks(on_loop, None, True, None))
+    assert_equal(c.name, "queue-timeout-threads")
+    assert_equal(c.code, EXIT_CONFIG)
+    assert_true("an ASGI application has none" in c.detail, c.detail)
+
+    var pooled = _opts([
+        String("app.wsgi"), String("--blocking-threads"), String("2"),
+        String("--queue-timeout"), String("1000"),
+    ])
+    var checks = app_checks(pooled, None, False, None)
+    assert_equal(_names(checks), "application,queue-timeout-threads")
+    assert_equal(_failed(checks), "")
+    assert_true("1000 ms at most for one of 2 handler thread(s)" in checks[1].detail, checks[1].detail)
+    var compiled = _opts([
+        String("--mount"), String("/=app.asgi"), String("--mount"), String("/n=mojo"),
+        String("--blocking-threads"), String("2"), String("--queue-timeout"), String("1000"),
+    ])
+    compiled.asgi_mounts.append(0)
+    assert_equal(_failed(app_checks(compiled, None, True, None)), "")
+    var untimed = _opts([String("app.wsgi"), String("--workers"), String("4")])
+    assert_equal(_names(app_checks(untimed, None, False, None)), "application")
+
+    var blind = _facts()
+    blind.pool_rings = False
+    c = _first(flag_checks(pooled, blind))
+    assert_equal(c.name, "queue-timeout-vs-rings")
+    assert_equal(c.code, EXIT_CONFIG)
+    assert_equal(c.fix, "unset M0_POOL_RING")
+    assert_equal(_failed(flag_checks(pooled, _facts())), "")
+    assert_equal(_failed(flag_checks(untimed, blind)), "")
+
+
 def test_the_application_rules_are_in_the_order_the_server_applies_them() raises:
     """All four at once: a mounted server with realtime, an ASGI mount (so
     the executor runs) and a WSGI mount the explicit pool leaves unserved,

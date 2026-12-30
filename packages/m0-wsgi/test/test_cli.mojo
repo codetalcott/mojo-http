@@ -456,6 +456,7 @@ def _clear_env():
         String("M0_MAX_CONNECTIONS"), String("M0_THREAD_HEADER"),
         String("M0_WS_ORIGIN"), String("M0_RECLAIM"),
         String("M0_EXECUTOR_INFLIGHT"), String("M0_BACKLOG"),
+        String("M0_QUEUE_TIMEOUT"),
     ]:
         _ = setenv(name, "", True)
 
@@ -1825,6 +1826,71 @@ def test_from_env_reads_max_connections_and_the_flag_wins() raises:
         " connections; using 1024",
     )
     _clear_env()
+
+
+def test_the_queue_timeout_is_off_unless_one_is_asked_for() raises:
+    """`--queue-timeout` and `M0_QUEUE_TIMEOUT` (SPEC E49): unset, a
+    request waits for a handler thread as long as it takes; milliseconds
+    from 10 to 600000 reach the loop's config, the flag over the variable
+    and 0 for never; anything else is a usage error on the command line
+    and said and ignored in the environment. The notice names the setting
+    and both of its times.
+
+    covers: E49
+    """
+    _clear_env()
+    var unset = _parse([String("m.wsgi")])
+    assert_equal(unset.queue_timeout, 0)
+    assert_equal(unset.server_config(AppConfig()).queue_timeout_ms, 0)
+    var set = _parse([String("m.wsgi"), String("--queue-timeout"), String("1000")])
+    var sc = set.server_config(AppConfig())
+    assert_equal(sc.queue_timeout_ms, 1000)
+    assert_true("under --queue-timeout 1000 (M0_QUEUE_TIMEOUT)" in sc.queue_shed_notice, sc.queue_shed_notice)
+    assert_true("and 100 once a queue has stood" in sc.queue_shed_notice, sc.queue_shed_notice)
+    for good in [String("0"), String("10"), String("600000")]:
+        assert_equal(
+            String(_parse([String("m.wsgi"), String("--queue-timeout"), good]).queue_timeout),
+            good,
+        )
+    for bad in [String("9"), String("-1"), String("600001"), String("1s"), String("")]:
+        assert_true(
+            _fails([String("m.wsgi"), String("--queue-timeout"), bad]),
+            "--queue-timeout accepted '" + bad + "'",
+        )
+    _ = setenv("M0_QUEUE_TIMEOUT", "750", True)
+    var seed = ServeOptions.from_env()
+    assert_equal(seed.queue_timeout, 750)
+    assert_equal(len(seed.env_ignored), 0)
+    assert_equal(
+        parse_args([String("m.wsgi"), String("--queue-timeout"), String("0")], seed).queue_timeout,
+        0,
+    )
+    _ = setenv("M0_QUEUE_TIMEOUT", "soon", True)
+    var junk = ServeOptions.from_env()
+    assert_equal(junk.queue_timeout, 0)
+    assert_equal(
+        junk.env_ignored[0],
+        "ignoring M0_QUEUE_TIMEOUT='soon', not 0 or a whole number of"
+        " milliseconds from 10 to 600000; using 0",
+    )
+    _clear_env()
+
+
+def test_a_timed_pool_holds_a_job_for_every_connection() raises:
+    """Handler threads take 256 jobs at once and a request past them runs
+    on the loop. With a queue timeout the loop is what answers a request
+    that waited too long, so none may run there: the pool holds as many as
+    the loop has connections."""
+    var pooled = _parse([String("m.wsgi"), String("--blocking-threads"), String("1")])
+    assert_equal(pooled.pool_inflight(False, 1024), 256)
+    assert_equal(pooled.pool_inflight(True, 1024), 1024)
+    var timed = _parse([
+        String("m.wsgi"), String("--blocking-threads"), String("1"),
+        String("--queue-timeout"), String("500"),
+    ])
+    assert_equal(timed.pool_inflight(False, 1024), 1024)
+    assert_equal(timed.pool_inflight(False, 5000), 5000)
+    assert_equal(timed.pool_inflight(False, 64), 64)
 
 
 def test_the_backlog_is_the_systems_unless_one_is_asked_for() raises:

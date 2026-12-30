@@ -2,7 +2,8 @@
 """Revert each rule in `mojo_pool.mojo`, each of the pool's job-entry rules
 in `offload.mojo`, each of the loop's rules for a submit the executor's
 channel refused (`offload.mojo`, `loop/offload.mojo`, `event_loop.mojo`;
-SPEC L44) and the asyncio executor's in `asgi_executor.mojo`, and insist a
+SPEC L44), each of the queue timeout's (`offload.mojo`, `ring.mojo`,
+`loop/offload.mojo`; SPEC E49) and the asyncio executor's in `asgi_executor.mojo`, and insist a
 guard fails for every one.
 
 Same idea as `shim_ownership.py --sabotage`: a guard nobody has broken on
@@ -301,6 +302,121 @@ REFUSAL_SABOTAGES = [
 RULES += [rule(label, path, old, new, gate="offload")
           for label, path, old, new in REFUSAL_SABOTAGES]
 
+RING = Path("packages/m0-http/m0_server/ring.mojo")
+RING_TEST = Path("packages/m0-http/test/test_ring.mojo")
+LIFECYCLE_TEST = Path("packages/m0-http/test/test_slot_lifecycle.mojo")
+
+# The queue timeout (SPEC E49): which jobs the loop takes back from a lane's
+# ring, and what it does with each. `test_offload.mojo` holds the choice,
+# `test_slot_lifecycle.mojo` the answer.
+QUEUE_SABOTAGES = [
+    (
+        "a job is kept past the whole timeout",
+        OFFLOAD, "offload",
+        "                if waited < timeout_ns and not (\n",
+        "                if not (\n",
+    ),
+    (
+        "a standing queue is held to nothing short of the timeout",
+        OFFLOAD, "offload",
+        "                    standing\n                    and self.lane_watch",
+        "                    False\n                    and self.lane_watch",
+    ),
+    (
+        "every queue past the target is called standing (a burst is refused)",
+        OFFLOAD, "offload",
+        "        return now - self.above_since >= timeout_ns or (\n",
+        "        return now >= self.above_since or (\n",
+    ),
+    (
+        "a queue stands no longer than its first refusal",
+        OFFLOAD, "offload",
+        "                    self.lane_shed[lane].last_shed = now\n",
+        "                    self.lane_shed[lane].above_since = now\n",
+    ),
+    (
+        "a queue that once stood always does",
+        OFFLOAD, "offload",
+        "            self.last_shed != 0 and now - self.last_shed < timeout_ns\n",
+        "            self.last_shed != 0\n",
+    ),
+    (
+        "a head at the target does not start the count again",
+        OFFLOAD, "offload",
+        "        if waited <= timeout_ns // QUEUE_TARGET_SHARE:\n            self.above_since = 0\n",
+        "        if waited <= timeout_ns // QUEUE_TARGET_SHARE:\n",
+    ),
+    (
+        "an empty ring does not start the count again",
+        OFFLOAD, "offload",
+        "                if not ring.peek(slot):\n                    self.lane_shed[lane].above_since = 0\n                    break\n",
+        "                if not ring.peek(slot):\n                    break\n",
+    ),
+    (
+        "a standing queue is refused down to nothing (its threads wait)",
+        OFFLOAD, "offload",
+        "                    and self.lane_watch[lane].pushed - pos > self.thread_count(lane)\n",
+        "",
+    ),
+    (
+        "the first lane's ring is the default's depth whatever the pool holds",
+        OFFLOAD, "offload",
+        "            Ring(self.max_inflight) if self.ring_enabled else Ring()\n",
+        "            Ring(OFFLOAD_MAX_INFLIGHT) if self.ring_enabled else Ring()\n",
+    ),
+    (
+        "the completion ring is the default's depth whatever the pool holds",
+        OFFLOAD, "offload",
+        "            self.done_ring = Ring(self.max_inflight * 2)\n",
+        "            self.done_ring = Ring(OFFLOAD_MAX_INFLIGHT * 2)\n",
+    ),
+    (
+        "an added lane's ring is the default's depth whatever the pool holds",
+        OFFLOAD, "offload",
+        "            return Ring(self.max_inflight)\n",
+        "            return Ring(OFFLOAD_MAX_INFLIGHT)\n",
+    ),
+    (
+        "a timed queue under the eager rules is looked at once a second",
+        OFFLOAD, "offload",
+        "        if not self.elastic and not timed:\n",
+        "        if not self.elastic:\n",
+    ),
+    (
+        "a request is timed only under the elastic rules",
+        OFFLOAD, "offload",
+        "        self.requests[e] = request^\n        self.submit_ns[slot] = perf_counter_ns()\n",
+        "        self.requests[e] = request^\n        if self.elastic:\n            self.submit_ns[slot] = perf_counter_ns()\n",
+    ),
+    (
+        "the ring gives up whatever is at its head",
+        RING, "ring",
+        "        var cell = pos & self.mask\n        if atomic_at(self._seq_addr(cell))[].load() != Int64(pos + 1):\n            return False\n        var expected",
+        "        return self.pop(out)\n        var cell = pos & self.mask\n        if atomic_at(self._seq_addr(cell))[].load() != Int64(pos + 1):\n            return False\n        var expected",
+    ),
+    (
+        "requests are refused with no timeout set",
+        LOOP_OFFLOAD, "lifecycle",
+        "    if st.config.queue_timeout_ms <= 0:\n        return\n",
+        "",
+    ),
+    (
+        "a refused request's connection is left unanswered",
+        LOOP_OFFLOAD, "lifecycle",
+        "        pool.put_response(overdue[i], ServiceUnavailable(QUEUE_SHED_RETRY_S))\n        _complete_one(handler, backend, st, overdue[i])\n",
+        "        pool.put_response(overdue[i], ServiceUnavailable(QUEUE_SHED_RETRY_S))\n",
+    ),
+    (
+        "a refused request is not counted",
+        LOOP_OFFLOAD, "lifecycle",
+        "    st.metrics.requests_shed += len(overdue)\n",
+        "",
+    ),
+]
+
+RULES += [rule(label, path, old, new, gate=gate)
+          for label, path, gate, old, new in QUEUE_SABOTAGES]
+
 EXECUTOR = Path("packages/m0-wsgi/src/asgi_executor.mojo")
 EXECUTOR_TEST = Path("packages/m0-wsgi/test/test_executor_state.mojo")
 
@@ -331,6 +447,8 @@ RULES += [rule(label, EXECUTOR, old, new, gate="executor")
 GATES = {
     "": MojoRun(TEST, timeout=300),
     "offload": MojoRun(OFFLOAD_TEST, timeout=300),
+    "ring": MojoRun(RING_TEST, timeout=300),
+    "lifecycle": MojoRun(LIFECYCLE_TEST, timeout=300),
     "blocking": MojoRun(
         BLOCKING_TEST, timeout=300,
         includes=("packages/m0-wsgi", "packages/m0-core", "packages/m0-http"),

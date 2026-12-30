@@ -81,6 +81,7 @@ from m0_server.websocket import WS_CLOSE_GOING_AWAY
 from m0_server.c.socket import ShutdownOption, shutdown
 from m0_server.loop.response import _finish_response, _owe_interim
 from m0_server.loop.streams import _drain_outboxes
+from m0_server.loop.offload import _service_completions, _shed_overdue
 from m0_server.offload import OffloadPool, make_stream_ack_pair
 from m0_server.loop.timers import _on_timer
 from m0_server.event_loop_backend import EventLoopBackend
@@ -3416,6 +3417,97 @@ def _answer_on_slot(
     st.provision_pool.provisions[slot].state = ConnectionState.processing()
     _finish_response(app, backend, st, slot, pair[0], response^)
     return (slot, pair[1])
+
+
+def test_a_request_that_waited_too_long_for_a_thread_is_answered_503() raises:
+    """A request the loop takes back from the pool's queue
+    (`_shed_overdue`) is answered 503 with `Retry-After`, never runs, and
+    is counted; its connection stays open and the request pipelined behind
+    it is served. The notice is said once. One whose client left while it
+    waited is closed and its slot released. With no timeout set nothing is taken
+    back, however long it waits.
+
+    covers: E49
+    """
+    ignore_sigpipe()
+    comptime SECOND = 1_000_000_000
+    for timed in [True, False]:
+        var pool = OffloadPool(SLOTS)
+        if not pool.ring_active():
+            return
+        var config = _config()
+        config.queue_timeout_ms = 1000 if timed else 0
+        config.queue_shed_notice = String("a request was refused")
+        var app = Tally()
+        var backend = FakeBackend()
+        var st = LoopState(
+            Fd(-1), config, String(""), True, offload_addr=pool.addr()
+        )
+        var free = st.provision_pool.available_count()
+        var pair = _stream_pair()
+        var slot = st.provision_pool.borrow()
+        st.slot_fds[slot] = pair[0]
+        st.fd_to_slot[pair[0]] = slot
+        st.active_count += 1
+        st.provision_pool.provisions[slot].state = ConnectionState.reading_headers()
+        _send_all(
+            pair[1],
+            "POST /a HTTP/1.1\r\nHost: x\r\nContent-Length: 2\r\n\r\nhi"
+            "GET /b HTTP/1.1\r\nHost: x\r\n\r\n",
+        )
+        _on_read(app, backend, st, pair[0], False)
+        assert_true(st.offload.offloaded[slot], "the request was not handed to the pool")
+        var pushed = pool.submit_ns[slot]
+
+        _shed_overdue(app, backend, st, pushed + SECOND - 1)
+        assert_true(st.offload.offloaded[slot], "refused before its time")
+        _shed_overdue(app, backend, st, pushed + SECOND)
+        if not timed:
+            _shed_overdue(app, backend, st, pushed + 3600 * SECOND)
+            assert_equal(_head_of(pair[1]), "")
+            assert_equal(st.metrics.requests_shed, 0)
+            _close_slot(app, backend, st, slot, pair[0])
+            close(Fd(c_int(pair[1])))
+            _ = pool.capacity
+            continue
+        var refused = _head_of(pair[1])
+        assert_true(refused.startswith("http/1.1 503 service unavailable\r\n"), refused)
+        assert_true("retry-after: 1\r\n" in refused, refused)
+        assert_true("connection: keep-alive\r\n" in refused, refused)
+        assert_equal(st.metrics.requests_shed, 1)
+        assert_equal(st.config.queue_shed_notice, "", "the notice was not said")
+        assert_equal(app.n, 0, "a request the pool refused ran on the loop")
+
+        # The one behind it went to the pool in its turn, and is served.
+        assert_true(st.offload.offloaded[slot], "the request behind it was not taken")
+        assert_equal(st.offload.inflight, 1)
+        var buf = List[UInt8](length=4096, fill=0)
+        assert_equal(pool.next_job(0, buf).slot, slot)
+        var second = pool.take_request(slot)
+        assert_equal(second.uri.path, "/b")
+        pool.put_response(slot, OK("served", "text/plain"))
+        pool.complete(slot)
+        _service_completions(app, backend, st)
+        var served = _head_of(pair[1])
+        assert_true(served.startswith("http/1.1 200 "), served)
+        assert_equal(st.offload.inflight, 0)
+
+        # A client that leaves while it waits: the loop cannot tell it from
+        # one that only finished sending, so the slot is held for the job,
+        # and refusing the job is what gives it back.
+        _send_all(pair[1], "GET /c HTTP/1.1\r\nHost: x\r\n\r\n")
+        _on_read(app, backend, st, pair[0], False)
+        assert_true(st.offload.offloaded[slot])
+        close(Fd(c_int(pair[1])))
+        _on_read(app, backend, st, pair[0], True)
+        assert_equal(st.provision_pool.available_count(), free - 1)
+        _shed_overdue(app, backend, st, pool.submit_ns[slot] + SECOND)
+        assert_equal(st.slot_fds[slot], UNUSED, "the connection was left open")
+        assert_equal(st.provision_pool.available_count(), free, "the slot was not released")
+        assert_equal(st.offload.inflight, 0)
+        assert_equal(st.metrics.requests_shed, 2)
+        # `pool` must outlive the loop state that holds its address.
+        _ = pool.capacity
 
 
 def _sse_head() -> HTTPResponse:

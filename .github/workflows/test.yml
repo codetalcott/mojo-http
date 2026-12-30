@@ -265,7 +265,7 @@ jobs:
   # tests and layout guard, moved here to balance the halves; and the
   # gates built ON the packages -- every app, m0serve and its IR, the
   # scaffold's templates, an outside vocabulary, the trait and view probes,
-  # the keep-alive probe -- plus the Mojo pool's sabotage (Linux). Cold, it
+  # the keep-alive probe. Cold, it
   # ran 20.1 min on ubuntu and 19.8 on macOS (#482), most of it `test-shim`
   # (~490 s and ~820 s) and `build-apps` (~285 s and ~165 s), and the cap
   # of 40 was twice that. `test-shim` now runs only the test written for
@@ -280,7 +280,10 @@ jobs:
   # to 2026-11-26. #716's ubuntu leg was cancelled at 35 twice,
   # on runners where steps it did not change ran 1.7-1.9 times as long.
   # The cap is 45, 1.5 times the slowest green run. Twice it would be 60;
-  # past 45, split the job, as the smokes were. Once TH made `unit-tests` the
+  # past 45, split the job, as the smokes were. Main's run of 2026-12-30
+  # was cancelled at 45 with every step it reached green, so the Mojo
+  # pool's sabotage left for `pool-sabotage`: 15-18 min of this job's 33-45
+  # on ubuntu that day. Once TH made `unit-tests` the
   # shorter half, the Datastar SDK's two tasks and the scaffold's templates
   # went back to it. `unit-tests`' comment has the rest of the
   # measurements, and why `test-postgres` did not move here.
@@ -368,18 +371,6 @@ jobs:
           uv run poe test-gates 2>&1 | tee -a compile.log
       - name: Check the compiler warning count has not grown
         run: uv run poe check-warnings compile.log
-      # The Mojo pool's guards, proven able to fail: each rule in
-      # mojo_pool.mojo is reverted in turn and test_mojo_pool must go red for
-      # every one. Deterministic, so it belongs in CI (the shim sabotage's
-      # argument); ubuntu only because the one-pill-per-thread rule is
-      # invisible on macOS -- closing the submit channel wakes a blocked recv
-      # there and does not on Linux (OffloadPool.stop's documented lesson) --
-      # and so are the rules of a spawn the thread limit cuts short (E46),
-      # since macOS does not enforce the address-space limit its test sets.
-      - name: Sabotage the Mojo pool's rules (Linux observes every one)
-        if: matrix.os == 'ubuntu-latest'
-        run: uv run poe sabotage-pool
-
       # `check-keepalive-barrier` runs inside test-gates above and asserts that
       # a bare `_ = x` after an FFI call still pins the buffer that call reads
       # -- and that deleting it still frees EARLY, without which the gate
@@ -395,6 +386,31 @@ jobs:
         uses: ./.github/actions/record-measurements
         with:
           name: ci-results-unit-gates-${{ matrix.os }}
+
+  # The Mojo pool's guards, proven able to fail: each rule of the pool, its
+  # job tables, its ring and the queue timeout is reverted in turn, and the
+  # test written for it must go red. Deterministic, so it belongs in CI (the
+  # shim sabotage's argument). Ubuntu only because the one-pill-per-thread
+  # rule is invisible on macOS -- closing the submit channel wakes a blocked
+  # recv there and does not on Linux (OffloadPool.stop's documented lesson)
+  # -- and so are the rules of a spawn the thread limit cuts short (E46),
+  # since macOS does not enforce the address-space limit its test sets.
+  #
+  # A job of its own since 2026-12-30, when `unit-gates` reached its cap with
+  # this as its last long step. A rule costs one compile of its test file,
+  # and rules run one at a time since each edits the tree: the 52 took 36
+  # min on this job's first run (#773), 42 s each. The cap is 60, 1.6 times
+  # that run; past it, split the rules between two jobs.
+  pool-sabotage:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/setup
+      - name: Build packages (cross-package deps need .mojoc)
+        run: uv run poe build-all
+      - name: Sabotage the Mojo pool's rules (Linux observes every one)
+        run: uv run poe sabotage-pool
 
   # aarch64, on every pull request rather than only at release time.
   #
@@ -1455,6 +1471,11 @@ jobs:
       # the same number holding half a request, which do need theirs.
       - name: Smoke test that an idle connection holds no buffer
         run: uv run poe smoke-idle-memory
+      # Past what the handler threads can serve (SPEC E49): one thread offered
+      # three times its rate under --queue-timeout, the same without it, and
+      # a burst that must be refused nothing.
+      - name: Smoke test the queue timeout under overload
+        run: uv run poe smoke-queue-timeout
       # What a Python application sees under TLS (SPEC H8): the scheme, Django's
       # CSRF check on the https origin, a hold through the pool replayed from
       # the journal, wss, and a view's own `ssl` beside the server's OpenSSL.

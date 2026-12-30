@@ -4277,6 +4277,44 @@ echo "smoke-accept-batch OK"
 python3 scripts/emit.py --covers C8 --task smoke-accept-batch
 """
 
+# --queue-timeout: past what a handler thread can serve, what waits is
+# answered 503 and the rest keeps its rate (SPEC E49). Each refusal of a
+# server with nothing to time is asked of the server and of `--doctor`,
+# which exit alike.
+[tool.poe.tasks.smoke-queue-timeout]
+help = "--queue-timeout: a request that waited too long for a handler thread is answered 503 and never runs, a burst is refused nothing, and a server with no handler thread refuses the flag (SPEC E49)"
+deps = ["build-serve"]
+shell = """
+. scripts/smoke/lib.sh
+srv=$PWD/bin/m0serve
+out=$SMOKE_DIR
+python3 scripts/queue_timeout_probe.py "$srv" $(free_port) scripts/smoke "$out/qt.log" > "$out/qt.out" 2>&1 \
+  || { cat "$out/qt.out"; fail; }
+cat "$out/qt.out"
+wait_ms=$(grep '^served_wait_ms ' "$out/qt.out" | cut -d' ' -f2)
+python3 scripts/emit.py queue_timeout.served_wait_ms "$wait_ms" --unit ms --limit 250 --task smoke-queue-timeout
+# With nothing to time the flag is refused, by the server and the doctor
+# alike, and a value it cannot read is a usage error.
+refused() {
+  want=$1; word=$2; shift 2
+  for doctor in "" --doctor; do
+    code=0
+    "$@" --port $(free_port) $doctor > "$out/refused.log" 2>&1 || code=$?
+    [ "$code" = "$want" ] || fail "$* $doctor exited $code, wanted $want"
+    grep -q -- "$word" "$out/refused.log" || fail "$* $doctor was refused without saying '$word'"
+  done
+}
+refused 78 'blocking-threads 1 or more' $srv queue_app --app-dir scripts/smoke --workers 2 --queue-timeout 500
+refused 78 'an ASGI application has none' $srv queue_app:asgi --app-dir scripts/smoke --queue-timeout 500
+refused 78 'unset M0_POOL_RING' env M0_POOL_RING=0 $srv queue_app --app-dir scripts/smoke --queue-timeout 500
+refused 2 '--queue-timeout must be 0' $srv queue_app --app-dir scripts/smoke --queue-timeout 5
+asked=$(M0_QUEUE_TIMEOUT=700 $srv queue_app --app-dir scripts/smoke --doctor | tail -n 1 \
+  | python3 -c 'import json, sys; print(json.load(sys.stdin)["server"]["queue_timeout"])')
+[ "$asked" = "700" ] || fail "--doctor reports a queue timeout of '$asked' for M0_QUEUE_TIMEOUT=700"
+echo "smoke-queue-timeout OK"
+python3 scripts/emit.py --covers E49 --task smoke-queue-timeout
+"""
+
 [tool.poe.tasks.smoke-backlog]
 help = "--backlog and M0_BACKLOG reach m0serve's listener: on Linux its accept-queue limit, read from outside, is the one asked for, the system's by default; on both legs --doctor reports it and a value that is not one is a usage error (SPEC C28, C12)"
 deps = ["build-serve"]

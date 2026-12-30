@@ -461,7 +461,8 @@ open with `.github/actions/setup` and, where they collect, close with
   ASGI bridges, the mounts, the pool and `--realtime`; `unit-tests` runs
   `poe test-packages` and `unit-gates` `poe test-gates`, the halves of
   `poe test-all`. A new task goes in one half, never beside them
-  (`check-docs` refuses it). Shards are separate JOBS, never one job with
+  (`check-docs` refuses it). `pool-sabotage` (ubuntu) is `poe sabotage-pool`
+  alone, which outgrew `unit-gates`' 45 minutes. Shards are separate JOBS, never one job with
   `if: matrix.shard`, since the sheet refuses a cited step with an `if:`;
   moving a step or task between them is free.
 - **No job `needs:` another** — the serialization cost minutes and caught
@@ -1031,6 +1032,11 @@ host alike, which both refuse a count outside it with 78; `m0_http.limits`
 holds the bound and the full-loop lines both print, SPEC C20, E43),
 `M0_BACKLOG` (m0serve's `--backlog`: the accept queue the listener asks
 for, 1 to 65535, the system's `SOMAXCONN` unset; SPEC C28),
+`M0_QUEUE_TIMEOUT` (m0serve's `--queue-timeout`: the milliseconds a
+request may wait for a handler thread before the LOOP answers it 503, off
+unset; the pool then holds a job per connection, since a request run on
+the loop would stop the clock that times the rest; SPEC E49,
+docs/notes/shedding-load.md),
 `M0_INVERTED` (`1`
 runs the loop inside the executor's asyncio loop, where the topology
 allows), `M0_TLS_CERT` and `M0_TLS_KEY` (`--tls-cert` and `--tls-key`, in
