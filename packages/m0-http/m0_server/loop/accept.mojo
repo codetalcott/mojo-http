@@ -368,24 +368,56 @@ def _accept_batch[T: HTTPService, B: EventLoopBackend](
                 continue
             return False
 
-        # Accept sharing: a sibling with fewer connections takes
-        # this one. `pick` answers this worker when no sibling is
-        # lighter (or all are busy or gone), and a send that fails
-        # keeps the connection here -- nothing is ever dropped. So
-        # does a sibling that left after `pick` read it (`send`
-        # reads its state again, review B25).
-        if st.accept_share.active():
-            var target = st.accept_share.pick(st.active_count, perf_counter_ns())
-            if (
-                target != st.accept_share.worker
-                and st.accept_share.send(target, Int(new_fd.value), peer_host, peer_port)
-            ):
-                # The receiver holds its own reference now.
-                try:
-                    close(new_fd)
-                except:
-                    pass
-                continue
-
-        _admit_connection(handler, backend, st, Int(new_fd.value), peer_host^, peer_port)
+        _place_connection(
+            handler, backend, st, Int(new_fd.value), peer_host^, peer_port
+        )
     return True
+
+
+def _place_connection[T: HTTPService, B: EventLoopBackend](
+    mut handler: T, mut backend: B, mut st: LoopState, fd: Int,
+    var host: String, port: Int,
+):
+    """Admit a connection here, or pass it to a lighter sibling.
+
+    Accept sharing: a sibling with fewer connections takes it. `pick`
+    answers this worker when no sibling is lighter (or all are busy or
+    gone), and a send that fails keeps the connection here -- nothing is
+    ever dropped. So does a sibling that left after `pick` read it (`send`
+    reads its state again, review B25).
+    """
+    if st.accept_share.active():
+        var target = st.accept_share.pick(st.active_count, perf_counter_ns())
+        if (
+            target != st.accept_share.worker
+            and st.accept_share.send(target, fd, host, port)
+        ):
+            # The receiver holds its own reference now.
+            try:
+                close(Fd(c_int(fd)))
+            except:
+                pass
+            return
+    _admit_connection(handler, backend, st, fd, host^, port)
+
+
+def _recall_handoffs[T: HTTPService, B: EventLoopBackend](
+    mut handler: T, mut backend: B, mut st: LoopState,
+):
+    """Take back what this worker passed to a sibling that has stopped
+    coming round, and place each again (`AcceptShare.recall`, SPEC E50).
+
+    One at a time, asking again after each: placed here, a connection is
+    served before the next is taken, and the sibling may be back by then.
+    `pick` skips the stuck sibling, which has been busy for longer than
+    `ACCEPT_SHARE_BUSY_NS`.
+    """
+    while True:
+        var host = String("")
+        var port = 0
+        var fd = st.accept_share.recall(host, port, perf_counter_ns())
+        if fd == RECV_FD_EMPTY:
+            return
+        if fd < 0:
+            continue
+        _place_connection(handler, backend, st, fd, host^, port)

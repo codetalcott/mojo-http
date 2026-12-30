@@ -77,7 +77,21 @@ measured nothing.
 
     python3 scripts/accept_spread.py --reaped --modes fork,spawn
 
-`--tls CERT KEY` serves every measurement but `--unstarted-gap` over TLS,
+`--self-call` measures the fourth: that a connection handed to a worker
+stuck in a view is taken back (SPEC E50). It holds three keep-alive
+connections, which two workers share two and one, and asks each for a view
+that calls its own server and waits for the answer (`/reentrant`). On the
+worker holding one, that inner connection is the lighter worker's by the
+count, and it was handed to the worker waiting for it: every such request
+waited out its client's timeout, 10 s in this view. Each must be answered
+within `--self-call-bound`, and at shutdown the workers must report at
+least one connection taken back, or the arm met no such hand-off and
+measured nothing.
+
+    python3 scripts/accept_spread.py --self-call --modes fork,spawn
+
+`--tls CERT KEY` serves every measurement but `--unstarted-gap` and
+`--self-call` over TLS,
 the pair given to the server as `M0_TLS_CERT` and `M0_TLS_KEY`. A
 connection is handed over before a byte of it is read, so what changes
 hands is a connection whose handshake has not begun: a worker that will
@@ -101,6 +115,7 @@ logs go to a temporary directory, removed however the probe ends.
 """
 import argparse
 import collections
+import http.client
 import os
 import re
 import select
@@ -321,6 +336,59 @@ def unstarted(args, logs):
     if not passed or not passed[0].startswith("Accept sharing: worker 0 passed 0 "):
         failed.append(("unstarted", "worker 0 did not report passing nothing "
                        "while its sibling was held"))
+    return failed
+
+
+def self_call(args, logs, mode, extra, port):
+    """The `--self-call` measurement for one worker mode. Returns a list of
+    failures."""
+    log_path = os.path.join(logs, "accept-self-call-%s.log" % mode)
+    phase("self-call %s: start the server on %d" % (mode, port))
+    with open(log_path, "w") as log:
+        p = start(args.bin, args.app_dir, port, 2, extra, log)
+    wait_started(p, log_path, 2)
+    failed = []
+    bound = args.self_call_bound
+    path = "/reentrant?url=http%%3A%%2F%%2F127.0.0.1%%3A%d" % port
+    held = []
+    slowest = 0.0
+    try:
+        phase("self-call %s: hold three connections" % mode)
+        for _ in range(3):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=bound)
+            c.request("GET", "/pid")
+            c.getresponse().read()
+            held.append(c)
+        phase("self-call %s: a view that calls its own server, on each" % mode)
+        for r in range(args.self_call_rounds):
+            for i, c in enumerate(held):
+                began = time.monotonic()
+                try:
+                    c.request("GET", path)
+                    got = c.getresponse().read()
+                except OSError as exc:
+                    got = repr(exc).encode()
+                took = time.monotonic() - began
+                slowest = max(slowest, took)
+                if got != b"reentrant: subview":
+                    failed.append((mode, "a view that called its own server on "
+                                   "connection %d of 3, round %d, got %r after "
+                                   "%.3f s" % (i + 1, r + 1, got, took)))
+                    return failed
+        print("%-5s self-call: %d answered on each of 3 connections, slowest %.1f ms"
+              % (mode, args.self_call_rounds, slowest * 1000), flush=True)
+    finally:
+        for c in held:
+            c.close()
+        stop_server(p)
+    summary = [ln.strip() for ln in read_log(log_path).splitlines()
+               if ln.startswith("Accept sharing:") and "took back" in ln]
+    for ln in summary:
+        print("      " + ln)
+    if sum(int(ln.rsplit(None, 1)[1]) for ln in summary) == 0:
+        failed.append((mode, "no connection was taken back, so no self-call "
+                       "was handed to the worker making it and this measured "
+                       "nothing"))
     return failed
 
 
@@ -585,6 +653,14 @@ def main():
                     help="with --reaped: how long worker 0's answers are "
                          "waited for, and then how long a connection queued "
                          "to the dead worker may stay open after its death")
+    ap.add_argument("--self-call", action="store_true",
+                    help="measure instead that a view calling its own server "
+                         "is answered, whichever worker runs it")
+    ap.add_argument("--self-call-rounds", type=int, default=5, metavar="N",
+                    help="with --self-call: calls on each held connection")
+    ap.add_argument("--self-call-bound", type=float, default=2.0, metavar="S",
+                    help="with --self-call: the slowest answer allowed; the "
+                         "view itself gives up after 10 s")
     ap.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"),
                     help="serve and measure over TLS, the chain verified "
                          "against CERT")
@@ -595,6 +671,8 @@ def main():
         TLS_ENV.update(M0_TLS_CERT=args.tls[0], M0_TLS_KEY=args.tls[1])
         if args.unstarted_gap > 0:
             raise SystemExit("--unstarted-gap is measured in plain HTTP")
+        if args.self_call:
+            raise SystemExit("--self-call is measured in plain HTTP")
     if args.workers < 2:
         raise SystemExit("--workers must be >= 2: one worker has nothing to share")
     extra_common = args.extra.split() if args.extra else []
@@ -622,6 +700,22 @@ def main():
         print("accept_spread: a worker the supervisor reaped and did not "
               "replace was handed nothing, and what it had been handed was "
               "closed")
+        return
+    if args.self_call:
+        if args.workers != 2 or args.app_bin:
+            raise SystemExit("--self-call measures two m0serve workers")
+        failed = []
+        port = args.port if args.port is not None else free_port(max(1, len(chosen)))
+        with tempfile.TemporaryDirectory(prefix="accept-spread-") as logs:
+            for mode in chosen:
+                failed += self_call(args, logs, mode, modes[mode] + extra_common, port)
+                port += 1
+        for mode, why in failed:
+            print("accept_spread: %s: %s" % (mode, why))
+        if failed:
+            sys.exit(1)
+        print("accept_spread: a view that called its own server was answered "
+              "on every connection")
         return
     if args.unstarted_gap > 0:
         if args.app_bin:

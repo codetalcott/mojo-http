@@ -244,6 +244,48 @@ per connection that changes hands. Built.
   queued, so `recv_fd` receives there without the flag, on a non-blocking
   channel, and waits out the scan. Linux's collector takes only sockets
   held by nothing but messages in flight, and none of this happens there.
+- **Taking one back** (SPEC E50, 2026-12-30). A view that calls its own
+  server could wait for itself. With two workers and three keep-alive
+  connections, the worker holding one of them runs the view; the inner
+  connection is accepted by its sibling, which holds two, reads the first
+  worker as the lighter and hands it over. The 2 ms rule does not see it:
+  the view has only just begun. Every such request on that one connection
+  timed out, 10 of 10 on two servers of two (Linux, `apps/wsgi_bare`'s
+  `/reentrant`). With one idle connection held it was 51 of 125 over five
+  servers, depending on which worker won each accept; with none held, and
+  with `M0_ACCEPT_SHARE=0`, never. With the view waiting 5 ms before it
+  called, never either.
+
+  Two rules that look like the fix are not. Publishing `active` at the
+  accept rather than at the end of the pass corrects a stale count, and the
+  case above has no stale count. Refusing every sibling that is mid-pass
+  closes it and undoes the spread: a burst whose requests arrive with it
+  finds each sibling inside the pass that is admitting what it was just
+  handed, and the acceptor keeps the rest.
+
+  So the choice stays and is watched. The sender remembers what the
+  target's `state` and `taken` read as it sent. If the target is inside a
+  pass, neither word has moved for 5 ms and `pending` still counts
+  something it has not received, the sender receives it from the target's
+  channel, whose read end every worker holds, lowers `pending`, and places
+  the connection again; `pick` skips the target by then. A target that is
+  slow but receiving moves `taken` and keeps what it was sent. A parked one
+  is left alone, since the datagram wakes it. The loop's wait ends when a
+  watch is due, as no event says that a sibling is not coming round. The
+  wait is longer than `pick`'s 2 ms so that a worker the scheduler has set
+  aside for a moment is not taken for a stuck one: over the gate's bursts,
+  forked and spawned, on macOS and Linux, none was taken back.
+
+  A self-call that meets this costs its 5 ms: the slowest of thirty in the
+  gate took 6.8 ms on macOS and 10.1 on Linux. Nothing else pays. Beside
+  main on an aarch64 Linux VM (eight paired rounds a row, `wrk` at 16 and
+  256 connections, 2026-12-30), `apps/hello` served 1.005x and 0.999x the
+  requests, bare WSGI 0.999x and 1.000x with one worker and 0.987x and
+  0.997x with four, where a second copy of main read 0.983x to 1.010x. What
+  it cannot cure is a worker whose loop is free while the views behind it
+  are not, a handler pool or an asyncio loop full of views each waiting on
+  the same server. The loop receives the connection at once, and its request
+  waits.
 - **One worker pays nothing.** The default `AcceptShare()` is inactive;
   every entry point is one Bool check. `M0_ACCEPT_SHARE=0` keeps the bare
   race under `--workers N` for an A/B.

@@ -2218,6 +2218,12 @@ lightbug_http, as the package m0_server
         them to it. A pointer is built from an address only once the
         address is known not to be 0, which 1.3.0 aborts on
         (docs/notes/the-pin-moves-to-1-3-0.md).
+      - accept_share.mojo, event_loop.mojo, loop/accept.mojo,
+        loop/shutdown.mojo (2026-12-30): a hand-off to a sibling that then
+        sits in one pass without receiving it is taken back off the
+        sibling's channel by its sender and placed again
+        (`AcceptShare.recall`, `_recall_handoffs`); the loop's wait ends
+        when a watch is due, and the shutdown line reports the count.
 
     For the modification history carried into this repository:
         git log --no-merges -- packages/m0-http/lightbug_http \

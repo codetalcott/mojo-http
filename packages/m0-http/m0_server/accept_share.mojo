@@ -45,6 +45,28 @@ and a fourth is its own bookkeeping:
   that died with it, which nothing else would take back from `pending`,
   and the worker that takes its index subtracts it (`start`).
 
+A hand-off is TAKEN BACK from a worker that stops coming round (SPEC E50).
+`pick` cannot tell a pass that is about to end from one that has just
+entered a slow view: both are under `ACCEPT_SHARE_BUSY_NS` old. Refusing
+every sibling that is mid-pass would undo the spread, since a burst finds
+each sibling mid-pass admitting what it was just handed. So the sender
+sends, and remembers what the target's `state` and `taken` read then
+(`_watch`). If neither has moved for `ACCEPT_RECALL_NS` while the target
+is inside a pass and something is still queued to it, the target is stuck
+in one call, and the sender takes the connection off the target's channel
+(every worker holds every read end), retires it from `pending`, and places
+it again (`recall`). A target that is slow but still receiving moves
+`taken`, and keeps what it was sent.
+
+The case that needs it is a view that calls its own server. The worker
+running the view is mid-pass for well under 2 ms when the inner connection
+arrives, and often the lightest, so the connection was handed to the one
+worker that could not answer it, and the view waited for itself until its
+client timed out: with three keep-alive connections held by two workers,
+every request on one of them (measured 2026-12-30). The two sides cannot
+both have a hand-off: each datagram is received once, by whichever asks
+first.
+
 What can never happen: a lost connection. A send that fails for any
 reason (the sibling's channel full, a sibling gone) keeps the connection
 where it is; a datagram queued to a worker that crashed waits in the
@@ -186,6 +208,10 @@ comptime _WORD_TAKEN = 3
 comptime ACCEPT_SHARE_BUSY_NS: Int = 2_000_000
 """A sibling inside one pass for longer than this is running something
 slow inline and is not handed a connection."""
+comptime ACCEPT_RECALL_NS: Int = 5_000_000
+"""How long a sibling may sit in one pass, receiving nothing, on top of a
+connection this worker passed it, before this worker takes it back
+(`AcceptShare.recall`, SPEC E50)."""
 comptime STATE_LEFT: Int = -1
 """A `state` word meaning the worker is shutting down, or is gone (the
 supervisor's `mark_reaped`): never send to it."""
@@ -330,6 +356,16 @@ def close_reaped_handoffs(
     return closed
 
 
+def _read_peer(payload: List[UInt8], mut host: String, mut port: Int):
+    """The peer address `send_with` wrote beside a descriptor."""
+    if len(payload) >= 2:
+        port = (Int(payload[0]) << 8) | Int(payload[1])
+        host = String(from_utf8_lossy=Span(payload)[2:])
+    else:
+        port = 0
+        host = String("")
+
+
 trait HandoffPost:
     """How `AcceptShare.send_with` queues a connection on a sibling's
     channel. The server's is `SendFdPost`; a test's own conformance takes
@@ -380,6 +416,20 @@ struct AcceptShare(Copyable, Movable):
     """Connections this worker received from a sibling, for the record."""
     var handoffs_forwarded: Int
     """Of `handoffs_out`, those passed on after `leave` (`forward`)."""
+    var handoffs_recalled: Int
+    """Connections taken back off a stuck sibling's channel (`recall`)."""
+    var watched_since: List[Int]
+    """Per sibling, when the watch on what this worker sent it began, or
+    last saw it move (ns); 0 when nothing sent to it is being watched."""
+    var watched_state: List[Int]
+    """Per watched sibling, the `state` it read then."""
+    var watched_taken: List[Int]
+    """Per watched sibling, the `taken` it read then."""
+    var recall_at: Int
+    """When the earliest watch is due (ns); 0 when there is none."""
+    var pass_started: Int
+    """This pass's start, from `pass_begin`: what a watch is due against,
+    so a pass reads no clock for it."""
     var anchor_fds: List[Int]
     """On macOS, the pair whose buffer holds every channel's read end in
     flight for the life of the process (`_anchor_channels`); empty
@@ -395,7 +445,20 @@ struct AcceptShare(Copyable, Movable):
         self.handoffs_out = 0
         self.handoffs_in = 0
         self.handoffs_forwarded = 0
+        self.handoffs_recalled = 0
+        self.watched_since = List[Int]()
+        self.watched_state = List[Int]()
+        self.watched_taken = List[Int]()
+        self.recall_at = 0
+        self.pass_started = 0
         self.anchor_fds = List[Int]()
+
+    def _size_watches(mut self):
+        """One watch per channel, none running."""
+        for _ in range(len(self.read_fds)):
+            self.watched_since.append(0)
+            self.watched_state.append(0)
+            self.watched_taken.append(0)
 
     def __init__(out self, workers: Int) raises:
         """Create the channels for `workers` workers, pre-fork."""
@@ -414,6 +477,7 @@ struct AcceptShare(Copyable, Movable):
             )
             self.read_fds.append(pair[0])
             self.write_fds.append(pair[1])
+        self._size_watches()
         comptime if CompilationTarget.is_macos():
             self._anchor_channels()
 
@@ -470,6 +534,7 @@ struct AcceptShare(Copyable, Movable):
         self = Self()
         self.read_fds = read_fds.copy()
         self.write_fds = write_fds.copy()
+        self._size_watches()
 
     def workers(self) -> Int:
         return len(self.read_fds)
@@ -539,6 +604,7 @@ struct AcceptShare(Copyable, Movable):
         """The loop is inside a pass that started at `now` (ns)."""
         if self.left or not self.active():
             return
+        self.pass_started = now
         _store(self._word(self.worker, _WORD_STATE), now if now > 0 else 1)
 
     def pass_end(mut self, active: Int):
@@ -575,6 +641,9 @@ struct AcceptShare(Copyable, Movable):
         if not self.active():
             return
         self.left = True
+        # A worker on its way out takes nothing back: what it has it is
+        # passing on (`forward`).
+        self.recall_at = 0
         _store(self._word(self.worker, _WORD_STATE), STATE_LEFT)
 
     def awaiting_handoffs(self) -> Bool:
@@ -754,7 +823,98 @@ struct AcceptShare(Copyable, Movable):
             _ = _fetch_add(pending, -1)
             return False
         self.handoffs_out += 1
+        self._watch(target)
         return True
+
+    def _watch(mut self, target: Int):
+        """Remember where `target` stood as something was sent to it, for
+        `recall`. A watch already running keeps its own reading: `recall`
+        starts it again if the target has moved since."""
+        if self.left or self.watched_since[target] != 0:
+            return
+        var now = perf_counter_ns()
+        self.watched_since[target] = now
+        self.watched_state[target] = _load(self._word(target, _WORD_STATE))
+        self.watched_taken[target] = _load(self._word(target, _WORD_TAKEN))
+        # Any watch already running is due sooner.
+        if self.recall_at == 0:
+            self.recall_at = now + ACCEPT_RECALL_NS
+
+    def recall_due(self) -> Bool:
+        """Whether this pass started late enough to look at a watch."""
+        return self.recall_at != 0 and self.pass_started >= self.recall_at
+
+    def recall_wait_ms(self, now: Int, timeout_ms: Int) -> Int:
+        """`timeout_ms`, or less when a watch is due sooner: no event
+        announces a sibling that is NOT coming round. Rounded up, so the
+        pass that follows starts after the deadline."""
+        if self.recall_at == 0:
+            return timeout_ms
+        var left = self.recall_at - now
+        var ms = 1 if left <= 0 else left // 1_000_000 + 1
+        return ms if ms < timeout_ms else timeout_ms
+
+    def recall(mut self, mut host: String, mut port: Int, now: Int) -> Int:
+        """Take back one connection from a sibling that has stopped coming
+        round (SPEC E50): its descriptor and peer address, as `receive`
+        gives them; `RECV_FD_REFUSED` for one that came without a
+        descriptor; `RECV_FD_EMPTY` when there is none, and the next look
+        is then set (`recall_at`).
+
+        Stuck is inside one pass, taking nothing off its channel, for
+        `ACCEPT_RECALL_NS` of this worker's watching. A parked sibling is
+        never stuck: the datagram is what wakes it. One that has left passes
+        on what it was sent, and one that has not started admits it as it
+        does. Whatever is queued there is taken, another sender's too: that
+        sender finds nothing to take back.
+
+        `pending` is retired after the receive, as the target would have,
+        so it is never below what is in flight. This worker dying between
+        the two leaves it one high, as a sender dying before its `sendmsg`
+        does.
+        """
+        var due = 0
+        if self.active() and not self.left:
+            for i in range(self.workers()):
+                if self.watched_since[i] == 0:
+                    continue
+                # `pending` before `taken`: the target zeroes `taken` and
+                # then lowers `pending`, so this order can only overcount,
+                # and an empty channel answers that.
+                var queued = _load(self._word(i, _WORD_PENDING))
+                var taken = _load(self._word(i, _WORD_TAKEN))
+                var state = _load(self._word(i, _WORD_STATE))
+                if (
+                    queued - taken <= 0
+                    or state == STATE_LEFT
+                    or state == STATE_NOT_STARTED
+                ):
+                    self.watched_since[i] = 0
+                    continue
+                if (
+                    state == STATE_PARKED
+                    or state != self.watched_state[i]
+                    or taken != self.watched_taken[i]
+                ):
+                    self.watched_state[i] = state
+                    self.watched_taken[i] = taken
+                    self.watched_since[i] = now
+                elif now - self.watched_since[i] >= ACCEPT_RECALL_NS:
+                    var payload = List[UInt8]()
+                    var fd = recv_fd(self.read_fds[i], payload)
+                    if fd != RECV_FD_EMPTY:
+                        _ = _fetch_add(self._word(i, _WORD_PENDING), -1)
+                        self.handoffs_recalled += 1
+                        if fd < 0:
+                            return RECV_FD_REFUSED
+                        _read_peer(payload, host, port)
+                        return fd
+                    self.watched_since[i] = now
+                var at = self.watched_since[i] + ACCEPT_RECALL_NS
+                if due == 0 or at < due:
+                    due = at
+        self.recall_at = due
+        return RECV_FD_EMPTY
 
     def receive(mut self, mut host: String, mut port: Int) -> Int:
         """Take one passed connection off this worker's channel: the new
@@ -781,11 +941,6 @@ struct AcceptShare(Copyable, Movable):
         _store(self._word(self.worker, _WORD_TAKEN), self.drained)
         if fd < 0:
             return RECV_FD_REFUSED
-        if len(payload) >= 2:
-            port = (Int(payload[0]) << 8) | Int(payload[1])
-            host = String(from_utf8_lossy=Span(payload)[2:])
-        else:
-            port = 0
-            host = String("")
+        _read_peer(payload, host, port)
         self.handoffs_in += 1
         return fd

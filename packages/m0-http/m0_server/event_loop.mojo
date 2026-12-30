@@ -57,7 +57,7 @@ from std.sys import stderr
 from m0_server.loop.state import LoopState, TIMER_APP_TICK, UNUSED
 from m0_server.connection import ConnectionState
 from m0_server.loop.timers import _on_timer, _sweep_deadlines
-from m0_server.loop.accept import _admit_batches
+from m0_server.loop.accept import _admit_batches, _recall_handoffs
 from m0_server.loop.request import _on_read
 from m0_server.loop.tls import OWED_READ_PASSES
 from m0_server.loop.response import _on_write
@@ -309,6 +309,10 @@ def _wait_for_events[B: EventLoopBackend](
     # loop turned into most of a core.
     if timeout > 1 and st.offload.waiting_count() > 0 and st.offload.accepting():
         timeout = st.offload.wait_for_offer_ms(Int(perf_counter_ns()), timeout)
+    # What this worker passed to a sibling is looked at again when its watch
+    # is due: a sibling stuck in a view raises no event (SPEC E50).
+    if timeout > 1 and st.accept_share.recall_at != 0:
+        timeout = st.accept_share.recall_wait_ms(perf_counter_ns(), timeout)
     if not st.offload.ring_active():
         return backend.wait(timeout)
     var capped = False
@@ -498,6 +502,10 @@ def _run_pass[T: HTTPService, B: EventLoopBackend](
         _admit_batches(
             handler, backend, st, listen_ready, listen_pending, handoffs_ready
         )
+        # And back from a sibling that has stopped coming round what this
+        # worker passed it (SPEC E50).
+        if st.accept_share.recall_due():
+            _recall_handoffs(handler, backend, st)
 
     # And once more after the events: what the pool threads finished
     # while this pass ran gets answered now, before the outbox drain
