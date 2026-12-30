@@ -106,9 +106,13 @@ servers.
 |---|---|---|---|
 | `scope["state"]` | carries `m0`, the cross-worker publisher, beside what the application's lifespan put there | only what the lifespan put there | [L12](SPEC.md) |
 | the scope's headers for a request sent with `Transfer-Encoding: chunked` | `content-length`, the size of the body the server already de-chunked | `transfer-encoding: chunked` | [L25](SPEC.md) |
-| a multipart upload sent chunked, to a handler taking an `UploadFile` | the handler receives the file | FastHTML answers `400`: it reads a missing `Content-Length` as an empty form | [L25](SPEC.md) |
 | `%2F` in a path, on a route with a `{name}` parameter | stays encoded in `scope["path"]`: the route matches and the parameter is `a%2Fb` | decoded to `/`, so the route does not match: `404` | this comparison |
 <!-- /generated: fasthtml-differences -->
+
+Before python-fasthtml 0.15.6 there is one more. FastHTML reads a request
+with no `Content-Length` as an empty form, so a multipart upload sent
+chunked is answered `400` under uvicorn, and reaches its handler under
+m0serve, whose scope carries the length.
 
 ## How this is checked
 

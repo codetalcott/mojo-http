@@ -37,6 +37,13 @@ default is listed under **Behaviour changes**
   1 KiB a connection of `--max-connections`. An idle TLS connection went
   from 19.7 to 13.6 KiB, and a quiet SSE hold from 8.2 to 0.2. Throughput
   is the same.
+- **A chunked upload to FastHTML is no longer a difference from uvicorn**
+  (SPEC L36). python-fasthtml 0.15.6 stopped reading a request with no
+  `Content-Length` as an empty form, so a multipart upload sent chunked
+  reaches its handler under uvicorn as it does under m0serve.
+  [FastHTML on m0serve](docs/FASTHTML.md) lists three differences, and the
+  weekly comparison fails if the two servers answer that upload differently
+  again. Nothing the server does changes.
 
 ### Fixed
 
