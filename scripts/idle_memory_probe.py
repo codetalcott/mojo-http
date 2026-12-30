@@ -52,7 +52,7 @@ SENT = {
 
 def grown(state):
     """KiB a connection in `state` adds to a fresh server."""
-    phase(state)
+    phase("the server starting, for the %s state" % state)
     argv = [BIN, "bareapp.wsgi:application", "--realtime", "--host", HOST, "--port", str(PORT)]
     held = []
     with server(argv, (HOST, PORT), log=LOG, cwd=APPDIR) as proc:
@@ -62,6 +62,7 @@ def grown(state):
                 s.recv(65536)
         time.sleep(0.5)
         before = footprint_kb(proc.pid)
+        phase("opening %d %s connections" % (CONNS, state))
         try:
             for i in range(CONNS):
                 s = socket.create_connection((HOST, PORT), timeout=10)
@@ -74,6 +75,7 @@ def grown(state):
                         fail("connection %d was answered %r" % (i, head[:80]))
             time.sleep(0.5)
             after = footprint_kb(proc.pid)
+            phase("the %s connections still held" % state)
             # Still there, every one: a server that dropped them holds nothing.
             for i, s in enumerate(held):
                 s.setblocking(False)
