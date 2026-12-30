@@ -158,6 +158,10 @@ being drained is never stalled, a job behind a slow sibling is taken
 once the loop wakes a parked one — beside the lost-wakeup test and its
 no-pause variant, both with registered threads now.
 
+Two rules joined these on 2026-12-30, and the last section has them: a
+push beside threads that are all stuck in views wakes a sibling itself,
+and threads that share a ring of short jobs come back down to one.
+
 ## Choosing T, and what the check measures
 
 `T` (`POOL_WAKE_AGE_NS`, 200 µs; `M0_POOL_WAKE_AGE_US` overrides it for
@@ -345,3 +349,78 @@ the parallel rule existed — the GIL rules on 3.14t, kept in
 `bench/results/mixed-workload-20260906T220102Z.json` — has the
 `--workers 4 +bt=4` row at 2.5 / 8.8 / 5.2 ms and 79k requests per
 second, which is the trade above in the table's own terms.
+
+## Beside slow views, and the way back to one thread — 2026-12-30
+
+A fast Django request at 2,000 requests per second took 0.45 to 0.51 ms at
+the median beside four 200 ms views on Linux, against 0.16 with no slow
+view. The difference was `T`: a thread was busy, so the push woke nobody and the request waited
+200 µs for the loop to find the ring unmoved, then for a wake.
+
+**A lower `T` is not the fix.** At 20 µs and at 0 (`M0_POOL_WAKE_AGE_US`)
+the median fell to the no-slow-view figure and bare WSGI kept its rate,
+but the fast p99 at saturation beside four slow views went from 1.29 to
+3.26 ms on macOS. The threshold cannot tell a thread asleep in a view
+from one a few jobs into a queue.
+
+**The rule: a push wakes a sibling when every busy thread is stuck**
+(`_all_stuck`, SPEC E47). The loop already sees every push, every
+completion and the ring's pop count, so it can say which jobs are out and
+which of those were taken at least `T` ago (`LaneWatch`), and pool
+threads pay nothing. Two versions of it were wrong first, both visible
+only in the tail:
+
+- Counting from the moment a thread TOOK the job. A pool thread takes its
+  job and then waits for the GIL, a 1 ms slice for each thread ahead, so
+  its job looked stuck and the push woke one more thread to wait. The
+  p99s came in whole slices: 0.4, 1.3, 2.3, 3.3 ms for one to four
+  threads trading.
+- Refusing while a thread waits for the GIL, asked at the push. The one
+  that had just stopped waiting still had a millisecond-old job. Now the
+  loop marks a pop count only while nobody is waiting, so a job below the
+  mark was running by then.
+
+**The way back to one** (`stand_down`, SPEC E48). With those fixed the
+p99 was still worse than before on Linux, and `M0_POOL_DEBUG` said why:
+not the wakes, fewer than twenty in six seconds, but what followed each. Two threads on
+one ring of short jobs at saturation keep it that way. Each takes a job,
+waits a slice for the GIL and drains a slice, so neither finds the ring
+empty and neither parks. The build before this change did it too, in more
+than half its rounds. So a thread that ends a slice of short jobs with a
+sibling waiting for the GIL parks and leaves the ring to it. If the
+sibling's job turns out to be a slow view, the ring stops moving and the
+loop wakes the parked thread after `T`, as it does for any stuck ring. A
+slice with a job of `T` or longer in it never stands down, since such
+views wait or compute and need their threads, and neither does a thread
+under `--mount`, whose waiting sibling may serve another ring.
+
+| median, before → after | Linux | macOS |
+|---|---:|---:|
+| fast p50, 2,000 rps beside 4 slow views | 0.51 → 0.16 ms | 0.36 → 0.19 ms |
+| fast p50, 10,000 rps beside 4 slow views | 0.33 → 0.13 ms | 0.18 → 0.08 ms |
+| fast p50, 2,000 rps, no slow view | 0.16 → 0.16 ms | 0.21 → 0.20 ms |
+| p99 at saturation, 8 connections beside 4 slow views | 0.47 → 0.45 ms | 1.30 → 0.39 ms |
+| the range of that p99 over 12 rounds | 0.44–2.35 → 0.43–0.46 | 0.39–3.28 → 0.38–0.59 |
+| Django, 16 connections: rps | 23.5k → 26.6k (1.13x) | 26.2k → 28.1k (1.07x) |
+| Django, 256 connections: rps | 22.9k → 26.1k (1.14x) | 26.9k → 27.5k (1.02x) |
+| bare WSGI, 16 and 256 connections: rps | 1.00x, 1.00x | 1.00x, 0.99x |
+| views that sleep 1 or 5 ms, all or one in ten; a database view: rps | 0.99x–1.00x | 0.99x–1.01x |
+
+`apps/django_wsgi` and `apps/wsgi_bare`, one worker and the zero-config
+eight threads, CPython 3.13, both builds up at once and their order
+rotated every round; ratios are medians of per-round ratios. The open-loop
+rows are `vegeta` at a fixed rate, the rest `wrk`. Linux is a colima VM on
+the same M4, servers on four CPUs and load on the other four. No x86-64
+run. Before, the saturated rows were in one state or another from round to
+round, so they are to be read by their ranges: a round that began with one
+thread draining matched the new build, and one macOS set of four such
+rounds read 0.97x until it was repeated with the old build twice in the
+rotation (1.07x against one copy, 1.05x against the other). One p99 is
+worse in both Linux sets: the database view at 4 connections, 6.7 to
+7.3 ms, at the same rate and median; over 16 rounds of an earlier build of
+the same rules it was 1.03x.
+
+What this does not cover: a pool thread producing a streamed body is busy
+with no job out, so while one runs, a push falls back to the 200 µs
+check; and a mounted lane can still settle into two threads trading
+slices.

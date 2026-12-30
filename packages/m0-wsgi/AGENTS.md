@@ -685,9 +685,12 @@ M20). Three rules the pinned interop imposes and that the code depends on:
       cores, because a burst was taken by every thread awake and they
       serialized on the GIL with an OS wake per hand-off. Now only ONE
       idle thread per lane spins and the rest park at once; `submit`
-      wakes nobody while any thread of the lane is busy or spinning (it
-      takes the job sooner than a wake could land) and exactly one when
-      every thread is parked; and a ring that holds a job and has NOT
+      wakes nobody while any thread of the lane is spinning or busy and
+      coming back (it takes the job sooner than a wake could land) and
+      exactly one when every thread is parked, or parked or STUCK
+      (`_all_stuck`, SPEC E47: every job out has been running for the
+      threshold, so a fast request beside slow views does not wait it
+      out); and a ring that holds a job and has NOT
       been drained for `POOL_WAKE_AGE_NS` (200 µs) is behind a slow
       view, so the LOOP wakes a parked sibling for it — `wake_aged`,
       once per pass, with `_wait_for_events` waiting exactly until the
@@ -720,7 +723,21 @@ M20). Three rules the pinned interop imposes and that the code depends on:
       (`POOL_FREE_WAKE_AGE_NS`, 10 µs), but its `submit` stays elastic —
       the progress rule held a Mojo compute route to one of four threads
       (15k rps against 42k), and eager wakes cost the trivial probe 21 %
-      (SPEC M25). The single
+      (SPEC M25).
+      **Time stuck is time RUNNING, never time out**: a job waits in the
+      ring, and then in its thread's hand for the GIL, and at saturation
+      either wait is as long as a slow view. `LaneWatch` therefore counts
+      pops, not pushes, and the loop marks a count only while no thread is
+      waiting for the GIL (`_gil_waited`, the turn block's waiter word).
+      Asking for waiters at the push instead looked right and was not: the
+      thread that had just stopped waiting had a millisecond-old job.
+      **And two threads on one ring of short jobs come back to one**
+      (`stand_down`, SPEC E48): neither ever found the ring empty, so they
+      traded slices for seconds, a millisecond each on the p99. It is the
+      one park that does not re-check the ring, safe because the caller
+      has seen a sibling waiting with a job and `wake_aged` covers a
+      sibling whose job proves slow; keep it to short slices and unmounted
+      pools. The single
       spinner and the wake by name on each thread's own channel apply
       either way. That check replaced the chained wake (`_chain_wake`, a
       thread that took a job poking a sibling for the rest; kept for the

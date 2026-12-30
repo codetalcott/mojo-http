@@ -151,6 +151,89 @@ ENTRY_SABOTAGES = [
 RULES += [rule(label, OFFLOAD, old, new, gate="offload")
           for label, old, new in ENTRY_SABOTAGES]
 
+# A push beside threads that are all stuck in views wakes a sibling itself
+# (SPEC E47). Each condition reverted alone is a request that waits out the
+# threshold behind them again, or the crowd of threads trading the GIL that
+# waking for a job's age brought back, and `test_offload.mojo` must see it.
+STUCK_SABOTAGES = [
+    (
+        "a push never wakes beside stuck threads",
+        "        if not watch.stuck(now, age_ns):\n            return False\n",
+        "        return False\n",
+    ),
+    (
+        "a job still in the ring at a look counts as taken",
+        "        self.since_mark = self.pushed - pops\n",
+        "        self.since_mark = 0\n",
+    ),
+    (
+        "every job pushed before a look counts as taken",
+        "        self.mark = pops\n        self.mark_ns = now\n",
+        "        self.mark = self.pushed\n        self.mark_ns = now\n",
+    ),
+    (
+        "an answered job stays among the fresh ones",
+        "        if number >= self.known:\n            self.fresh -= 1\n",
+        "",
+    ),
+    (
+        "a thread between two jobs counts as stuck",
+        "        return Int(busy) == watch.out\n",
+        "        return True\n",
+    ),
+    (
+        "a queued job is not among the fresh ones (a second wake for it)",
+        "        self.fresh += 1\n        self.since_mark += 1\n",
+        "        self.since_mark += 1\n",
+    ),
+    (
+        "the stuck rule reaches a GIL-free lane",
+        "                not from_push\n                and self.lane_watch",
+        "                self.lane_watch",
+    ),
+    (
+        "a thread waiting for the GIL counts as stuck",
+        "                and not self._gil_waited()\n",
+        "",
+    ),
+]
+
+RULES += [rule(label, OFFLOAD, old, new, gate="offload")
+          for label, old, new in STUCK_SABOTAGES]
+
+BLOCKING = Path("packages/m0-wsgi/src/blocking_pool.mojo")
+BLOCKING_TEST = Path("packages/m0-wsgi/test/test_blocking_pool.mojo")
+
+# A ring of short jobs comes down to one thread (SPEC E48): the way out of
+# two threads trading the GIL a slice at a time, which `submit` and
+# `wake_aged` can start and nothing ended.
+RULES += [rule(label, path, old, new, gate=gate) for label, path, gate, old, new in [
+    (
+        "a surplus thread never stands down",
+        BLOCKING, "blocking",
+        "                if yielded and not long_job and lane < 0:\n",
+        "                if False:\n",
+    ),
+    (
+        "a thread stands down in a lane of long views",
+        BLOCKING, "blocking",
+        "                if yielded and not long_job and lane < 0:\n",
+        "                if yielded and lane < 0:\n",
+    ),
+    (
+        "a thread stands down for a sibling on another mount's ring",
+        BLOCKING, "blocking",
+        "                if yielded and not long_job and lane < 0:\n",
+        "                if yielded and not long_job:\n",
+    ),
+    (
+        "a thread standing down takes the job it was leaving",
+        OFFLOAD, "offload",
+        "        if look and ring.pop(slot):\n",
+        "        if ring.pop(slot):\n",
+    ),
+]]
+
 LOOP_OFFLOAD = Path("packages/m0-http/m0_server/loop/offload.mojo")
 EVENT_LOOP = Path("packages/m0-http/m0_server/event_loop.mojo")
 
@@ -248,6 +331,10 @@ RULES += [rule(label, EXECUTOR, old, new, gate="executor")
 GATES = {
     "": MojoRun(TEST, timeout=300),
     "offload": MojoRun(OFFLOAD_TEST, timeout=300),
+    "blocking": MojoRun(
+        BLOCKING_TEST, timeout=300,
+        includes=("packages/m0-wsgi", "packages/m0-core", "packages/m0-http"),
+    ),
     "executor": MojoRun(
         EXECUTOR_TEST, timeout=300,
         includes=("packages/m0-wsgi", "packages/m0-core", "packages/m0-http"),

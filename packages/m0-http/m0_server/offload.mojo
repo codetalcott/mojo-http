@@ -83,20 +83,27 @@ Measured 2026-09-06 (docs/notes/elastic-pool.md): the zero-config pool
 of eight threads served a trivial view at 0.67x the one-thread rate on
 1.6x the cores, because a burst of jobs was taken by as many threads as
 were awake and they then serialized on the GIL with an OS wake per
-hand-off. Four rules, all in `next_job`, `submit` and `wake_aged`, and
-all off under `M0_POOL_ELASTIC=0` (the A/B knob, which restores the
-rules of 2026-09-05):
+hand-off. The rules are in `next_job`, `submit`, `wake_aged` and
+`stand_down`, and all off under `M0_POOL_ELASTIC=0` (the A/B knob, which
+restores the rules of 2026-09-05):
 
 - **One idle spinner per lane.** A thread that finds its ring empty spins
   only if no sibling is already spinning idle; otherwise it parks at
   once. The spinner sees every push itself.
-- **`submit` wakes nobody while any thread of the lane is busy or
-  spinning.** A busy thread with an empty ring behind it comes back in
+- **`submit` wakes nobody while any thread of the lane is spinning, or
+  busy and coming back.** A busy thread with an empty ring behind it comes back in
   microseconds and takes the job faster than a wake could land; a wake
   beside it is a second thread on the GIL for nothing. Only a lane whose
   every thread is parked (`_all_idle`: `threads <= parked`, spinners
   zero) gets a wake — and exactly one, because the wake retires the
-  woken thread's parked count before the next push can look.
+  woken thread's parked count before the next push can look. Since
+  2026-12-30 so does a lane whose every busy thread is STUCK
+  (`_all_stuck`, SPEC E47): its job has been running for the threshold
+  below, by the loop's own count of the lane (`LaneWatch`), so nobody is
+  coming back and the job would wait the threshold out for nothing.
+- **Threads on one ring of short jobs come back down to one**
+  (`stand_down`, SPEC E48): a thread that ends its GIL slice with a
+  sibling waiting for the GIL parks rather than queue behind it.
 - **A ring nobody is draining is behind a slow view, and the LOOP wakes
   a sibling for it.** Once per pass `wake_aged` reads each lane's pop
   counter: moved since the last look, the ring is being drained, however
@@ -538,6 +545,98 @@ def match_path_prefix(prefixes: List[String], path: String) -> Int:
     return best
 
 
+struct LaneWatch(Copyable, Movable):
+    """What the loop knows about the jobs one lane has out, from its own
+    pushes and completions and the ring's pop count: whether every one of
+    them is behind a thread that has been inside a view for a while.
+
+    A pushed job gets the lane's next number, and the ring is a FIFO, so a
+    pop count of `P` says exactly that the jobs numbered below `P` were
+    taken. The watch keeps the last count read (`mark`, at `mark_ns`) and
+    the one before it (`known`), a threshold apart: a job numbered below
+    `known` that is still out was taken at least a threshold ago and has
+    not come back.
+
+    What has to be measured is the time inside a VIEW, and two waits look
+    like it and are not. The wait in the ring: at saturation the last job
+    of a burst is a millisecond old when a thread takes it, and
+    microseconds from done, which is why the count is of pops and not of
+    pushes. And the wait for the interpreter lock, a slice for each thread
+    ahead, which a thread spends with its job already taken: so the loop
+    marks a count only while no thread is waiting for the lock
+    (`OffloadPool._gil_waited`), and every job below a mark was running by
+    then.
+
+    Loop-only, and nothing a pool thread pays for."""
+
+    var pushed: Int
+    """Jobs pushed on the lane: the next one's number."""
+    var out: Int
+    """Pushed and not yet given back."""
+    var known: Int
+    """Jobs numbered below this were running at least a threshold ago."""
+    var fresh: Int
+    """Jobs out numbered `known` or above: queued, or taken too recently
+    to call."""
+    var mark: Int
+    var mark_ns: Int
+    """The ring's pop count as last read, and when."""
+    var since_mark: Int
+    """Jobs out numbered `mark` or above."""
+
+    def __init__(out self):
+        self.pushed = 0
+        self.out = 0
+        self.known = 0
+        self.fresh = 0
+        self.mark = 0
+        self.mark_ns = 0
+        self.since_mark = 0
+
+    def push(mut self) -> Int:
+        """A job went onto the ring; its number."""
+        var number = self.pushed
+        self.pushed += 1
+        self.out += 1
+        self.fresh += 1
+        self.since_mark += 1
+        return number
+
+    def back(mut self, number: Int):
+        """Job `number` was given back: answered, or abandoned."""
+        self.out -= 1
+        if number >= self.known:
+            self.fresh -= 1
+        if number >= self.mark:
+            self.since_mark -= 1
+
+    def due(self, now: Int, age_ns: Int) -> Bool:
+        """Whether a threshold has passed since the last `look`."""
+        return now - self.mark_ns >= age_ns
+
+    def look(mut self, pops: Int, now: Int):
+        """The loop's look at the ring, a threshold or more after the last
+        (`due`): `pops` was just read, and nobody who took a job was
+        waiting for the interpreter lock."""
+        self.known = self.mark
+        self.fresh = self.since_mark
+        self.mark = pops
+        self.mark_ns = now
+        # Every job that was taken and given back is numbered below
+        # `pops`, so those at or above it are exactly the ring's.
+        self.since_mark = self.pushed - pops
+
+    def stuck(self, now: Int, age_ns: Int) -> Bool:
+        """Whether jobs are out and every one was running at least `age_ns`
+        ago. The second half is for a loop that has been asleep: its last
+        look is itself a threshold old, and nothing newer is out."""
+        if self.out == 0:
+            return False
+        return self.fresh == 0 or (
+            self.since_mark == 0 and self.due(now, age_ns)
+        )
+
+
 struct OffloadPool(Movable):
     """Job storage plus the two channels; created by the caller, not the loop.
 
@@ -742,6 +841,19 @@ struct OffloadPool(Movable):
     last saw the count move (or the ring empty): the last moment the
     lane is known to have been draining. Loop-only."""
 
+    var lane_watch: List[LaneWatch]
+    """Per lane, which jobs are out and for how long (`LaneWatch`): what
+    lets `submit` wake a sibling at the push. Loop-only."""
+
+    var job_number: List[Int]
+    """Per job entry, its number on its lane's watch, or -1 when it is on
+    none (not pushed yet, or an executor's). Loop-only."""
+
+    var gil_waiters_addr: Int
+    """The word counting pool threads that hold a job and are parked for
+    the interpreter lock, or 0 where there is none (`BlockingPool.start`
+    sets it, to its turn block's). See `_gil_waited`."""
+
     var last_look: Int
     """The clock `wake_aged` last looked at, 0 before its first look.
     `next_look` offers only a deadline later than this: one the look has
@@ -860,6 +972,10 @@ struct OffloadPool(Movable):
         self.lane_progress = List[Int]()
         self.lane_pops.append(0)
         self.lane_progress.append(0)
+        self.lane_watch = List[LaneWatch]()
+        self.lane_watch.append(LaneWatch())
+        self.job_number = List[Int](length=entries, fill=-1)
+        self.gil_waiters_addr = 0
         self.last_look = 0
         self.lane_gil_free = List[Bool]()
         self.lane_gil_free.append(False)
@@ -1371,7 +1487,8 @@ struct OffloadPool(Movable):
             return _OWN_PILL if _decode_job(Span(buf)) == _POISON else _OWN_POKE
 
     def _park_on_own(
-        self, lane: Int, thread: Int, ring: Ring, mut buf: List[UInt8]
+        self, lane: Int, thread: Int, ring: Ring, mut buf: List[UInt8],
+        look: Bool = True,
     ) -> PoolJob:
         """Park `thread` on its own channel until woken. The job it finds
         on the announce-then-re-check, the pill (`JOB_STOP`), or
@@ -1390,7 +1507,9 @@ struct OffloadPool(Movable):
         `recv` after the announcement closes it, in the order the ring's
         re-check keeps: the loop sends, then reads the state; this side
         stores the state, then reads the socket. Whatever either re-check
-        finds leaves the park through `_leave_park`."""
+        finds leaves the park through `_leave_park`.
+
+        `look` False parks without the ring's re-check: `stand_down`'s."""
         var rec = self._rec(thread)
         var state = atomic_at(rec + _TR_STATE)
         var parked_reg = atomic_at(self._parked_reg_addr(lane))
@@ -1399,7 +1518,7 @@ struct OffloadPool(Movable):
         state[].store(Int64(_TS_PARKED))
         _ = parked_reg[].fetch_add(1)
         var slot = 0
-        if ring.pop(slot):
+        if look and ring.pop(slot):
             self._leave_park(lane, thread)
             return PoolJob(JOB_REQUEST, slot, 0, 0, 0, 0, 0)
         var polled = self._recv_datagram(
@@ -1547,6 +1666,51 @@ struct OffloadPool(Movable):
         )
         return atomic_at(self._threads_addr(lane))[].load() <= parked
 
+    def _all_stuck(self, lane: Int, now: Int, age_ns: Int) -> Bool:
+        """Whether every busy thread of `lane` is inside a view it entered
+        at least a threshold ago, with nobody spinning and nothing queued
+        ahead of the job just pushed: no thread is coming back for it, so
+        waiting for one is the whole threshold spent for nothing (SPEC E47).
+
+        Asked at the push, before the watch counts the job. The watch
+        answers from the loop's own memory and is asked first, because
+        under load it says no: a thread draining the ring has a job out
+        that it took microseconds ago, and a job queued ahead, which is
+        being drained to or already has its wake, was not taken at all.
+        Only behind it are the shared words read. A thread that is busy
+        with no job out is between two of them and about to look at the
+        ring (or producing a stream, or running a WebSocket message, which
+        the age check still covers), so the counts must agree.
+
+        Never on a GIL-free lane: `wake_aged` keeps no marks for one, whose
+        age check is due 10 µs after the push (`POOL_FREE_WAKE_AGE_NS`)."""
+        ref watch = self.lane_watch[lane]
+        if not watch.stuck(now, age_ns):
+            return False
+        if atomic_at(self._spinners_addr(lane))[].load() > 0:
+            return False
+        var parked = (
+            atomic_at(self._parked_addr(lane))[].load()
+            + atomic_at(self._parked_reg_addr(lane))[].load()
+        )
+        var busy = atomic_at(self._threads_addr(lane))[].load() - parked
+        return Int(busy) == watch.out
+
+    def _gil_waited(self) -> Bool:
+        """Whether a pool thread holds a job and is waiting for the
+        interpreter lock, so its job is taken and not yet running.
+
+        The loop marks no count while one is (`LaneWatch`). Without that,
+        two threads trading slices at saturation never went back to one:
+        the thread that found the ring empty parked, its sibling's job had
+        waited a whole slice for the lock and looked stuck, and the next
+        push woke the first again. Each thread trading is a millisecond on
+        the p99, 0.45 ms against 1.36 with eight connections beside four
+        slow views (docs/notes/elastic-pool.md)."""
+        return self.gil_waiters_addr != 0 and (
+            atomic_at(self.gil_waiters_addr)[].load() > 0
+        )
+
     def _wake_one(self, lane: Int) -> Bool:
         """One wake to `lane`: the most recently parked registered thread
         on its own channel (`_wake_registered`), else — for threads parked
@@ -1617,12 +1781,18 @@ struct OffloadPool(Movable):
         for lane in range(len(self.job_rings)):
             ref ring = self.job_rings[lane]
             var pops = ring.pops()
+            var from_push = self._counts_from_push(lane)
+            if (
+                not from_push
+                and self.lane_watch[lane].due(now, age_ns)
+                and not self._gil_waited()
+            ):
+                self.lane_watch[lane].look(pops, now)
             var slot = 0
             if not ring.peek(slot):
                 self.lane_pops[lane] = pops
                 self.lane_progress[lane] = now
                 continue
-            var from_push = self._counts_from_push(lane)
             if pops != self.lane_pops[lane]:
                 self.lane_pops[lane] = pops
                 self.lane_progress[lane] = now
@@ -1889,6 +2059,9 @@ struct OffloadPool(Movable):
         var e = self._entry(slot)
         if e == Int(NO_ENTRY):
             return
+        if self.job_number[e] >= 0:
+            self.lane_watch[self.slot_lane[slot]].back(self.job_number[e])
+            self.job_number[e] = -1
         self.requests[e] = None
         self.responses[e] = None
         self.slot_entry[slot] = NO_ENTRY
@@ -1947,6 +2120,7 @@ struct OffloadPool(Movable):
         self.job_rings.append(self._new_lane_ring())
         self.lane_pops.append(0)
         self.lane_progress.append(0)
+        self.lane_watch.append(LaneWatch())
         self.lane_gil_free.append(False)
 
     def submit_read_fd(self, lane: Int) -> Int:
@@ -2010,7 +2184,9 @@ struct OffloadPool(Movable):
         idle spinner, takes the job sooner than a wake could land, and a
         wake into a burst of trivial jobs is what put N threads on the
         GIL at once. A busy thread that is NOT coming back soon — a slow
-        view — is the loop's age check's case (`wake_aged`). Without a
+        view — is woken past at once if the loop has seen it there for a
+        threshold (`_all_stuck`), and is the age check's case until then
+        (`wake_aged`). Without a
         GIL (`parallel`) a parked thread is woken whenever there is one.
         """
         var lane = self.lane_for(path)
@@ -2026,9 +2202,15 @@ struct OffloadPool(Movable):
             # wake will drain the ring when it comes.
             # Free-threaded (`parallel`): a parked thread beside this job
             # is an idle core, so wake one whenever there is one.
-            if not self.elastic or self.parallel or self._all_idle(lane):
+            if (
+                not self.elastic
+                or self.parallel
+                or self._all_idle(lane)
+                or self._all_stuck(lane, self.submit_ns[slot], self.wake_age_ns())
+            ):
                 if self._wake_one(lane):
                     _ = atomic_at(self._idle_wakes_addr(lane))[].fetch_add(1)
+            self.job_number[self._held_entry(slot)] = self.lane_watch[lane].push()
             return True
         var job = _encode_job(slot)
         try:
@@ -2395,6 +2577,31 @@ struct OffloadPool(Movable):
                 continue
             if now - spin_start >= POOL_YIELD_AFTER_NS:
                 _sched_yield()
+
+    def stand_down(mut self, lane: Int, mut buf: List[UInt8], thread: Int) -> PoolJob:
+        """Park `thread` with jobs still on the ring, because another
+        thread that has one in hand is about to drain it. `JOB_NONE` once
+        woken, or at once where the caller may not stand down; else what
+        `next_job` would have returned from its park.
+
+        The one park that does not re-check the ring, so the one that
+        leans on the loop for it: the caller has just seen a sibling
+        waiting for the interpreter lock with a job, that sibling goes back
+        to the ring when it is done, and if its job turns out to be a slow
+        view `wake_aged` finds the ring unmoved for a threshold and wakes
+        this thread, the one that parked last. So only a registered thread
+        of an elastic pool, whose loop looks.
+
+        Under the GIL two threads draining one ring of short jobs are one
+        thread's work with a hand-off a slice, and nothing ended that:
+        neither found the ring empty, so neither parked, for seconds at a
+        time (docs/notes/elastic-pool.md)."""
+        if not self.elastic or self.parallel or thread < 0 or thread >= self.thread_cap:
+            return _none_job()
+        if atomic_at(self._rec(thread) + _TR_PILL)[].load() != 0:
+            # `next_job` answers it.
+            return _none_job()
+        return self._park_on_own(lane, thread, self._ring_for(lane), buf, look=False)
 
     def take_request(mut self, slot: Int) -> HTTPRequest:
         """Take the parked request. Only for a slot this thread received;

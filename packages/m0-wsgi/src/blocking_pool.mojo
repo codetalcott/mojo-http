@@ -47,6 +47,7 @@ from std.time import perf_counter_ns
 from m0_server.offload import (
     OffloadPool, PoolJob, JOB_REQUEST, JOB_WS_MESSAGE, JOB_STOP, JOB_NONE,
     make_stream_ack_pair, drain_ack_fd, stream_gen_seed, WS_DATAGRAM_MAX,
+    POOL_WAKE_AGE_NS,
 )
 from m0_server.http import HTTPResponse, Headers, Header, HeaderKey
 from m0_server.http.common_response import InternalError
@@ -164,6 +165,11 @@ struct BlockingPool(Movable):
             Pointer[Int64, MutUntrackedOrigin](
                 unsafe_from_address=self.turn_addr + _TURN_KEEP
             )[] = 0 if getenv("M0_POOL_TURN_KEEP", "") == "0" else 1
+            # The loop reads the waiters too: a job whose thread is parked
+            # for the GIL is not one inside a view (`_gil_waited`).
+            Pointer[OffloadPool, MutUntrackedOrigin](
+                unsafe_from_address=pool_addr
+            )[].gil_waiters_addr = self.turn_addr + _TURN_WAITERS
         for i in range(self.count):
             var block = self._threads.block(i)
             block.set(BLK_TURN_ADDR, self.turn_addr)
@@ -272,6 +278,13 @@ def _pool_serve[T: ThreadHandler](block: ThreadBlock) raises:
     var h_service = _hist_new()
     var jobs = 0
 
+    # Whether a job of the current run took as long as the loop waits before
+    # it calls a lane stuck. Such a lane has views that wait or compute, and
+    # each needs a thread; one without them needs one (`stand_down`).
+    var long_job = False
+    var job_start = perf_counter_ns()
+    var stood_down = 0
+
     while True:
         # Inside its slice, a job already queued is taken WITHOUT dropping
         # the GIL (`try_next_job` never waits). A drop there bought nothing
@@ -283,6 +296,8 @@ def _pool_serve[T: ThreadHandler](block: ThreadBlock) raises:
         # two starved, 0.3-1.6 s at a time on 4-vCPU Linux under a
         # CPU-bound view (docs/notes/a-slice-keeps-the-gil.md).
         var now = perf_counter_ns()
+        if now - job_start >= POOL_WAKE_AGE_NS:
+            long_job = True
         var job = _no_job()
         var t_attach = now
         var t_held = now
@@ -312,7 +327,17 @@ def _pool_serve[T: ThreadHandler](block: ThreadBlock) raises:
             var yielded = False
             if turn_addr != 0 and now - streak_start >= TURN_SLICE_NS:
                 yielded = _yield_turn(turn_addr, attaches_before)
-            job = pool.next_job(lane if lane > 0 else 0, buf, thread_id)
+                # A sibling took the GIL with a job in hand and this run was
+                # all short jobs: one thread drains such a ring, and a second
+                # only trades slices with it, a millisecond each on the p99.
+                # So this one parks rather than queue behind it. Without
+                # mounts only: the waiters are counted over the whole pool,
+                # and one that serves another mount drains another ring.
+                if yielded and not long_job and lane < 0:
+                    job = pool.stand_down(0, buf, thread_id)
+                    stood_down += 1
+            if job.kind == JOB_NONE:
+                job = pool.next_job(lane if lane > 0 else 0, buf, thread_id)
             if turn_addr != 0:
                 _ = shared_fetch_add(turn_addr + _TURN_WAITERS, 1)
             t_attach = perf_counter_ns()
@@ -326,6 +351,8 @@ def _pool_serve[T: ThreadHandler](block: ThreadBlock) raises:
                 # turn must not be over its slice the moment it gets one.
                 if yielded or t_held - t_attach >= TURN_WAITED_NS:
                     streak_start = t_held
+                    long_job = False
+        job_start = t_held
         if job.kind == JOB_STOP:
             break
 
@@ -422,7 +449,8 @@ def _pool_serve[T: ThreadHandler](block: ThreadBlock) raises:
     if debug:
         print(
             "pool thread[" + String(index) + "] lane " + String(lane)
-            + ": jobs " + String(jobs) + " (kept " + String(kept) + ")"
+            + ": jobs " + String(jobs) + " (kept " + String(kept) + ", stood down "
+            + String(stood_down) + ")"
             + " | " + _hist_line("ring-wait", h_ring)
             + " | " + _hist_line("gil-wait", h_gil)
             + " | " + _hist_line("service", h_service),
