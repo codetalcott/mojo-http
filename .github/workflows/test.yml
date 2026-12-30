@@ -398,11 +398,12 @@ jobs:
   #
   # A job of its own since 2026-12-30, when `unit-gates` reached its cap with
   # this as its last long step. A rule costs one compile of its test file,
-  # about 29 s there (35 rules in 17 min), and rules run one at a time since
-  # each edits the tree: 52 is about 25 min, and the cap allows 90.
+  # and rules run one at a time since each edits the tree: the 52 took 36
+  # min on this job's first run (#773), 42 s each. The cap is 60, 1.6 times
+  # that run; past it, split the rules between two jobs.
   pool-sabotage:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/setup
