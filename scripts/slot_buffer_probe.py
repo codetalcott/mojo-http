@@ -16,17 +16,21 @@ freed for reuse rather than handing it back to the system -- with the fix,
 question that tells the two apart: can connections on OTHER slots reuse
 what the first ones grew?
 
-  1. 64 keep-alive connections each upload 4 MiB and stay open. The
-     server's footprint must rise by at least `GREW`: the control that the
-     buffers really grew, so a server that refused the bodies cannot pass
-     with nothing to keep. What it rose by is what one round of uploads
-     costs this server, on this allocator.
-  2. They close, and the server closes their slots.
+  1. 64 keep-alive connections each upload 4 MiB less one byte and stop.
+     The server's footprint must rise by at least `GREW`: the control that
+     the buffers really grew, so a server that refused the bodies cannot
+     pass with nothing to keep. What it rose by is what one round of uploads
+     costs this server, on this allocator. Measured BEFORE the last byte,
+     because a grown buffer goes back once its request is answered (C29):
+     measured after the answers, a runner that took the uploads one after
+     another had grown 41 MB in all and failed the control.
+  2. The last bytes go, each is answered 200, they close, and the server
+     closes their slots.
   3. `ROUNDS` times: 64 idle connections take every slot used so far (the
      pool hands out the lowest free slot), each after one small keep-alive
      request, so the idle timeout holds them rather than the header
-     timeout; and 64 more 4 MiB uploads land on slots never used, then
-     close.
+     timeout; and 64 more 4 MiB uploads, held a byte short in the same way,
+     land on slots never used, then close.
   4. The footprint above the start may never exceed `LIMIT` times what the
      first round cost.
 
@@ -54,9 +58,9 @@ HOST = "127.0.0.1"
 CONNS = 64
 BODY = 4 * 1024 * 1024  # the default body cap, which the server accepts
 ROUNDS = 3
-# The first round's buffers must show: 64 x 4 MiB held is 256 MiB of
-# receive buffers alone, measured at 380-450 MB in all; half of the buffers
-# is a control no real growth misses.
+# The first round's buffers must show: 64 bodies of 4 MiB held a byte short
+# are 256 MiB of receive buffers; half of that is a control no real growth
+# misses.
 GREW = 128 * 1024
 # Measured on macOS, in the footprint, as multiples of one round's cost:
 # 1.12-1.40 with the buffers handed back (1.40 is where an eight-round run
@@ -89,19 +93,13 @@ def read_response(sock):
     return head.split(b"\r\n", 1)[0].decode("latin-1")
 
 
-def upload_round(socks):
-    """One 4 MiB POST on each socket, all at once, each answered 200."""
-    request = (("POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\n"
-                "Content-Length: %d\r\n\r\n" % BODY).encode() + b"x" * BODY)
-    statuses = [None] * len(socks)
+def on_each(socks, what, act):
+    """`act(i)` for every socket at once, each on a thread of its own."""
     errors = []
-    go = threading.Barrier(len(socks))
 
     def one(i):
         try:
-            go.wait()
-            socks[i].sendall(request)
-            statuses[i] = read_response(socks[i])
+            act(i)
         except Exception as e:  # reported below, under the phase that ran it
             errors.append(repr(e))
 
@@ -111,10 +109,33 @@ def upload_round(socks):
     for t in threads:
         t.join()
     if errors:
-        fail("%d of %d uploads failed: %s" % (len(errors), len(socks), errors[0]))
+        fail("%d of %d uploads failed %s: %s" % (len(errors), len(socks), what, errors[0]))
+
+
+def upload_round(socks, pid):
+    """One 4 MiB POST on each socket, every one of them held a byte short
+    until all are; then the last bytes, and each answered 200. Returns the
+    server's footprint while they were held, every buffer full at once."""
+    head = ("POST /upload HTTP/1.1\r\nHost: x\r\nContent-Type: application/octet-stream\r\n"
+            "Content-Length: %d\r\n\r\n" % BODY).encode()
+    statuses = [None] * len(socks)
+    on_each(socks, "sending", lambda i: socks[i].sendall(head + b"x" * (BODY - 1)))
+    # What was sent last is still in the sockets when `sendall` returns: the
+    # footprint is read once the server has stopped taking it in.
+    held, before = footprint_kb(pid), -1
+    while held - before > 1024:
+        time.sleep(0.25)
+        before, held = held, footprint_kb(pid)
+
+    def finish(i):
+        socks[i].sendall(b"x")
+        statuses[i] = read_response(socks[i])
+
+    on_each(socks, "finishing", finish)
     refused = [s for s in statuses if " 200 " not in (s or "") + " "]
     if refused:
         fail("%d of %d uploads were not answered 200: %r" % (len(refused), len(socks), refused[0]))
+    return held
 
 
 def connect_all():
@@ -156,9 +177,7 @@ def main():
 
         phase("the first round, held open")
         first = connect_all()
-        upload_round(first)
-        held = footprint_kb(proc.pid)
-        one_round = held - start
+        one_round = upload_round(first, proc.pid) - start
         if one_round < GREW:
             fail("64 held 4 MiB uploads grew the footprint by %d KB, under the %d KB control: the "
                  "buffers this probe is about never grew" % (one_round, GREW))
@@ -174,7 +193,7 @@ def main():
             holders += hold_all()
             phase("round %d, on slots never used" % (r + 2))
             fresh = connect_all()
-            upload_round(fresh)
+            upload_round(fresh, proc.pid)
             close_all(fresh)
             time.sleep(SETTLE)
             after.append(footprint_kb(proc.pid))
