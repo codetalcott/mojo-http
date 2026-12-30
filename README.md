@@ -68,21 +68,22 @@ multi-tab sync**, and CI runs every command in it on every pull request.
   conformance is validated by `wsgiref`, ASGI by a validator written from
   the spec.
 - **Where it stands on throughput**, from [docs/BENCHMARKS.md](docs/BENCHMARKS.md):
-  level with the fast servers, not ahead. Per core,
+  level with the fast servers on bare WSGI, and behind Granian 3 on bare
+  ASGI. Per core,
   <!-- num:asgi-per-core-vs-uvloop@2 -->1.05<!-- /num -->x uvicorn with uvloop on bare ASGI at 16
   connections; <!-- num:asgi-vs-uvloop@2 -->1.63<!-- /num -->x in requests per second
   (<!-- num:asgi-vs-uvicorn@2 -->2.27<!-- /num -->x `uvicorn --loop asyncio`) on <!-- num:asgi-m0-cores@1 -->1.5<!-- /num -->
   measured cores where uvicorn has one; the fast-request tail under mixed
-  load ahead of uvicorn in every recorded run; and <!-- num:m0-vs-granian-rps@2 -->0.98<!-- /num -->x
+  load ahead of `uvicorn --loop asyncio` in every recorded run; and <!-- num:m0-vs-granian-rps@2 -->0.98<!-- /num -->x
   Granian on bare WSGI at one worker and one handler thread each
   (<!-- num:m0-per-granian@2 -->1.00<!-- /num -->x per measured core). Every figure is rendered from a
   dated artifact, and CI refuses one more than a minor version old.
 
 ### What it is not
 
-- **No HTTP/2.** Terminate it at a proxy — gunicorn's answer, and the
-  same one applies here. TLS needs no proxy: m0serve and a Mojo
-  application's host both serve it ([TLS](docs/RUNNING.md#tls)).
+- **No HTTP/2.** Terminate it at a proxy, or use a server that has it:
+  Granian and Hypercorn do, and uvicorn and gunicorn can. TLS needs no proxy:
+  m0serve and a Mojo application's host both serve it ([TLS](docs/RUNNING.md#tls)).
 - **The served contract is stable from 1.0** — flags and environment
   variables, the `M0-Hold`/`M0-Channel` headers, and `m0pub.publish()`.
   A minor release does not break them. Everything else, such as the Mojo
