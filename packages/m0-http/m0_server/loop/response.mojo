@@ -572,7 +572,10 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
     )
     st.provision_pool.provisions[slot].response_file_len = file_body
 
-    st.slot_response[slot] = response^.encode_into(_lend_response(st))
+    # Bound before it is stored: Mojo 1.4 evaluates the target first, and
+    # lending the buffer changes `st`, which ends that reference.
+    var encoded = response^.encode_into(_lend_response(st))
+    st.slot_response[slot] = encoded^
     # What the interim `100 Continue` still owes goes first, so the client
     # reads it whole before this (`_send_interim`, review record LF73).
     if len(st.provision_pool.provisions[slot].interim_owed) > 0:

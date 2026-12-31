@@ -132,7 +132,10 @@ struct World(Movable):
             n = 1.0
         self.vx[i] = speed * ux / n
         self.vy[i] = speed * uy / n
-        self.strength[i] = MIN_STRENGTH + self._unit() * (MAX_STRENGTH - MIN_STRENGTH)
+        # Drawn before it is stored: Mojo 1.4 evaluates the target first, and
+        # the draw changes `self`, which ends that reference.
+        var drawn = self._unit()
+        self.strength[i] = MIN_STRENGTH + drawn * (MAX_STRENGTH - MIN_STRENGTH)
         self.alive[i] = True
 
     def advance(mut self, dt: Float64):

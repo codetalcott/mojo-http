@@ -1143,6 +1143,11 @@ suite's verdicts printed as `pass` and `fail`. The earlier moves are
    says so (`use of invalidated interior reference`). Name such a span's
    type `type_of(Span(list))`; `Span[T, origin_of(list)]` no longer matches.
    A pointer rebuilt from an address is outside that check
+17. **What changes a container is bound before it is stored into it**:
+   `var v = self.draw()` then `self.xs[i] = v`, never
+   `self.xs[i] = self.draw()` where `draw` takes `mut self`. 1.3.0 compiles
+   both; 1.4.0rc2 evaluates the target first and refuses the second (`use of
+   invalidated interior reference`)
 
 ## Design principles
 
