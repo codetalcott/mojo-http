@@ -17,13 +17,13 @@ client never meant to send. `Optional` rather than an empty `Form`, so
 check cannot be forgotten: a view that answers 400 on None gets that
 status for a JSON POST even when every field it reads has a default.
 
-**Deliberately not factored out of `URI.parse`.** The query loop at
-`m0_server/uri.mojo` looks identical and means something different: it
-fills `Dict[String, String]`, last-wins, because `req.uri.queries` has a
-long-standing contract; this preserves repeats. A single shared loop would
-force one of the two to change, and routing the query through two lists
-and a copy would add two allocations to every request carrying a query
-string. What is genuinely shared is already shared — `unquote` and the
+**Deliberately not factored out of `QueryMap`.** The query's parser at
+`m0_server/uri.mojo` reads the same encoding and means something
+different: a repeated name has its last value there, because
+`req.uri.queries` has a long-standing contract, and it is read from the
+query's text when a view asks, where this preserves repeats and decodes
+the whole body at once. A single shared loop would force one of the two to
+change. What is genuinely shared is already shared — `unquote` and the
 delimiters. The anti-drift device is a TEST, not a type:
 `test_form.mojo` runs one table of encodings through both parsers and
 asserts they decode each value identically.

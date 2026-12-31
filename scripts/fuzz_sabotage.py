@@ -62,11 +62,11 @@ SABOTAGES = [
         # under no test and reported the invariant unguarded.
         "    return ParsedRequestHeaders(\n        method=method^,\n"
         "        path=path^,\n        protocol=protocol^,\n"
-        "        headers=headers^,\n        cookies=cookies^,\n"
+        "        headers=headers^,\n        cookie=cookie^,\n"
         "        bytes_consumed=ret,",
         "    return ParsedRequestHeaders(\n        method=method^,\n"
         "        path=path^,\n        protocol=protocol^,\n"
-        "        headers=headers^,\n        cookies=cookies^,\n"
+        "        headers=headers^,\n        cookie=cookie^,\n"
         "        bytes_consumed=len(buffer),",
         "a parsed request changed when bytes were appended",
     ),

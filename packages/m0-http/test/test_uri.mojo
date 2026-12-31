@@ -1,17 +1,17 @@
 """Edge cases of `URI.parse`, from the fork review's audit of what was left
 of the imported parser (lane A2).
 
-The wire reaches the parser one way: the server's address, then an
-origin-form target holding a `%` or a `?` (`from_parsed` builds every other
-target's URI itself, and the header parse has already reduced an
-absolute-form target to its path). An application reaches it another: its
+A request's own target is a path by the time its URI is built (the header
+parse has reduced an absolute-form one), and `URI.of_target` splits it,
+held to the parser here. An application reaches the parser with more: its
 tests build requests with `URI.parse("http://127.0.0.1" + path)`, so a URL
-with a scheme, an authority and anything after it. Both are held here.
+with a scheme, an authority and anything after it.
 `test_unquote.mojo`, `test_uri_scheme.mojo` and `test_uri_userinfo.mojo`
 hold the escapes, the scheme and the userinfo.
 """
 
-from std.testing import assert_equal, assert_false, assert_true, TestSuite
+from std.random import random_ui64, seed
+from std.testing import assert_equal, assert_false, assert_raises, assert_true, TestSuite
 
 from m0_server.uri import URI, authority_end, userinfo_separator
 
@@ -160,6 +160,63 @@ def test_the_query_items_edges() raises:
     var root = URI.parse("127.0.0.1:8080/?x")
     assert_equal(root.path, "/")
     assert_equal(root.queries["x"], "")
+
+
+def test_a_path_target_splits_as_the_whole_parser_splits_it() raises:
+    """`URI.of_target`, the one pass every request's path target takes, and
+    `URI.parse` make the same URI of it: over a table of targets, then over
+    random ones drawn from the bytes that decide where one splits. The
+    server's address is the caller's either way (SPEC A37).
+    """
+    def check(target: String) raises:
+        var one = URI.of_target(target, "h", UInt16(80))
+        var whole = URI.parse(target)
+        var label = String("target ", target)
+        assert_equal(one.path, whole.path, label)
+        assert_equal(one.query_string, whole.query_string, label)
+        assert_equal(one.request_uri, whole.request_uri, label)
+        assert_equal(one.scheme, whole.scheme, label)
+        assert_true(one.queries.to_dict() == whole.queries.to_dict(), label)
+        assert_equal(one.host, "h")
+        assert_equal(Int(one.port.value()), 80)
+
+    for target in [
+        "/", "/a", "/?", "/a?", "/a?x=1", "/a?x=1?y=2", "/a%20b", "/a%2Fb?c%2Fd=1",
+        "/a%2", "/%", "/a+b?c+d=e+f", "/a#b?c", "/go?url=http://example.test/x@y",
+        "//h/a", "/a@b:80/c",
+    ]:
+        check(String(target))
+    seed(20261230)
+    var letters = "ab?&=%+#/:@2F6".as_bytes()
+    for _ in range(20_000):
+        var target = [UInt8(ord("/"))]
+        for _ in range(Int(random_ui64(0, 20))):
+            target.append(letters[Int(random_ui64(0, UInt64(len(letters) - 1)))])
+        check(String(unsafe_from_utf8=Span(target)))
+
+
+def test_a_query_is_read_when_asked() raises:
+    """What a view asks a query, each way it can: `in`, `[]`, `get` with a
+    default and without, `len` and `to_dict`, which keeps the order each
+    name first came in and its last value. A name nobody sent raises,
+    naming itself.
+    """
+    var q = URI.parse("/p?b=1&a=2&b=3&c%20d=&&=x&e").queries.copy()
+    assert_true("b" in q and "a" in q and "c d" in q and "e" in q)
+    assert_false("c%20d" in q or "" in q or "x" in q)
+    assert_equal(q["b"], "3")
+    assert_equal(q["c d"], "")
+    assert_equal(q.get("a").value(), "2")
+    assert_false(Bool(q.get("x")))
+    assert_equal(q.get("e", "?"), "")
+    assert_equal(q.get("x", "?"), "?")
+    assert_equal(len(q), 4)
+    var names = String()
+    for e in q.to_dict().items():
+        names += String(e.key, "=", e.value, ";")
+    assert_equal(names, "b=3;a=2;c d=;e=;")
+    with assert_raises(contains="no parameter named x"):
+        _ = q["x"]
 
 
 def main() raises:

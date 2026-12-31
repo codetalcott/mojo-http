@@ -856,7 +856,7 @@ struct Headers(Copyable, Writable):
         """Insert or overwrite, taking both sides as raw bytes.
 
         The parser's entry point: it hands over slices of the receive
-        buffer, and the name is lowercased on the way into the blob so no
+        buffer, and the name is lowercased on the way in, so no
         separate `.lower()` copy is ever made. The value goes in as one
         copy; only the name is walked, for the lowercasing.
 
@@ -963,7 +963,7 @@ struct Headers(Copyable, Writable):
     def pop(mut self, key: String):
         """Remove a header by name (no-op if absent).
 
-        Removes the index entry only; the name and value bytes stay in the
+        Removes the entry only; the name and value bytes stay in the
         allocation until the collection goes.
         """
         var i = self._find(key.as_bytes())
@@ -987,7 +987,7 @@ struct Headers(Copyable, Writable):
     def content_length(self) -> Int:
         """Content-Length as an Int, or 0 if absent or malformed.
 
-        Reads the digits straight out of the blob; the Dict version built a
+        Reads the digits where they are stored; the Dict version built a
         String first, on a path that runs for every request with a body.
         """
         var i = self._find(HeaderKey.CONTENT_LENGTH.as_bytes())
@@ -1300,8 +1300,8 @@ def parse_request_headers(
         path = reduced^
 
     var headers = Headers()
-    # Every name and value is a slice of the bytes consumed, so that is the
-    # blob's bound; the index needs exactly the count.
+    # Every name and value is a slice of the bytes consumed, so that bounds
+    # their bytes; the entries need exactly the count.
     headers.reserve(ret, num_headers)
     var cookie = String()
     var has_cookie = False
@@ -1415,9 +1415,10 @@ def parse_request_headers(
                 # and its `Cookie` lines are joined below, with "; ".
                 #
                 # Joined OUTSIDE the store and set once after the loop, as
-                # `Cookie` is: the store's blob never overwrites, so setting
-                # the list so far at every line left a copy of it each
-                # time -- 98 lines of a 32 KB head made a 1.5 MB blob.
+                # `Cookie` is: a longer value never fits where the shorter
+                # one was, so setting the list so far at every line left a
+                # copy of it each time -- 98 lines of a 32 KB head made
+                # 1.5 MB of them.
                 var at = headers.known_index(KH_CONNECTION)
                 if at >= 0:
                     if len(connection) == 0:

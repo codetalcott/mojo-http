@@ -14,12 +14,13 @@ struct RequestCookieJar(Copyable, Writable):
     def add_pairs(mut self, header_value: String):
         """Add one `Cookie` field value — `a=1; b=2` — to the jar.
 
-        How a value is read, when a cookie is asked for. Split on the *first* `=` only. A cookie-value is opaque and may
-        contain `=`: base64 pads with it, so a Django `sessionid` routinely
-        ends in one, and splitting on every `=` truncated the value to its
-        first segment. Per RFC 6265 §5.4 the pairs are `; `-separated;
-        surrounding whitespace is tolerated because a single `;` separator is
-        common in the wild.
+        The text is kept as it came and read when a cookie is asked for, by
+        these rules. A pair splits on the *first* `=` only. A cookie-value
+        is opaque and may contain `=`: base64 pads with it, so a Django
+        `sessionid` routinely ends in one, and splitting on every `=`
+        truncated the value to its first segment. Per RFC 6265 §5.4 the
+        pairs are `; `-separated; surrounding whitespace is tolerated
+        because a single `;` separator is common in the wild.
 
         A pair with no `=` at all is skipped rather than stored under an empty
         name — RFC 6265 §5.2 says to ignore it, and the empty-name entry it
