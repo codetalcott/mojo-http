@@ -173,6 +173,10 @@ inline.
 | `LoopState` 1136, `WSGIHandler` 808, `PyBridge` 288 | M3 | under `M0_INVERTED`, a nested pass writes them by address while outer frames hold them `noalias`: see below | latent, not measured |
 | `HostContext` 248, `LoopShared` 488, `ThreadedServer` 200, `ServeOptions` 544, `PgListenSpec` 80, `Ring` 16, the demo mount's `Corpus` | read-only, M1 or M3 | nothing after construction: other threads only read them | safe |
 
+Since 2026-12-30 both backends are over 256 bytes on purpose
+(`BY_ADDRESS`, [what a call copies](what-a-call-copies.md)), so they, and
+the `DetachingBackend` that holds one, go by address: M3 and no longer M1.
+
 Latent means a mutable inline field that nothing writes during the call
 today, or whose lost value nothing reads. Sizes are bytes on macOS arm64.
 

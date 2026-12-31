@@ -818,7 +818,7 @@ def _process_request[T: HTTPService, B: EventLoopBackend](
     var head = Optional[ParsedRequestHeaders](None)
     swap(head, st.provision_pool.provisions[slot].parsed_headers)
     ref parsed = head.value()
-    # Asked of the head before `from_parsed` consumes it: the request it
+    # Asked of the head before `_from_head` empties it: the request it
     # builds no longer carries the `chunked` it de-chunked.
     var faulty_framing = parsed.faulty_framing()
 

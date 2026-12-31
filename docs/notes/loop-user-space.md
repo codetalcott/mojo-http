@@ -165,7 +165,10 @@ response's two plus its body freed here.
 - **Lazy cookie jars and query map.** Both jars and `URI.queries` are
   `Dict`s, and a dozen allocations a request looked likely. Measured
   with opaque sinks, an empty `Dict` construct-and-destroy is 0 ns on
-  Mojo 1.0: it allocates lazily. No lever there.
+  Mojo 1.0: it allocates lazily. No lever there. (Corrected 2026-12-31:
+  true of a request with neither. One with two cookies paid 340 ns to fill
+  a jar and one with a query 570 ns, and both are read on demand now:
+  [what a call copies](what-a-call-copies.md).)
 - **The clock.** `mach_absolute_time` is 1 % of the thread either way;
   one read per request came out of the header path and the rest stay.
 
