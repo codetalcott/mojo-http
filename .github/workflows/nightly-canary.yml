@@ -15,7 +15,11 @@ concurrency:
 
 jobs:
   canary:
+    # Each platform is its own answer here, as in py-canary.yml: the
+    # 2026-12-22 failure on macOS cancelled Linux, and the 2026-12-29 failure
+    # on Linux cancelled macOS.
     strategy:
+      fail-fast: false
       matrix:
         os: [macos-latest, ubuntu-latest]
     # The repository's default token is read-only, so "Create issue on
