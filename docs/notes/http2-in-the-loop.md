@@ -97,38 +97,38 @@ connection's 128 until the thread is done with it, so resetting does not
 buy more work than waiting does.
 
 `h2_flood_probe.py` runs thirteen, each for three seconds from a client
-that connects again whenever it is closed on. In the spike the server's
-memory grew by at most 0.5 MB and a second client was answered within
-2.2 ms throughout.
+that connects again whenever it is closed on. On the build measured below
+the server's memory grew by at most 0.5 MB and a second client was answered
+within 2.0 ms throughout.
 
 ## What was measured
 
-The spike's build of 2026-12-31 (Mojo 1.3.0, h2load 1.52.0, a Debian
+This build, at `f7dcd808` on 2026-12-31 (Mojo 1.3.0, h2load 1.52.0, a Debian
 aarch64 VM on an Apple M4, one worker each, medians of three rounds of
 three seconds), as a ratio of requests per second to the server named. The
-columns are connections by streams on each.
+columns are connections by streams on each, and every ratio is rounded down.
 
 | against | 16x1 | 16x10 | 1x100 | 16x1 TLS | 16x10 TLS | 1x100 TLS |
 |---|---|---|---|---|---|---|
-| a Mojo hello, to flare 0.14.1's | 0.92 | 0.60 | 0.74 | 0.91 | 0.67 | 0.75 |
-| m0serve's WSGI, to Granian 3's | 1.24 | 2.12 | 1.86 | 1.08 | 2.31 | 1.97 |
-| m0serve's ASGI, to Granian 3's | 0.93 | 1.11 | 1.11 | 0.86 | 1.13 | 1.07 |
+| a Mojo hello, to flare 0.14.1's | 0.92 | 0.61 | 0.71 | 0.86 | 0.64 | 0.73 |
+| m0serve's WSGI, to Granian 3's | 1.27 | 2.03 | 1.80 | 1.08 | 2.29 | 1.95 |
+| m0serve's ASGI, to Granian 3's | 0.93 | 1.09 | 1.15 | 0.85 | 1.13 | 1.09 |
 
 **flare is faster at all six.** The line set beforehand was 0.95. The
-frames and HPACK are not where the difference is: a build that answered
-from constants after both ran at 1.04 of flare's rate at 16x10. It is the
-request and response objects, which HTTP/1.1 pays for too, where a read and
-a write for each request hide them. They were made cheaper on the way
+frames and HPACK are not where the difference is: a build of the spike that
+answered from constants after both ran at 1.04 of flare's rate at 16x10. It
+is the request and response objects, which HTTP/1.1 pays for too, where a
+read and a write for each request hide them. They were made cheaper on the way
 ([what a call copies](what-a-call-copies.md)), and over the spike 16x10
 went from 0.44 to 0.60.
 
-**HTTP/1.1 is not slower for it.** Against the tree without it, 0.989 at 16
-connections and 0.991 at 256, where that tree against itself read 0.989 and
-0.997.
+**HTTP/1.1 is not slower for it.** Against `main` without it, 0.999 at 16
+connections and 1.001 at 256, and 1.008 and 1.010 with `--http2` on, where
+`main` against itself read 1.001 and 0.992.
 
-**48 of this repository's smokes passed with curl speaking HTTP/2**, from a
-copy of the tree in which a status line is matched by its code and a
-WebSocket is asked for over HTTP/1.1.
+**48 of this repository's smokes passed with curl speaking HTTP/2**, on the
+spike's build, from a copy of the tree in which a status line is matched by
+its code and a WebSocket is asked for over HTTP/1.1.
 
 ## What a plain GET does not show
 
