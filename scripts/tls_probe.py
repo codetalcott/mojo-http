@@ -194,6 +194,26 @@ def check_serve(port, cert):
             fail("pipelined request %d answered %s %r" % (i, status, body[:40]))
     print("  three pipelined requests answered in order")
 
+    # A request larger than the server's first read, in one TLS record: once
+    # OpenSSL has taken the record off the socket no event announces the rest
+    # of it, so the loop has to remember that it is there. The 4 MiB body
+    # below ends that way only when the socket's reads happen to fall so.
+    phase("serve: a request in one record")
+    payload = os.urandom(12000)
+    s.settimeout(5)
+    s.sendall(b"POST /input/read HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n"
+              % len(payload) + payload)
+    try:
+        status, _, body, _ = read_response(s)
+    except TimeoutError:
+        fail("a 12,000-byte body sent in one TLS record was not answered in 5 s:"
+             " the server forgot what OpenSSL had already read")
+    s.settimeout(15)
+    want = b"len=%d sum=%d" % (len(payload), sum(payload))
+    if body != want:
+        fail("a body sent in one record read back as %s %r" % (status, body[:80]))
+    print("  a 12,000-byte body in one TLS record is answered")
+
     phase("serve: request body")
     payload = os.urandom(4 << 20)
     s.sendall(b"POST /input/read HTTP/1.1\r\nHost: localhost\r\nContent-Length: %d\r\n\r\n"

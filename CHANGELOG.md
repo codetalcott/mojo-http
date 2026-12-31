@@ -13,6 +13,46 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
+## [1.21.0] — 2026-12-31
+
+The fifth release on the two-weekly train ([Releases](docs/RELEASES.md)),
+with `m0 0.18.0` beside it, on Mojo 1.3.0 as before. **If you serve an ASGI
+application, upgrade: in every release since 0.12.0 a few clients that stop
+reading can stop every other stream and WebSocket in a process.** m0serve can
+now refuse work it cannot serve in time, an idle connection holds no buffer,
+and short requests wait less behind slow ones. A Mojo application that
+iterates `req.uri.queries` as a `Dict` has one line to change (under Changed).
+
+### Security
+
+- **An ASGI client that stops reading no longer stops every other stream**
+  (SPEC L45). The ASGI streams and WebSockets of a loop shared a limit of
+  128 KB in flight, counted until each client had taken its bytes. Two
+  clients that had stopped reading held all of it, and no other stream or
+  socket was sent a byte for as long as they stayed connected. (On Linux the
+  kernel first takes up to 4 MB for each such client, so two need long
+  responses; thirty short ones did it.) Four that read a megabyte a second
+  were enough to hold a 300-byte stream past five seconds. Each stream now
+  waits for its own client. Every release since 0.12.0 has the defect;
+  responses sent in one piece, and WSGI, never did. An unread stream holds
+  what was sent to it, about 0.2 MB. A loop with many streams also serves
+  them faster: 1.33x the rate on macOS and 1.48x on Linux at 64 connections
+  and 4 KB pieces. A small request beside sixteen of those waits longer,
+  0.40 ms at the median from 0.24 on macOS, and beside sixteen in 100-byte
+  pieces a fifth as long
+  ([the note](docs/notes/a-client-that-stops-reading.md)).
+
+### Behaviour changes
+
+- **New connections avoid a worker whose ASGI view is blocking**
+  (SPEC E51). Under `--workers N` an `async def` view that blocks, on a
+  synchronous query or HTTP call, stops every connection its worker holds,
+  and accept sharing went on handing that worker its share of the new
+  ones. They now go to a worker that is free, in the default shape and
+  under `M0_INVERTED=1`. With as many blocking connections as workers no
+  worker is free, and nothing changes. `M0_ACCEPT_HELD=0` restores the old
+  choice.
+
 ### Changed
 
 - **A fast request beside slow views starts at once** (SPEC E47). When
@@ -59,32 +99,10 @@ default is listed under **Behaviour changes**
 
 ### Fixed
 
-- **An ASGI client that stops reading no longer stops every other stream**
-  (SPEC L45). The ASGI streams and WebSockets of a loop shared a limit of
-  128 KB in flight, counted until each client had taken its bytes. Two
-  clients that had stopped reading held all of it, and no other stream or
-  socket was sent a byte for as long as they stayed connected. Four that
-  read a megabyte a second were enough to hold a 300-byte stream past five
-  seconds. Each stream now waits for its own client. Every release since
-  0.12.0 has the defect; responses sent in one piece, and WSGI, never did.
-  An unread stream holds what was sent to it, about 0.2 MB. A loop with many
-  streams also serves them faster: 1.33x the rate on macOS and 1.48x on Linux
-  at 64 connections and 4 KB pieces. A small request beside sixteen of those
-  waits longer, 0.40 ms at the median from 0.24 on macOS, and beside sixteen
-  in 100-byte pieces a fifth as long
-  ([the note](docs/notes/a-client-that-stops-reading.md)).
 - **Two tasks sending to one WebSocket at once no longer overrun it.** Each
   could be charged for the same room in the socket's window while other
   streams were busy, and if its client was slow to read, the message past
   the window ended the connection.
-- **New connections avoid a worker whose ASGI view is blocking**
-  (SPEC E51). Under `--workers N` an `async def` view that blocks, on a
-  synchronous query or HTTP call, stops every connection its worker holds,
-  and accept sharing went on handing that worker its share of the new
-  ones. They now go to a worker that is free, in the default shape and
-  under `M0_INVERTED=1`. With as many blocking connections as workers no
-  worker is free, and nothing changes. `M0_ACCEPT_HELD=0` restores the old
-  choice.
 - **A view that calls its own server is answered under `--workers N`**
   (SPEC E50). The worker that accepts a connection passes it to the one
   holding the fewest, which could be the worker whose view had just opened
@@ -9980,6 +9998,7 @@ First release. Everything below is new.
   persistence, and SSE replay across restarts.
 - `django_wsgi` — a real Django project served by the WSGI host.
 
+[1.21.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.21.0
 [1.20.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.20.0
 [1.19.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.19.0
 [1.18.0]: https://github.com/codetalcott/mojo-http/releases/tag/v1.18.0

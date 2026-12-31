@@ -1,0 +1,219 @@
+{
+  "bench": "layer_split",
+  "recorded_utc": "2026-12-31T19:22:44+00:00",
+  "environment": {
+    "version": "1.21.0",
+    "git_sha": "d1173260",
+    "source_stamp": "14bdc039dde37cf0",
+    "git_dirty": null,
+    "os": "Linux 6.8.0-117-generic",
+    "machine": "aarch64",
+    "python": "Python 3.13.11 (main, Feb  3 2026, 05:52:03) [GCC 12.2.0]",
+    "mojo": "Mojo 1.3.0 (421b1046)",
+    "granian": "granian 2.8.10",
+    "wrk": "wrk debian/4.1.0-3+b2 [epoll] Copyright (C) 2012 Will Glozer",
+    "numpy": "2.5.3",
+    "cpu": "aarch64 impl 0x61 part 0x000",
+    "cores_physical": "8",
+    "memory_bytes": "6197747712"
+  },
+  "parameters": {
+    "client": "wrk -t2 -c16 -d10s, browser headers",
+    "rounds": "3",
+    "note": "Linux arm of the conclusions pass, recorded in the m0lin container. NOT the benchmark page's row and not comparable to it in absolute terms -- a VM on a Mac, and server and client share its cpus. The RATIOS are the signal; every comparator was re-measured in every round and the per-arm spread is in the rows."
+  },
+  "definitions": {
+    "medians.rps_per_core": "median rps across rounds / median cores across rounds; the figure docs/BENCHMARKS.md renders",
+    "medians.rps_per_core_rounds": "median across rounds of each round's own rps per core",
+    "cores": "process CPU seconds over wall seconds during the measured window"
+  },
+  "rows": [
+    {
+      "name": "hello(no python,1proc)",
+      "rps": 325173.9,
+      "p50_us": 45.0,
+      "p99_us": 59.0,
+      "cores": 0.999,
+      "rps_per_core": 325558,
+      "round": 1
+    },
+    {
+      "name": "m0serve+bare w1 bt0",
+      "rps": 148647.47,
+      "p50_us": 106.0,
+      "p99_us": 125.0,
+      "cores": 0.999,
+      "rps_per_core": 148824,
+      "round": 1
+    },
+    {
+      "name": "m0serve+bare w1 bt1",
+      "rps": 359467.49,
+      "p50_us": 38.0,
+      "p99_us": 61.0,
+      "cores": 1.992,
+      "rps_per_core": 180483,
+      "round": 1
+    },
+    {
+      "name": "m0serve+bare zero-config",
+      "rps": 356077.36,
+      "p50_us": 38.0,
+      "p99_us": 69.0,
+      "cores": 1.987,
+      "rps_per_core": 179238,
+      "round": 1
+    },
+    {
+      "name": "granian+bare w1",
+      "rps": 264335.98,
+      "p50_us": 57.0,
+      "p99_us": 91.0,
+      "cores": 1.909,
+      "rps_per_core": 138489,
+      "round": 1
+    },
+    {
+      "name": "hello(no python,1proc)",
+      "rps": 333526.42,
+      "p50_us": 44.0,
+      "p99_us": 55.0,
+      "cores": 0.999,
+      "rps_per_core": 333919,
+      "round": 2
+    },
+    {
+      "name": "m0serve+bare w1 bt0",
+      "rps": 149653.58,
+      "p50_us": 105.0,
+      "p99_us": 124.0,
+      "cores": 0.999,
+      "rps_per_core": 149831,
+      "round": 2
+    },
+    {
+      "name": "m0serve+bare w1 bt1",
+      "rps": 353077.05,
+      "p50_us": 39.0,
+      "p99_us": 68.0,
+      "cores": 1.987,
+      "rps_per_core": 177720,
+      "round": 2
+    },
+    {
+      "name": "m0serve+bare zero-config",
+      "rps": 357915.87,
+      "p50_us": 38.0,
+      "p99_us": 63.0,
+      "cores": 1.991,
+      "rps_per_core": 179792,
+      "round": 2
+    },
+    {
+      "name": "granian+bare w1",
+      "rps": 264495.73,
+      "p50_us": 57.0,
+      "p99_us": 90.0,
+      "cores": 1.903,
+      "rps_per_core": 139005,
+      "round": 2
+    },
+    {
+      "name": "hello(no python,1proc)",
+      "rps": 334319.8,
+      "p50_us": 44.0,
+      "p99_us": 54.0,
+      "cores": 0.999,
+      "rps_per_core": 334715,
+      "round": 3
+    },
+    {
+      "name": "m0serve+bare w1 bt0",
+      "rps": 149728.39,
+      "p50_us": 105.0,
+      "p99_us": 124.0,
+      "cores": 0.999,
+      "rps_per_core": 149922,
+      "round": 3
+    },
+    {
+      "name": "m0serve+bare w1 bt1",
+      "rps": 358550.88,
+      "p50_us": 39.0,
+      "p99_us": 59.0,
+      "cores": 1.994,
+      "rps_per_core": 179843,
+      "round": 3
+    },
+    {
+      "name": "m0serve+bare zero-config",
+      "rps": 353731.19,
+      "p50_us": 39.0,
+      "p99_us": 63.0,
+      "cores": 1.991,
+      "rps_per_core": 177703,
+      "round": 3
+    },
+    {
+      "name": "granian+bare w1",
+      "rps": 263682.81,
+      "p50_us": 57.0,
+      "p99_us": 90.0,
+      "cores": 1.901,
+      "rps_per_core": 138734,
+      "round": 3
+    }
+  ],
+  "medians": {
+    "hello(no python,1proc)": {
+      "rounds": 3,
+      "rps": 333526.42,
+      "cores": 0.999,
+      "rps_per_core": 333860,
+      "rps_per_core_rounds": 333919,
+      "p99_us": 55.0,
+      "p99_us_min": 54.0,
+      "p99_us_max": 59.0
+    },
+    "m0serve+bare w1 bt0": {
+      "rounds": 3,
+      "rps": 149653.58,
+      "cores": 0.999,
+      "rps_per_core": 149803,
+      "rps_per_core_rounds": 149831,
+      "p99_us": 124.0,
+      "p99_us_min": 124.0,
+      "p99_us_max": 125.0
+    },
+    "m0serve+bare w1 bt1": {
+      "rounds": 3,
+      "rps": 358550.88,
+      "cores": 1.992,
+      "rps_per_core": 179995,
+      "rps_per_core_rounds": 179843,
+      "p99_us": 61.0,
+      "p99_us_min": 59.0,
+      "p99_us_max": 68.0
+    },
+    "m0serve+bare zero-config": {
+      "rounds": 3,
+      "rps": 356077.36,
+      "cores": 1.991,
+      "rps_per_core": 178843,
+      "rps_per_core_rounds": 179238,
+      "p99_us": 63.0,
+      "p99_us_min": 63.0,
+      "p99_us_max": 69.0
+    },
+    "granian+bare w1": {
+      "rounds": 3,
+      "rps": 264335.98,
+      "cores": 1.903,
+      "rps_per_core": 138905,
+      "rps_per_core_rounds": 138734,
+      "p99_us": 90.0,
+      "p99_us_min": 90.0,
+      "p99_us_max": 91.0
+    }
+  }
+}

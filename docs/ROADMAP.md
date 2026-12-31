@@ -213,10 +213,10 @@ names the application that pulls it, the gate that will verify it, and the
 ## Not planned, and why
 
 Recorded so they are not re-proposed. The number that frames each: the
-Mojo HTTP layer alone does <!-- num:hello-rps-k@1 -->229.3<!-- /num -->k rps/core on
-`hello`, the executor does <!-- num:asgi-m0-rps-k@1 -->89.9<!-- /num -->k, uvicorn with
-uvloop does <!-- num:asgi-uvloop-rps-k@1 -->85.7<!-- /num -->k and `uvicorn --loop asyncio`
-does <!-- num:asgi-uvicorn-rps-k@1 -->61.7<!-- /num -->k. Everything between the first two
+Mojo HTTP layer alone does <!-- num:hello-rps-k@1 -->271.6<!-- /num -->k rps/core on
+`hello`, the executor does <!-- num:asgi-m0-rps-k@1 -->91.7<!-- /num -->k, uvicorn with
+uvloop does <!-- num:asgi-uvloop-rps-k@1 -->86.8<!-- /num -->k and `uvicorn --loop asyncio`
+does <!-- num:asgi-uvicorn-rps-k@1 -->62.5<!-- /num -->k. Everything between the first two
 figures is Python-side per-request work and the loop-to-executor handoff, so
 optimising the HTTP layer buys nothing here.
 
@@ -241,7 +241,7 @@ optimising the HTTP layer buys nothing here.
 
 ## Recently resolved
 
-Nothing yet in the 1.21.0 train. An issue resolved in an earlier train is
+Nothing yet in the 1.22.0 train. An issue resolved in an earlier train is
 in the [changelog](../CHANGELOG.md) under the release that resolved it,
 and in its note where it has one.
 

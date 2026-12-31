@@ -78,13 +78,13 @@ The name is m0serve with a zero, like the packages underneath it: `m0-core`,
 - A slow view does not stall the rest. Handler threads behind each
   event loop are the default for WSGI.
 - Throughput is level with Granian on bare WSGI and behind Granian 3 on
-  bare ASGI. Per core on a bare ASGI app it is <!-- num:asgi-per-core-vs-uvloop@2 -->1.05<!-- /num -->x uvicorn with uvloop; it
-  serves <!-- num:asgi-vs-uvloop@2 -->1.63<!-- /num -->x the requests per second mostly because it uses
+  bare ASGI. Per core on a bare ASGI app it is <!-- num:asgi-per-core-vs-uvloop@2 -->1.06<!-- /num -->x uvicorn with uvloop; it
+  serves <!-- num:asgi-vs-uvloop@2 -->1.60<!-- /num -->x the requests per second mostly because it uses
   <!-- num:asgi-m0-cores@1 -->1.5<!-- /num --> cores where uvicorn uses one. On bare WSGI, one worker with
-  one handler thread each, Granian to m0serve is <!-- num:granian-vs-m0-rps@2 -->1.03<!-- /num -->x, a tie.
+  one handler thread each, Granian 2.8 to m0serve is <!-- num:granian-vs-m0-rps@2 -->0.92<!-- /num -->x.
   Under mixed load its fast-request p99 is ahead of uvicorn's on asyncio
   in every recorded run. These are one Apple M4 laptop's numbers; on Linux
-  the per-core ASGI figure is a little behind uvloop's, and on both
+  the per-core ASGI figure is level with uvloop's or a little behind, and on both
   uvicorn's newer zuvloop and zttp backends serve more per core. The
   [benchmarks](../../docs/BENCHMARKS.md) have every number, each rendered
   from a dated artifact that CI refuses once it is more than a minor

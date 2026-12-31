@@ -21,27 +21,27 @@ between m0serve and Granian before any timing.
 
 From the newest artifact, the table below, with one worker in three
 shapes: `apps/hello`
-<!-- num:hello-rps-k@1 -->229.3<!-- /num -->k rps/core; the app inline on that loop <!-- num:m0-loop-rps-k@1 -->127.4<!-- /num -->k, the
-bridge <!-- num:bridge-tax@2 -->1.80<!-- /num -->x of a faster HTTP layer; one handler thread, Granian's
-shape, <!-- num:m0-wsgi-rps-k@1 -->109.1<!-- /num -->k against Granian's <!-- num:granian-rps-k@1 -->108.8<!-- /num -->k per core, the
-net <!-- num:m0-per-granian@2 -->1.00<!-- /num -->x.
+<!-- num:hello-rps-k@1 -->271.6<!-- /num -->k rps/core; the app inline on that loop <!-- num:m0-loop-rps-k@1 -->158.8<!-- /num -->k, the
+bridge <!-- num:bridge-tax@2 -->1.71<!-- /num -->x of a faster HTTP layer; one handler thread, Granian's
+shape, <!-- num:m0-wsgi-rps-k@1 -->122.3<!-- /num -->k against Granian's <!-- num:granian-rps-k@1 -->110.6<!-- /num -->k per core, the
+net <!-- num:m0-per-granian@2 -->1.11<!-- /num -->x.
 
 Absolute rows are not comparable across sessions
 ([BENCHMARKS.md](BENCHMARKS.md#how-to-read-this-page) says why).
 
 <!-- generated: layer-split -- edit bench/results, not this table -->
-Source: [`layer-split-20261208T213939Z.json`](../bench/results/layer-split-20261208T213939Z.json) — 2026-12-08T21:39:39+00:00, commit `29178fe4`.
+Source: [`layer-split-20261231T190858Z.json`](../bench/results/layer-split-20261231T190858Z.json) — 2026-12-31T19:08:58+00:00, commit `d1173260`.
 Environment: Python 3.14.7; granian 2.8.10; Apple M4 (10 cores: 4P+6E); 16 GB; macOS 27.2.1 (26B131); AC Power; wrk -c16 -d10s, 3 rounds, medians.
 
 | row | rps | cores | rps/core |
 |-----|----:|------:|---------:|
-| `apps/hello` — mojo-http HTTP layer, zero Python | 227,024 | 0.99 | 229,317 |
-| `m0serve` + bare WSGI, 1 worker, app inline on the loop (no handler thread) | 126,150 | 0.99 | 127,424 |
-| `m0serve` + bare WSGI, 1 worker, 1 handler thread | 189,910 | 1.74 | 109,144 |
-| `granian` + bare WSGI, 1 worker, 1 blocking thread | 194,691 | 1.79 | 108,766 |
-| `m0serve` + bare WSGI, zero-config (what `m0serve app.wsgi` runs) | 189,778 | 1.76 | 107,828 |
-| `m0serve` + bare WSGI, 4 workers, 1 handler thread each | 153,319 | 4.58 | 33,476 |
-| `granian` + bare WSGI, 4 workers, 1 blocking thread each | 153,230 | 4.27 | 35,885 |
+| `apps/hello` — mojo-http HTTP layer, zero Python | 268,864 | 0.99 | 271,579 |
+| `m0serve` + bare WSGI, 1 worker, app inline on the loop (no handler thread) | 157,241 | 0.99 | 158,829 |
+| `m0serve` + bare WSGI, 1 worker, 1 handler thread | 215,238 | 1.76 | 122,294 |
+| `granian` + bare WSGI, 1 worker, 1 blocking thread | 197,961 | 1.79 | 110,593 |
+| `m0serve` + bare WSGI, zero-config (what `m0serve app.wsgi` runs) | 212,679 | 1.75 | 121,531 |
+| `m0serve` + bare WSGI, 4 workers, 1 handler thread each | 159,269 | 4.51 | 35,315 |
+| `granian` + bare WSGI, 4 workers, 1 blocking thread each | 155,254 | 4.28 | 36,274 |
 
 Cores: sampled `%cpu` of the pids on the listen socket.
 <!-- /generated: layer-split -->

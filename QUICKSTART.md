@@ -25,7 +25,7 @@ m0serve --version
 ```
 
 ```text
-m0serve 1.20.0
+m0serve 1.21.0
 ```
 
 ## 2. The app
