@@ -146,12 +146,8 @@ SABOTAGES = [
         # `encode` is `encode_into` over a fresh buffer: one writer, one arm.
         "encode_into, and encode through it, writes a reason phrase holding CR, LF or NUL",
         RESPONSE,
-        """        # emptied, an injected header or `Set-Cookie` line dropped.
-        writer.write(self.protocol, whitespace, self.status_code, whitespace)
-        if not span_breaks_header_line(self.status_text.as_bytes()):""",
-        """        # emptied, an injected header or `Set-Cookie` line dropped.
-        writer.write(self.protocol, whitespace, self.status_code, whitespace)
-        if True:""",
+        "            phrase[:0] if span_breaks_header_line(phrase) else phrase,\n",
+        "            phrase,\n",
     ),
 ]
 

@@ -681,13 +681,6 @@ struct Headers(Copyable, Writable):
             self._buf.capacity() - ENTRY_BYTES * (i + 1)
         ).unsafe_bitcast[Int32]().unsafe_store[width=4, alignment=1](entry)
 
-    def clear(mut self):
-        """Drop every header and keep the allocation."""
-        self._buf.clear()
-        self._count = 0
-        self._present = 0
-        self._known = Array[Int16, KNOWN_HEADER_COUNT](fill=-1)
-
     def __init__(out self, var *headers: Header):
         self = Headers()
         for header in headers:

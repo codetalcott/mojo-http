@@ -1,11 +1,12 @@
-"""Tests for `Headers`, whose storage is a flat byte blob plus (offset,
-length) index arrays rather than a `Dict[String, String]`.
+"""Tests for `Headers`, whose storage is one allocation, the names and values
+from its start and their entries from its end, rather than a
+`Dict[String, String]`.
 
 That substitution is invisible through the public API by design, which is
 exactly why it needs tests of its own: every existing suite exercises
 `Headers` only indirectly, through routing, parsing and the smoke apps, so
 none of them would notice the semantics below drifting. Each test here pins
-a behaviour the Dict gave for free and the blob has to implement by hand —
+a behaviour the Dict gave for free and that storage has to implement by hand —
 case folding, last-value-wins on duplicates, index shifting after a `pop`,
 and reading a value without materializing a String.
 """
@@ -18,6 +19,7 @@ from m0_server.header import (
     name_is,
     parse_request_headers,
 )
+from std.random import random_ui64, seed
 from std.testing import assert_equal, assert_true, assert_false, TestSuite
 
 
@@ -475,6 +477,47 @@ def test_many_headers_all_resolve() raises:
         assert_equal(value_of(headers, String("X-Header-", i)), String("value-", i))
 
     assert_false("x-header-60" in headers)
+
+
+def test_random_edits_leave_what_a_dict_would_hold() raises:
+    """Names and values grow from one end of the allocation and their entries
+    from the other, so a wrong bound writes one over the other. Random sets,
+    overwrites shorter and longer, removals, reservations and copies, each
+    checked whole against a `Dict` given the same, order included.
+    """
+    seed(20261230)
+    var names = [
+        "host", "Cookie", "content-length", "X-A", "x-b", "x-a-longer-name-than-eight",
+        "Connection", "date", "x-c", "Server",
+    ]
+    for _ in range(50):
+        var held = Headers()
+        var model = Dict[String, String]()
+        for step in range(40):
+            var name = String(names[Int(random_ui64(0, UInt64(len(names) - 1)))])
+            var pick = random_ui64(0, 9)
+            if pick == 0:
+                held.pop(name)
+                if name.lower() in model:
+                    _ = model.pop(name.lower())
+            elif pick == 1:
+                held.reserve(Int(random_ui64(0, 100)), Int(random_ui64(0, 4)))
+            elif pick == 2:
+                held = held.copy()
+            else:
+                var letter = UInt8(ord("a") + step % 26)
+                var most = UInt64(200 if pick == 3 else 20)
+                var value = List[UInt8](length=Int(random_ui64(0, most)), fill=letter)
+                held.set_bytes(name.as_bytes(), Span(value))
+                model[name.lower()] = String(unsafe_from_utf8=Span(value))
+            assert_equal(held.count(), len(model))
+            var i = 0
+            for e in model.items():
+                assert_equal(String(unsafe_from_utf8=held.name_span(i)), e.key)
+                assert_equal(String(unsafe_from_utf8=held.value_span(i)), e.value)
+                assert_equal(value_of(held, e.key), e.value)
+                i += 1
+            assert_equal(name in held, name.lower() in model)
 
 
 def test_cookie_header_survives_parsing() raises:
