@@ -946,6 +946,7 @@ def _process_request[T: HTTPService, B: EventLoopBackend](
                     # this thread, and no datagram is sent. Every other handler
                     # declines (the trait's default) and gets the batch below.
                     if handler.direct_job(slot):
+                        st.accept_share.turn_handed()
                         return
                     if st.offload.queue_submit(slot, lane):
                         # The lane's batch is full: send it now. What the

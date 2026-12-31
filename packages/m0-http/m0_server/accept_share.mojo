@@ -21,9 +21,10 @@ one `sendmsg` and one `recvmsg` per connection that changes hands, and
 nothing at all with one worker (`active()` is false, and every entry
 point is a Bool check away from being skipped).
 
-A worker's words sit on its own cache line of the shared page, so the
-per-pass stores contend with nothing. Three are the load it advertises,
-and a fourth is its own bookkeeping:
+A worker's words sit on two cache lines of its own on the shared page, so
+the per-pass stores contend with nothing. On the first, three are the load
+it advertises and a fourth is its own bookkeeping; the second is the asyncio
+executor's:
 
 - `state`: `STATE_NOT_STARTED` (0, what a fresh page holds) until its
   loop starts, `STATE_PARKED` while parked in its wait, the pass's start
@@ -44,6 +45,21 @@ and a fourth is its own bookkeeping:
   worker that dies between the two leaves here the count of connections
   that died with it, which nothing else would take back from `pending`,
   and the worker that takes its index subtracts it (`start`).
+
+- `app` and `held_until`, for a lone ASGI application (SPEC E51). `state`
+  is the Mojo loop's, and says nothing of an `async def` view that blocks:
+  in the default shape the loop's thread goes on passing while the
+  executor's is stuck, and inverted the view runs after the pass has parked.
+  So the executor stamps `app` as it hands the application a request, and
+  clears it once its asyncio loop has come round behind that request's first
+  step (`app_begin`, `app_round`); inverted, the pass that handed it over
+  leaves its start time in `state` until then (`turn_handed`, `turn_over`).
+  Over `ACCEPT_SHARE_BUSY_NS` either way is a view holding the loop, and
+  the worker is passed over while it lasts and for as long again
+  (`held_until`): a connection that blocks its worker usually does it again,
+  and one handed over between two such requests waits for every one after.
+  Only a view's step up to its first await is seen, and with every worker
+  held the counts decide as before.
 
 A hand-off is TAKEN BACK from a worker that stops coming round (SPEC E50).
 `pick` cannot tell a pass that is about to end from one that has just
@@ -158,7 +174,7 @@ choice is `pick`'s.
 Page layout, in Int64 slots of the `SharedAtomics` page `m0serve` creates
 pre-fork: slot 0 is the SSE event id (not ours), slot 1 the rotation
 counter, slot 2 the page's magic word (`SHARED_PAGE_MAGIC`, not ours
-either), and worker `i`'s line starts at slot `8 + 8 * i`. A spawned
+either), and worker `i`'s two lines start at slot `8 + 16 * i`. A spawned
 worker maps the page by fd with the same slot count.
 """
 
@@ -198,12 +214,23 @@ fetch-and-add and spells the same constant; change one, change all
 three."""
 comptime ACCEPT_SHARE_FIRST_WORKER_SLOT = 8
 """Worker 0's line begins here — the second 64-byte line of the page."""
-comptime ACCEPT_SHARE_WORKER_STRIDE = 8
-"""Slots per worker: one cache line each, four of the eight used."""
+comptime ACCEPT_SHARE_WORKER_STRIDE = 16
+"""Slots per worker: two cache lines each. The loop's four words are on the
+first. The executor's two are on the second, because in the default ASGI
+shape another thread writes them."""
 comptime _WORD_STATE = 0
 comptime _WORD_ACTIVE = 1
 comptime _WORD_PENDING = 2
 comptime _WORD_TAKEN = 3
+comptime _WORD_APP = 8
+"""When the executor last handed the application requests whose first step
+its asyncio loop has not come round behind yet (ns), or 0."""
+comptime _WORD_HELD_UNTIL = 9
+"""Until when (ns) the worker is passed over after its application held the
+loop: as long again as it was held."""
+comptime ACCEPT_HELD_MEMORY_MAX_NS: Int = 1_000_000_000
+"""The longest a worker is passed over after its application let the loop
+go."""
 
 comptime ACCEPT_SHARE_BUSY_NS: Int = 2_000_000
 """A sibling inside one pass for longer than this is running something
@@ -267,6 +294,30 @@ def _word_at(page: Int, worker: Int, which: Int) -> Int:
         ACCEPT_SHARE_FIRST_WORKER_SLOT
         + ACCEPT_SHARE_WORKER_STRIDE * worker + which
     )
+
+
+def app_begin(line: Int, now: Int):
+    """The executor's stamp as it hands the application new requests: `now`
+    at `line`, the address `AcceptShare.app_line` gave. Written by the
+    executor's thread alone, and only while the word is 0."""
+    _store(line, now if now > 0 else 1)
+
+
+def app_round(line: Int, now: Int, owed: Bool):
+    """The executor's asyncio loop has come round behind first steps it was
+    handed: clear the stamp, or move it to `now` when `owed`, because more
+    were handed over behind this turn.
+
+    A stamp older than `ACCEPT_SHARE_BUSY_NS` was the application holding
+    the loop. The worker is then passed over for as long
+    again, which covers the 2 ms a stamp needs to age and the gap between
+    one blocking request and the next on the same connection."""
+    var since = _load(line)
+    if since > 0:
+        var held = now - since
+        if held > ACCEPT_SHARE_BUSY_NS:
+            _store(line + 8, now + min(held, ACCEPT_HELD_MEMORY_MAX_NS))
+    _store(line, (now if now > 0 else 1) if owed else 0)
 
 
 def mark_reaped(page: Int, worker: Int):
@@ -428,8 +479,20 @@ struct AcceptShare(Copyable, Movable):
     var recall_at: Int
     """When the earliest watch is due (ns); 0 when there is none."""
     var pass_started: Int
-    """This pass's start, from `pass_begin`: what a watch is due against,
-    so a pass reads no clock for it."""
+    """This pass's start, from `pass_begin`, or 0 outside a pass: what a
+    watch is due against, so a pass reads no clock for it, and what `state`
+    is left at when the pass ends with a turn owed."""
+    var app_turns: Bool
+    """The application runs on the loop's own thread, between passes
+    (`M0_INVERTED`): a pass that hands it requests leaves its start time in
+    `state` rather than parking, until the asyncio loop has come round
+    behind their first step (`turn_over`)."""
+    var turn_owed: Bool
+    """Requests were handed to the application and their first step has not
+    run yet."""
+    var turn_since: Int
+    """What `state` was left at when the last pass ended with a turn owed;
+    0 when it parked."""
     var anchor_fds: List[Int]
     """On macOS, the pair whose buffer holds every channel's read end in
     flight for the life of the process (`_anchor_channels`); empty
@@ -451,6 +514,9 @@ struct AcceptShare(Copyable, Movable):
         self.watched_taken = List[Int]()
         self.recall_at = 0
         self.pass_started = 0
+        self.app_turns = False
+        self.turn_owed = False
+        self.turn_since = 0
         self.anchor_fds = List[Int]()
 
     def _size_watches(mut self):
@@ -556,6 +622,9 @@ struct AcceptShare(Copyable, Movable):
         self.page = page
         if self.active():
             _store(self._word(worker, _WORD_STATE), STATE_NOT_STARTED)
+            # A predecessor that died inside a blocking view left its stamp.
+            _store(self._word(worker, _WORD_APP), 0)
+            _store(self._word(worker, _WORD_HELD_UNTIL), 0)
 
     def active(self) -> Bool:
         """Whether accepts are shared at all: two or more workers, bound."""
@@ -572,6 +641,23 @@ struct AcceptShare(Copyable, Movable):
 
     def _word(self, worker: Int, which: Int) -> Int:
         return _word_at(self.page, worker, which)
+
+    def app_line(self) -> Int:
+        """The address of this worker's executor words, for `app_begin` and
+        `app_round`; 0 when sharing is inactive, and nothing is written."""
+        if not self.active():
+            return 0
+        return self._word(self.worker, _WORD_APP)
+
+    def held(self, worker: Int, now: Int) -> Bool:
+        """Whether `worker`'s application is holding its asyncio loop: it
+        was handed requests over `ACCEPT_SHARE_BUSY_NS` ago and the loop has
+        not come round behind their first step, or it did that lately
+        (`app_round`). A connection given to it waits for the view."""
+        var since = _load(self._word(worker, _WORD_APP))
+        if since > 0 and now - since > ACCEPT_SHARE_BUSY_NS:
+            return True
+        return now < _load(self._word(worker, _WORD_HELD_UNTIL))
 
     def start(self):
         """At loop start: this worker is parked with no connections, and
@@ -604,8 +690,36 @@ struct AcceptShare(Copyable, Movable):
         """The loop is inside a pass that started at `now` (ns)."""
         if self.left or not self.active():
             return
-        self.pass_started = now
-        _store(self._word(self.worker, _WORD_STATE), now if now > 0 else 1)
+        if self.turn_since > 0:
+            # The application had its turn since the last pass. Over the
+            # threshold, it held the loop.
+            var held = now - self.turn_since
+            self.turn_since = 0
+            if held > ACCEPT_SHARE_BUSY_NS:
+                _store(
+                    self._word(self.worker, _WORD_HELD_UNTIL),
+                    now + min(held, ACCEPT_HELD_MEMORY_MAX_NS),
+                )
+        self.pass_started = now if now > 0 else 1
+        _store(self._word(self.worker, _WORD_STATE), self.pass_started)
+
+    def turn_handed(mut self):
+        """The loop handed the application a request on its own thread
+        (`direct_job`). Until `turn_over`, a pass that ends leaves its start
+        time in `state`, so a view that blocks reads as a pass that has gone
+        on too long. Outside a pass (a pipelined request behind an answer
+        the flush sent), the time is written here."""
+        if not self.app_turns or self.left:
+            return
+        self.turn_owed = True
+        if self.pass_started == 0:
+            self.turn_since = perf_counter_ns()
+            _store(self._word(self.worker, _WORD_STATE), self.turn_since)
+
+    def turn_over(mut self):
+        """The asyncio loop has come round behind every request handed
+        over: the next pass that hands none may park."""
+        self.turn_owed = False
 
     def pass_end(mut self, active: Int):
         """The pass is over: publish the connection count, retire what the
@@ -628,8 +742,11 @@ struct AcceptShare(Copyable, Movable):
                 # the increment into a count one high for good (R5).
                 _store(self._word(me, _WORD_PENDING), 0)
             self.drained = 0
-        if not self.left:
+        if self.turn_owed:
+            self.turn_since = self.pass_started
+        elif not self.left:
             _store(self._word(me, _WORD_STATE), STATE_PARKED)
+        self.pass_started = 0
 
     def leave(mut self):
         """Shutting down: siblings must stop sending here.
@@ -684,23 +801,37 @@ struct AcceptShare(Copyable, Movable):
             + _load(self._word(worker, _WORD_PENDING))
         )
 
-    def pick(self, own_active: Int, now: Int) -> Int:
+    def pick(self, own_active: Int, now: Int, taken_back: Bool = False) -> Int:
         """Which worker should take the connection just accepted: this
         one (`self.worker`) or the least-loaded willing sibling.
 
         `own_active` is the acceptor's live connection count (its own
         published word may be a pass stale). Ties go to whoever the
         rotating scan reaches first, and a sibling that is parked, or
-        inside a pass for under `ACCEPT_SHARE_BUSY_NS`, is willing. One
-        that has not started its loop, or has left, never is.
+        inside a pass for under `ACCEPT_SHARE_BUSY_NS`, is willing, unless
+        its application holds its asyncio loop (`held`). One that has not
+        started its loop, or has left, never is.
+
+        `taken_back` is a connection `recall` took off a stuck sibling: a
+        busy one is then never named, or it would go straight back.
         """
         if not self.active():
             return self.worker
-        return self._least_loaded(
-            own_active + _load(self._word(self.worker, _WORD_PENDING)),
-            now,
-            take_busy=False,
-        )
+        var own = own_active + _load(self._word(self.worker, _WORD_PENDING))
+        if self.held(self.worker, now):
+            # This worker's own application is holding its loop: any
+            # sibling whose is not takes the connection, whatever the
+            # loads. With none, every worker is held alike and the counts
+            # decide, as they did before the stamp.
+            var free = self._least_loaded(
+                _ANY_LOAD, now, take_busy=False, take_held=False
+            )
+            if free != self.worker:
+                return free
+            return self._least_loaded(
+                own, now, take_busy=not taken_back, take_held=True
+            )
+        return self._least_loaded(own, now, take_busy=False, take_held=False)
 
     def pick_for_leaver(self, now: Int) -> Int:
         """Where a worker that has left passes on a connection its channel
@@ -718,17 +849,24 @@ struct AcceptShare(Copyable, Movable):
         """
         if not self.active():
             return self.worker
-        var target = self._least_loaded(_ANY_LOAD, now, take_busy=False)
+        var target = self._least_loaded(
+            _ANY_LOAD, now, take_busy=False, take_held=False
+        )
         if target == self.worker:
-            target = self._least_loaded(_ANY_LOAD, now, take_busy=True)
+            target = self._least_loaded(
+                _ANY_LOAD, now, take_busy=True, take_held=True
+            )
         return target
 
-    def _least_loaded(self, own_load: Int, now: Int, take_busy: Bool) -> Int:
+    def _least_loaded(
+        self, own_load: Int, now: Int, take_busy: Bool, take_held: Bool
+    ) -> Int:
         """The sibling with the least `active + pending` below `own_load`,
         or this worker when none is below it. The scan starts at the
         rotation counter, so equal loads take turns. A sibling that has
-        left or has not started is never taken, and one inside a pass for
-        longer than `ACCEPT_SHARE_BUSY_NS` only when `take_busy`."""
+        left or has not started is never taken, one inside a pass for longer
+        than `ACCEPT_SHARE_BUSY_NS` only when `take_busy`, and one whose
+        application holds its asyncio loop only when `take_held`."""
         var n = self.workers()
         var me = self.worker
         var start = _fetch_add(self.page + 8 * ACCEPT_SHARE_RR_SLOT, 1) % n
@@ -742,6 +880,8 @@ struct AcceptShare(Copyable, Movable):
             if state == STATE_LEFT or state == STATE_NOT_STARTED:
                 continue
             if not take_busy and state > 0 and now - state > ACCEPT_SHARE_BUSY_NS:
+                continue
+            if not take_held and self.held(i, now):
                 continue
             var load = (
                 _load(self._word(i, _WORD_ACTIVE))

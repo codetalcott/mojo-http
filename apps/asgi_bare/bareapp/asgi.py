@@ -296,6 +296,9 @@ async def application(scope, receive, send):
 
         signal.raise_signal(signal.SIGTERM)
         await _text(send, 200, b"sigterm raised")
+    elif path == "/pid":
+        # Which worker answered (scripts/accept_spread.py --held).
+        await _text(send, 200, b"%d" % os.getpid())
     elif path == "/slow":
         ms = 0
         for pair in scope["query_string"].decode("latin-1").split("&"):

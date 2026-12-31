@@ -101,7 +101,10 @@ per connection that changes hands. Built.
   −2 on 2026-09-30, the correction under The pick), `active` (open connections,
   published at the end of every pass) and `pending` (connections passed
   to it and not yet admitted). A fourth, `taken`, was added on
-  2026-09-29 (the correction under Leaving).
+  2026-09-29 (the correction under Leaving). Since 2026-12-30 a worker
+  has two lines, at slot `8 + 16i`: the second holds the asyncio
+  executor's two words (A view that holds the asyncio loop, below), which
+  another thread writes.
 - **The pick.** On every accept the winner reads each sibling's line and
   names the least `active + pending`, ties to itself, scanning from a
   rotating start so equal siblings take turns; a sibling that has left or
@@ -286,6 +289,65 @@ per connection that changes hands. Built.
   are not, a handler pool or an asyncio loop full of views each waiting on
   the same server. The loop receives the connection at once, and its request
   waits.
+- **A view that holds the asyncio loop** (SPEC E51, 2026-12-30). An `async
+  def` view that blocks stops every connection its worker holds, and the 2
+  ms rule did not see it: in the default shape the loop's own thread goes
+  on passing while the executor's is stuck, and under `M0_INVERTED=1` the
+  view runs after the pass that handed it over has parked. So a blocked
+  worker went on being given its share of new connections.
+
+  Now the worker says when its application has the loop. In the default
+  shape the executor writes the time to `app` as it hands the application a
+  request, and clears it once the asyncio loop has come round behind that
+  request's first step. Inverted, the pass that handed the request over
+  leaves its start time in `state` until then, which the 2 ms rule already
+  reads. Either way, over 2 ms is a view holding the loop. `pick` passes
+  the worker over, and a worker that is itself held gives its accepts to a
+  free sibling whatever the counts say. It stays passed over for as long
+  again after the loop comes back (`held_until`, a second at most). Without
+  that memory a worker looks free for the first 2 ms of every block and
+  between two, and the p99 beside one blocker stayed at 47 ms.
+
+  Sixteen keep-alive connections on a fast view beside blockers on a 50 ms
+  one, `--workers 4`, fast p99 in ms (8 vCPU aarch64 Linux VM on an Apple
+  M4, CPython 3.13.11, uvicorn 0.58.0 with uvloop and httptools, medians of
+  3 s rounds, 2026-12-30):
+
+  | blockers | inverted, before | inverted | default, before | default | uvicorn |
+  |---|---:|---:|---:|---:|---:|
+  | 1 | 47.91 | 0.12 | 47.72 | 0.20 | 0.20 |
+  | 2 | 49.41 | 0.10 | 48.72 | 0.16 | 0.20 |
+  | 3 | 50.11 | 0.15 | 49.30 | 0.17 | 0.41 |
+
+  The blockers are answered as often as before. The fast connections share
+  the workers that are left, so their median rises with the blockers
+  (inverted, 0.05, 0.07 and 0.12 ms, against uvicorn's 0.06, 0.09 and
+  0.13).
+
+  **It needs a free worker.** Beside four blockers the fast median is 52 ms,
+  as it was. The four connect first, while nothing blocks, and sharing puts
+  one on each worker; from then on every worker is held and the counts
+  decide. uvicorn's median there was 0.20 ms: in four rounds of six the
+  kernel put two or more of its blockers on one worker, which left another
+  free. With one on each, as in the other two, it waits as this does (53 ms
+  at worst).
+
+  The stamp covers a request's first step, up to its first await. A view
+  that blocks later is not seen, and its worker is given connections as
+  before. A timer on the asyncio loop would see it, and would run in every
+  worker for as long as a request is unanswered.
+  Connections the worker already holds stay with it. Under `--mount` the
+  rule is off, since the lanes beside a held one are free and the worker
+  has one set of words.
+
+  With nothing blocking, the runs found no cost they could tell from noise,
+  against a build from before E50 and this: ASGI on four workers at 16, 64
+  and 256 connections each served 0.995x, 0.997x and 0.997x the
+  requests inverted, and 0.990x, 0.996x and 1.000x by default, where a
+  second copy of the old build read 0.976x to 1.020x. Bare WSGI on four
+  workers, which never writes the stamp, read 0.992x at 16 connections over
+  forty server starts of each build (90 % interval 0.978 to 1.000).
+  `M0_ACCEPT_HELD=0` turns the rule off for an A/B.
 - **One worker pays nothing.** The default `AcceptShare()` is inactive;
   every entry point is one Bool check. `M0_ACCEPT_SHARE=0` keeps the bare
   race under `--workers N` for an A/B.

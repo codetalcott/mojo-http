@@ -1418,6 +1418,14 @@ def _serve_offloaded(
     # call, startup-only, on the worker's attached main thread — after
     # the process's first.
     pool.set_parallel(not probe_free_threading().gil_enabled)
+    # Accept sharing's stamp: a lone executor marks this worker's line while
+    # its application holds the asyncio loop, and a hand-off passes the
+    # worker over (SPEC E51). `M0_ACCEPT_HELD=0` is the A/B knob.
+    if (
+        executor and len(opts.mount_prefixes) == 0
+        and getenv("M0_ACCEPT_HELD", "") != "0"
+    ):
+        pool.app_line = accept_share.app_line()
     if use_loop_inversion(
         opts, executor, pool_thread_count(opts, executor, opts.blocking_threads)
     ):
@@ -1438,9 +1446,13 @@ def _serve_offloaded(
         pool.enable_base_stream_ack()
         # The inversion builds its application inside `serve_inverted`,
         # which prints the banner once that application is up.
+        var share = accept_share.copy()
+        share.app_turns = pool.app_line != 0
+        # The loop's own pass is the stamp there: the executor writes none.
+        pool.app_line = 0
         serve_inverted(
             opts, listener^.into_fd(), config, opts.address(), shutdown_fd,
-            pool, banner, peer_bus_fd, accept_share,
+            pool, banner, peer_bus_fd, share,
         )
         return
     var opts_ptr = Pointer(to=opts)

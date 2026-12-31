@@ -1018,6 +1018,9 @@ def asgi_executor_init(fd, ack_fd):
     import asyncio, os
 
     _exec_queue = None  # every event goes straight to _port (see _exec_put)
+    # Read here and not in set_port, which nothing calls: the bridge stores
+    # the port in this namespace itself, before it calls this.
+    _marks[0] = bool(_port.marks())
     # Created here rather than at import: an asyncio.Event binds to the
     # running loop, and this is the first point where that loop exists.
     _exec_global_evt = asyncio.Event()
@@ -1137,6 +1140,21 @@ def asgi_executor_init(fd, ack_fd):
 # (run_forever below), not a run_until_complete per pass.
 _port = None
 _flush_armed = [False]
+# Accept sharing's stamp (`ExecutorPort.flush_round`). The port stamps the
+# shared page when it hands this loop a request, and the stamp says the
+# application holds the loop until a flush runs BEHIND that request's first
+# step. call_soon is first in, first out, so a flush is behind every task
+# created before it was queued: _spawned counts the tasks, _armed_at is the
+# count when the pending flush was queued, _settled the count the stamp was
+# last settled at. All stay 0 unless the port marks (two workers or more).
+_marks = [False]
+_spawned = [0]
+_armed_at = [0]
+_settled = [0]
+# M0_INVERTED needs none of that: the loop's own pass is the stamp. A pass
+# or flush answers 2 when requests it handed over owe their first step; this
+# is set when that happened with a flush already queued AHEAD of them.
+_behind = [False]
 # The drain starts ONCE: a pill can reach the pump twice (macOS reports the
 # lane's close after the pill as a second one) and the inverted mode's tick
 # sees the same stop its backend callback did. Two drains used to end
@@ -1180,6 +1198,7 @@ def _exec_put(ev):
     stopping = _port.dispatch(ev)
     if not _flush_armed[0]:
         _flush_armed[0] = True
+        _armed_at[0] = _spawned[0]
         _loop.call_soon(_flush)
     if stopping and not _exec_draining[0]:
         _exec_draining[0] = True
@@ -1221,11 +1240,38 @@ def _flush():
                 # here, the flush stayed marked armed and nothing on the
                 # worker was announced to the loop again (SPEC L40).
                 cycle._head_failed(exc)
+    owed = -1
+    if _settled[0] != _spawned[0]:
+        # First steps were handed to this loop since the stamp was settled.
+        # Those counted when this flush was queued have run. If that is all
+        # of them the stamp clears (0). If more were handed over behind it,
+        # the loop has still come round: the stamp moves to now (1), or
+        # stays when none of them was ahead of this flush.
+        covered = _armed_at[0]
+        if covered == _spawned[0]:
+            _settled[0] = covered
+            owed = 0
+        elif covered != _settled[0]:
+            _settled[0] = covered
+            owed = 1
     _flush_armed[0] = False
     if _exec_closed[0]:
         return
-    if _port.flush() and not _exec_draining[0] and _exec_start_drain[0] is not None:
+    if _behind[0]:
+        _behind[0] = False
+        code = _port.flush_behind()
+    elif owed < 0:
+        code = _port.flush()
+    else:
+        code = _port.flush_round(owed)
+    if code == 1 and not _exec_draining[0] and _exec_start_drain[0] is not None:
         _exec_start_drain[0]()
+    if (code == 2 or _settled[0] != _spawned[0]) and not _flush_armed[0]:
+        # A flush behind the first steps still owed one: what settles the
+        # stamp, whether or not any of them sends anything.
+        _flush_armed[0] = True
+        _armed_at[0] = _spawned[0]
+        _loop.call_soon(_flush)
 
 
 async def _gather_in_flight():
@@ -1383,19 +1429,30 @@ def run_forever_inverted(backend_fd):
     def _on_backend():
         if _exec_draining[0]:
             return
-        if _port.pass_():
+        code = _port.pass_()
+        if code == 1:
             _start_drain()
             return
         if not _flush_armed[0]:
             _flush_armed[0] = True
             _loop.call_soon(_flush)
+        elif code == 2:
+            _behind[0] = True
 
     def _tick():
         if _exec_draining[0]:
             return
-        if _port.pass_():
+        code = _port.pass_()
+        if code == 1:
             _start_drain()
             return
+        if code == 2:
+            # Nothing else arms a flush behind what this pass handed over.
+            if _flush_armed[0]:
+                _behind[0] = True
+            else:
+                _flush_armed[0] = True
+                _loop.call_soon(_flush)
         tick[0] = _loop.call_later(1.0, _tick)
 
     _exec_start_drain[0] = _start_drain
@@ -1605,6 +1662,7 @@ class _Cycle:
                 _heads_pending.append(self)
                 if not _flush_armed[0]:
                     _flush_armed[0] = True
+                    _armed_at[0] = _spawned[0]
                     _loop.call_soon(_flush)
         elif t == 'http.response.body':
             chunk = bytes(message.get('body', b'') or b'')
@@ -1907,6 +1965,8 @@ def spawn(slot, scope, body):
     _exec_stream_tasks.pop(slot, None)
     cycle = _Cycle(slot, body)
     task = _loop.create_task(cycle.run(scope))
+    if _marks[0]:
+        _spawned[0] += 1
     # Before the task first runs (it starts at the loop's next step), so
     # every send it makes is judged by its own task from the first one.
     cycle.task = task
@@ -2130,6 +2190,8 @@ def spawn_ws(slot, path, query, protocol, headers, host='', port=0):
     # socket's to cancel when its client leaves (PR 1 review M3).
     _exec_stream_tasks.pop(slot, None)
     task = _loop.create_task(_serve_one_ws(slot, scope))
+    if _marks[0]:
+        _spawned[0] += 1
     task._m0_streaming = True
     # A socket is told its client has gone through receive() -- the
     # `websocket.disconnect` `_exec_on_disconnect` queues -- and is never

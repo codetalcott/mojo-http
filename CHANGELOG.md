@@ -47,6 +47,14 @@ default is listed under **Behaviour changes**
 
 ### Fixed
 
+- **New connections avoid a worker whose ASGI view is blocking**
+  (SPEC E51). Under `--workers N` an `async def` view that blocks, on a
+  synchronous query or HTTP call, stops every connection its worker holds,
+  and accept sharing went on handing that worker its share of the new
+  ones. They now go to a worker that is free, in the default shape and
+  under `M0_INVERTED=1`. With as many blocking connections as workers no
+  worker is free, and nothing changes. `M0_ACCEPT_HELD=0` restores the old
+  choice.
 - **A view that calls its own server is answered under `--workers N`**
   (SPEC E50). The worker that accepts a connection passes it to the one
   holding the fewest, which could be the worker whose view had just opened
