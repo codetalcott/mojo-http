@@ -456,7 +456,7 @@ def _clear_env():
         String("M0_MAX_CONNECTIONS"), String("M0_THREAD_HEADER"),
         String("M0_WS_ORIGIN"), String("M0_RECLAIM"),
         String("M0_EXECUTOR_INFLIGHT"), String("M0_BACKLOG"),
-        String("M0_QUEUE_TIMEOUT"),
+        String("M0_QUEUE_TIMEOUT"), String("M0_HTTP2"),
     ]:
         _ = setenv(name, "", True)
 
@@ -1954,6 +1954,32 @@ def test_the_thread_header_is_off_unless_the_environment_turns_it_on() raises:
     assert_false(junk.thread_header)
     assert_equal(len(junk.env_ignored), 1)
     assert_true("M0_THREAD_HEADER" in junk.env_ignored[0], junk.env_ignored[0])
+    _clear_env()
+
+
+def test_http2_is_off_unless_it_is_asked_for() raises:
+    """`--http2`, or `M0_HTTP2=1` (or `true`), reaches the loop's config
+    (SPEC A18); unset, `0` and junk leave it off, and junk is said once.
+
+    covers: A18
+    """
+    _clear_env()
+    var unset = _parse([String("m.wsgi")])
+    assert_false(unset.http2)
+    assert_false(unset.server_config(AppConfig()).http2)
+    var asked = _parse([String("m.wsgi"), String("--http2")])
+    assert_true(asked.http2)
+    assert_true(asked.server_config(AppConfig()).http2)
+    for on in [String("1"), String("true")]:
+        _ = setenv("M0_HTTP2", on, True)
+        assert_true(ServeOptions.from_env().http2, on)
+    _ = setenv("M0_HTTP2", "0", True)
+    assert_false(ServeOptions.from_env().http2)
+    _ = setenv("M0_HTTP2", "yes", True)
+    var junk = ServeOptions.from_env()
+    assert_false(junk.http2)
+    assert_equal(len(junk.env_ignored), 1)
+    assert_true("M0_HTTP2" in junk.env_ignored[0], junk.env_ignored[0])
     _clear_env()
 
 

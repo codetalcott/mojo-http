@@ -17,6 +17,7 @@ from m0_server.broadcast import BusReader
 from m0_server.c.fd import Fd
 from m0_server.c.zstd import ZstdCompressor
 from m0_server.event_loop_backend import EventLoopBackend
+from m0_server.h2.conn import is_h2_stream, h2_stream_slot
 from m0_server.c.socket import close
 from m0_server.connection import ConnectionState
 from m0_server.http.date import http_date_from_unix, unix_now
@@ -45,7 +46,8 @@ from m0_http.log import LogClock, log_access
 # ident, `TIMER_SSE_FLUSH` itself.
 comptime TIMER_SSE_FLUSH: UInt = 0x100000
 comptime TIMER_BODY: UInt = 0x200000
-comptime TIMER_IDLE: UInt = 0x300000
+# An HTTP/2 stream's heartbeat, by its slot: it has no descriptor.
+comptime TIMER_STREAM_HEARTBEAT: UInt = 0x300000
 comptime TIMER_SSE_HEARTBEAT: UInt = 0x400000
 comptime TIMER_APP_TICK: UInt = 0x500000
 
@@ -444,7 +446,7 @@ struct LoopState(Movable):
         self.drain_now = List[Int]()
         self.slot_drain_seen = List[Bool](length=max_conns, fill=False)
         self.names_streams = False
-        self.tls = LoopTls(max_conns, config.tls)
+        self.tls = LoopTls(max_conns, config.tls, config.http2)
 
     def owes_accepts(self) -> Bool:
         """A batch was left in the backlog or the hand-off channel."""
@@ -456,6 +458,9 @@ def _slot_of(st: LoopState, fd_val: Int) -> Int:
     """The slot an event's descriptor belongs to, or `UNUSED`: a descriptor
     past the end of the map, or one no slot holds (`_close_slot` unmaps
     it). The read, write, body-timer and heartbeat paths each begin here."""
+    if is_h2_stream(fd_val):
+        var slot = h2_stream_slot(fd_val)
+        return slot if st.slot_fds[slot] == fd_val else UNUSED
     if fd_val >= len(st.fd_to_slot):
         return UNUSED
     return st.fd_to_slot[fd_val]
@@ -585,13 +590,29 @@ def _stop_reads[B: EventLoopBackend](
 
 
 @always_inline
+def _heartbeat_ident(fd_val: Int) -> UInt:
+    """The heartbeat timer of a held stream: by its descriptor, or by its
+    slot for an HTTP/2 one."""
+    if is_h2_stream(fd_val):
+        return UInt(h2_stream_slot(fd_val)) + TIMER_STREAM_HEARTBEAT
+    return UInt(fd_val) + TIMER_SSE_HEARTBEAT
+
+
+@always_inline
 def _await_write[B: EventLoopBackend](
     mut backend: B, mut st: LoopState, slot: Int, fd_val: Int,
 ) -> Bool:
     """Wait for the slot's fd to be writable; `_after_send` re-arms reads
     once the bytes land. False when the registration failed: the caller
     closes the slot, every one of them, since nothing would report the
-    event it waits for."""
+    event it waits for.
+
+    An HTTP/2 stream waits for room in its connection's output or windows
+    instead (`_flush_h2`), and `slot_read_armed` stays True for its life: it
+    has nothing to register."""
+    if is_h2_stream(fd_val):
+        st.tls.h2.wait(slot)
+        return True
     try:
         backend.add_write_oneshot(fd_val)
     except:
@@ -635,7 +656,11 @@ def _start_head(mut st: LoopState, slot: Int):
 def _between_requests(st: LoopState, slot: Int) -> Bool:
     """The slot holds a kept-alive connection with nothing in progress: it
     answered a request, and nothing of the next one has arrived, is
-    buffered or is out. What `RECLAIM_IDLE` holds, while it holds."""
+    buffered or is out. What `RECLAIM_IDLE` holds, while it holds. An HTTP/2
+    connection is when it has no stream and nothing unsent."""
+    if st.tls.h2.is_conn(slot):
+        var i = st.tls.h2.conn_at[slot]
+        return len(st.tls.h2.conns[i].live) == 0 and st.tls.h2.unsent(i) == 0
     return (
         st.slot_fds[slot] != UNUSED
         and not st.offload.offloaded[slot]
@@ -785,7 +810,7 @@ def _stream_idle[B: EventLoopBackend](
             _owe_flush(backend, st, slot)
     # The heartbeat timer (the configured interval, re-armed by each beat).
     if st.config.sse_heartbeat_ms > 0:
-        backend.try_add_timer(UInt(fd_val) + TIMER_SSE_HEARTBEAT, st.config.sse_heartbeat_ms)
+        backend.try_add_timer(_heartbeat_ident(fd_val), st.config.sse_heartbeat_ms)
     # Free to take its next frame: the drain visits it (SPEC C24). The
     # handler named whatever it queued while the frame was going out, and
     # the drain met the slot busy and passed it by; this is what brings
@@ -883,6 +908,12 @@ def _chunked_stream_ends(mut st: LoopState, slot: Int):
     st.slot_zstd[slot] = None
     st.offload.chunked[slot] = False
     st.offload.sized_left[slot] = -1
+    if is_h2_stream(st.slot_fds[slot]) and (
+        st.slot_send_offset[slot] >= len(st.slot_response[slot])
+    ):
+        # An HTTP/2 stream's end is a flag, on its last DATA when that is still
+        # to go (`_drain_slot`), on an empty one when it has gone.
+        st.tls.h2.end(slot)
     if st.slot_close_after_stream[slot]:
         st.provision_pool.provisions[slot].should_close = True
 
@@ -1058,6 +1089,8 @@ def _farewell_streams[T: HTTPService, B: EventLoopBackend](
                     # garbage inside it.
                     if st.slot_zstd[s]:
                         farewell = st.slot_zstd[s].value().push(Span(farewell), end=True)
+                    if is_h2_stream(st.slot_fds[s]):
+                        st.tls.h2.streams[s].left = len(farewell)  # and its end
                     _ = conn_send(st.tls, s, st.slot_fds[s], Span(farewell))
                 except:
                     pass
@@ -1090,6 +1123,24 @@ def _arm_send_deadline(mut st: LoopState, slot: Int):
         )
 
 
+def _close_streams[T: HTTPService, B: EventLoopBackend](
+    mut handler: T, mut backend: B, mut st: LoopState, slot: Int,
+):
+    """Every stream of the slot's HTTP/2 connection, each telling its handler.
+    One whose request is out on another thread keeps its provision until that
+    comes back (`_release_late`)."""
+    var i = st.tls.h2.conn_at[slot]
+    while len(st.tls.h2.conns[i].live) > 0:
+        var s = st.tls.h2.conns[i].live[len(st.tls.h2.conns[i].live) - 1]
+        _close_slot(handler, backend, st, s, st.slot_fds[s], not st.offload.offloaded[s])
+
+
+def _release_late(mut st: LoopState, slot: Int):
+    """The slot closed while its request was out, and the request is back."""
+    st.tls.h2.came_back(slot)
+    st.provision_pool.release(slot)
+
+
 def _close_slot[T: HTTPService, B: EventLoopBackend](
     mut handler: T, mut backend: B, mut st: LoopState, slot: Int, fd_val: Int,
     release_provision: Bool = True,
@@ -1120,17 +1171,33 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
     because the borrow rule they encode is what any future path that must
     close an offloaded slot's fd has to obey.
     """
+    # An HTTP/2 stream has a slot and no descriptor: what follows is the same
+    # but for the registrations and the socket, which are its connection's.
+    var over_h2 = is_h2_stream(fd_val)
     if st.slot_sse[slot] or st.slot_ws[slot]:
         # One disconnect hook serves both stream kinds — the handler-side
         # cleanup (drop the subscription, forget the slot) is identical.
         handler.sse_slot_disconnected(slot)
         st.streams_held -= 1
-    backend.try_delete_read(fd_val)
-    backend.try_delete_write(fd_val)
-    backend.try_delete_timer(UInt(fd_val) + TIMER_BODY)
-    # No TIMER_IDLE delete: idle timeouts are deadline-swept by the loop,
-    # never armed as backend timers (see slot_idle_deadline).
-    backend.try_delete_timer(UInt(fd_val) + TIMER_SSE_HEARTBEAT)
+        if over_h2:
+            backend.try_delete_timer(_heartbeat_ident(fd_val))
+    if over_h2:
+        st.tls.h2.detach(slot, away=not release_provision)
+    else:
+        if st.tls.h2.is_conn(slot):
+            _close_streams(handler, backend, st, slot)
+            var i = st.tls.h2.conn_at[slot]
+            if not st.tls.h2.conns[i].leaving:
+                # An idle timeout, or a full loop taking it back (5.4.1, 6.8).
+                st.tls.h2.goaway(i, 0)
+            _ = st.tls.flush(i)
+            st.tls.h2.drop(slot)
+        backend.try_delete_read(fd_val)
+        backend.try_delete_write(fd_val)
+        backend.try_delete_timer(UInt(fd_val) + TIMER_BODY)
+        # Idle timeouts are deadline-swept by the loop, never armed as
+        # backend timers (see slot_idle_deadline).
+        backend.try_delete_timer(_heartbeat_ident(fd_val))
     st.slot_sse[slot] = False
     st.slot_zstd[slot] = None
     # A flush still owed goes with its stream; the loop's timer, which may
@@ -1146,17 +1213,17 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
     # This is the one place every close goes through, which is why the
     # release lives here rather than beside each caller.
     st.provision_pool.provisions[slot].close_body_fd()
-    # Its close_notify goes out ahead of the FIN, and the `SSL` with it.
-    st.tls.detach(slot)
-
-    try:
-        close(Fd(c_int(fd_val)))
-    except:
-        pass
+    if not over_h2:
+        # Its close_notify goes out ahead of the FIN, and the `SSL` with it.
+        st.tls.detach(slot)
+        try:
+            close(Fd(c_int(fd_val)))
+        except:
+            pass
 
     st.slot_fds[slot] = UNUSED
     st.reclaim.remove(slot)
-    if fd_val < len(st.fd_to_slot):
+    if not over_h2 and fd_val < len(st.fd_to_slot):
         st.fd_to_slot[fd_val] = UNUSED
     st.provision_pool.provisions[slot].prepare_for_new_request()
     st.provision_pool.provisions[slot].keepalive_count = 0
@@ -1167,5 +1234,7 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
     _settle_recv(st, slot)
     if release_provision:
         st.provision_pool.release(slot)
+    if over_h2:
+        return
     st.active_count -= 1
     st.metrics.closes_total += 1

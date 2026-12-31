@@ -141,9 +141,9 @@
       "id": "A18",
       "section": "A",
       "category": "A. HTTP/1.1 framing and connection lifecycle",
-      "capability": "HTTP/2",
-      "status": "out of scope",
-      "evidence": "terminate at a proxy"
+      "capability": "HTTP/2 (RFC 9113) beside HTTP/1.1 on one port, off unless asked for: `--http2` (`M0_HTTP2=1`) serves it to a TLS client that offers `h2` (H15) and, in cleartext, to one that opens with its preface; `h2c` by `Upgrade` is not taken. An application is given the request it would have been given over HTTP/1.1, its version `2`, the pieces of a cookie joined and a body that declared no length given one (L25); a header field a response may not carry in HTTP/2 is left out, a `101` is answered 500, and an exception costs its own stream. m0serve's alone so far: the Mojo host serves HTTP/1.1",
+      "status": "verified",
+      "evidence": "`Smoke test HTTP/2` (every PR) \u2014 a client whose framing is the `h2` package's, against one application on handler threads, on the loop's own thread, on the ASGI executor and inverted, and over TLS: bodies of up to 3 MB up and 5 MB down compared octet for octet, twenty uploads interleaved, thirty rounds of a hundred requests at once, a static file with its 304 and its HEAD, a body that is not the length it declared, one over the limit, `100-continue`, a preface an octet at a time and two that are almost it, an SSE stream beside another request, and HTTP/1.1 on the same port; and a server not given the flag refuses the preface; `test_cli.mojo:test_http2_is_off_unless_it_is_asked_for` ([the note](notes/http2-in-the-loop.md))"
     },
     {
       "id": "A19",
@@ -151,7 +151,7 @@
       "category": "A. HTTP/1.1 framing and connection lifecycle",
       "capability": "HTTP/3 and QUIC",
       "status": "out of scope",
-      "evidence": "follows HTTP/2 (A18), and QUIC is a transport of its own over UDP, beside the loop's TCP and the TLS it terminates (H1)"
+      "evidence": "QUIC is a transport of its own over UDP, beside the loop's TCP and the TLS it terminates (H1), and HTTP/2 (A18) already carries a browser's streams on one connection"
     },
     {
       "id": "A20",
@@ -338,6 +338,22 @@
       "evidence": "`test_slot_lifecycle.mojo:test_an_interim_response_the_socket_did_not_take_goes_out_first` (every PR) \u2014 over a stream pair whose send side the test fills, so the send takes nothing: the answer, inline and from a pool thread, a 413 for a chunked body over the cap, a 400 for a malformed chunk and the body timer's 408 each follow the whole `HTTP/1.1 100 Continue`; and a take of 7 of its 25 bytes, the kernel played by the test, leaves the other 18 ahead of the answer. The loop sent it best effort and ignored the count: on Linux a non-blocking send of those 25 bytes came back short in 153 of 200 trials of a loopback TCP socket filled 25 bytes at a time (none in 300 on macOS, which sends a write that small whole or not at all), and the final response then followed a fragment no client can parse; a send that took none of it dropped it (review record LF73). Sabotaged five ways, each caught: the bytes owed not kept, not put ahead of the answer, and not carried by the 413, the 400 and the 408. That the owed bytes and a refusal share ONE send is held by its construction, not by a catch: two sends fail only when the socket gains room between them"
     },
     {
+      "id": "A43",
+      "section": "A",
+      "category": "A. HTTP/1.1 framing and connection lifecycle",
+      "capability": "An HTTP/2 connection carries up to 128 requests at once, and none waits for another: a response is sent as far as its stream's window and its connection's let it be, a stream its client does not read stops its own producer and nobody else, and a slow reader's connection holds up no other. So a page with ten event streams open still loads, where a browser's six HTTP/1.1 connections to a site leave the seventh waiting",
+      "status": "verified",
+      "evidence": "`Smoke test HTTP/2` (every PR) \u2014 a window of ten octets is filled and not passed, the rest arriving as it is opened; fifty requests are answered beside four 3 MB responses nobody reads; and of a 50 MB stream whose client stops at 65,535 octets the application has written no more than 40 chunks of 64 KB, the same count over twenty further requests on that connection, each within 250 ms, and then the whole of it arrives, on the executor, inverted and from a WSGI generator; `browser-http2` (pre-release) \u2014 ten live streams and a page in Chromium, Firefox and WebKit, one connection held, and the same page over HTTP/1.1 never loading"
+    },
+    {
+      "id": "A44",
+      "section": "A",
+      "category": "A. HTTP/1.1 framing and connection lifecycle",
+      "capability": "An HTTP/2 connection ends without losing an answer: a GOAWAY first, then its streams, then the close. A drain, the keep-alive cap (each stream a request) and the idle timeout each end one so; a request sent after the GOAWAY is not run; a client that has shut down its sending side is sent what it asked for; and an upload that stops arriving is ended by the body timeout, its connection kept",
+      "status": "verified",
+      "evidence": "`Smoke test HTTP/2` (every PR) \u2014 each on a server of its own: SIGTERM with one connection idle and one mid-request, a cap of five, an idle timeout of a second beside answers that take as long, a half-close behind three requests, in one event with a request and in one with the preface, and a stalled upload with idle timeouts off"
+    },
+    {
       "id": "B1",
       "section": "B",
       "category": "B. Request smuggling (CWE-444)",
@@ -397,9 +413,9 @@
       "id": "B8",
       "section": "B",
       "category": "B. Request smuggling (CWE-444)",
-      "capability": "h2spec conformance run",
-      "status": "out of scope",
-      "evidence": "follows from having no HTTP/2 (A18), the same reason C7 gives"
+      "capability": "h2spec, a conformance tester written elsewhere, finds nothing against HTTP/2 over TLS, and one case in cleartext: a client that opens with neither preface is answered HTTP/1.1's 400 on a port that speaks both, where h2spec looks for a GOAWAY",
+      "status": "verified",
+      "evidence": "`h2spec` (pre-release) \u2014 2.6.0's 147 cases, its strict ones among them, over both transports against four servers (handler threads, inline, the ASGI executor and inverted), compared to the pinned baseline, which fails on a new failure, on a case that did not run and on the accepted one passing"
     },
     {
       "id": "B9",
@@ -629,9 +645,9 @@
       "id": "C7",
       "section": "C",
       "category": "C. Connection management and denial of service",
-      "capability": "HTTP/2 reset-flood limits",
-      "status": "out of scope",
-      "evidence": "follows from having no HTTP/2"
+      "capability": "HTTP/2's floods end in a closed connection: each may send 1,000 frames at once, and 100 a second after, that reset a stream or carry nothing, whichever side does the resetting (CVE-2023-44487, CVE-2025-8671); past that, and at a header block over 64 KB (CVE-2024-27316), it is sent `ENHANCE_YOUR_CALM` and closed. A reset request still running on a thread counts against the connection's 128 until it is back",
+      "status": "verified",
+      "evidence": "`Smoke test HTTP/2's floods` (every PR) \u2014 thirteen floods, three seconds each from a client that connects again whenever it is closed on, two of them never reading what they are owed: each connection closed within seven seconds, the server's memory up by no more than 32 MB, and a second client answered every 10 ms throughout, within 250 ms"
     },
     {
       "id": "C8",
@@ -792,6 +808,14 @@
       "capability": "A connection that waits holds no buffer: a receive buffer is lent to it while part of a request is in it, an encoding buffer while a response is going out, both from a list the loop keeps, and each goes back when the connection starts to wait, before its first byte, between requests, or as a stream with its head sent. An idle connection then costs its slot in the loop's tables and what the kernel and a TLS session hold",
       "status": "verified",
       "evidence": "`Smoke test that an idle connection holds no buffer` (every PR) \u2014 `scripts/idle_memory_probe.py` puts 900 connections on m0serve in each of three states and holds the growth of its footprint to 1 KiB a connection: nothing sent, one request answered, and an SSE hold. Its control is 900 connections holding half a request's head, which need their buffers and must read 3 KiB or more. Measured by it on 2026-12-30 (Apple M4, macOS 27.2, and an aarch64 Linux VM on it), 0.00, 0.00 to 0.01 and 0.16 to 0.28 KiB, the control 4.00; the build before, 12.04, 12.05 and 8.18 on macOS and 6.46, 10.10 and 4.67 on Linux, refused on both. `test_slot_lifecycle.mojo:test_a_waiting_connection_holds_no_buffer` walks one connection through a read of nothing, half a head, its rest, and two and a half pipelined requests, and `test_a_quiet_stream_holds_no_buffer` a stream with and without a request pipelined behind it; `test_the_spare_buffers_keep_what_the_next_request_can_use` holds what the list keeps. Each of the twelve lending rules was broken once in a copy of the package, and each was caught, one only after its test was made to start the buffer past an answered request. 10,000 connections, TLS, and the rates before and after: docs/notes/what-an-idle-connection-costs.md"
+    },
+    {
+      "id": "C30",
+      "section": "C",
+      "category": "C. Connection management and denial of service",
+      "capability": "An HTTP/2 request in flight is counted as a connection is: it takes one of the loop's `--max-connections` slots beside its connection's own, gives it back when it is answered, and one that finds none is reset with `REFUSED_STREAM`, which tells its client that it did not run and may be sent again",
+      "status": "verified",
+      "evidence": "`Smoke test HTTP/2` (every PR) \u2014 forty requests at once on a server of sixteen: each is answered or refused so, at least ten answered, and ten more are answered after"
     },
     {
       "id": "D1",
@@ -1725,9 +1749,9 @@
       "id": "H2",
       "section": "H",
       "category": "H. TLS",
-      "capability": "SNI (a second certificate), mutual TLS, OCSP stapling, ALPN, and a new certificate without a restart",
+      "capability": "SNI (a second certificate), mutual TLS, OCSP stapling, and a new certificate without a restart",
       "status": "out of scope",
-      "evidence": "one certificate per server, and a renewed one takes a restart: what the first application needs, decided in [the note](notes/tls-in-the-loop.md). ALPN has nothing to choose while HTTP/2 is out of scope (A18): a client that offers `h2` is selected nothing and served HTTP/1.1, which `Smoke test TLS` checks"
+      "evidence": "one certificate per server, and a renewed one takes a restart: what the first application needs, decided in [the note](notes/tls-in-the-loop.md)"
     },
     {
       "id": "H3",
@@ -1824,6 +1848,14 @@
       "capability": "testssl.sh, a scanner written elsewhere, finds nothing against the server's TLS: every finding it rates above INFO is the application's, the throwaway certificate's, `localhost`'s or the client's own, and it answers as pinned for the versions, the suites, the server's order, each known vulnerability it tests, and a grade of A+",
       "status": "verified",
       "evidence": "`testssl` (pre-release) \u2014 the pinned release (3.2.5, held to its commit) scans m0serve with two workers, the TLS pair its only TLS setting, on the machine's OpenSSL, and is compared in both directions: a finding outside the accepted list or rated otherwise than there is red, so is an accepted one no longer reported, and so is any of the checks named in `scripts/testssl_runner.py` that did not run or says something else. The comparator's selftest runs first. Broken by hand on 2026-12-23, an M4 with OpenSSL 3.6.4: without the suite list it reported the CBC and RSA suites, and without the server's order only the pinned answer failed, testssl.sh rating that INFO. The settings themselves are held on every pull request by H7 and H12"
+    },
+    {
+      "id": "H15",
+      "section": "H",
+      "category": "H. TLS",
+      "capability": "ALPN (RFC 7301) chooses `h2` for a client that offers it when the server is given `--http2` (A18), and `http/1.1` for one that offers only that; without the flag nothing is chosen, and a client that offers `h2` is served HTTP/1.1. A client that agreed on `h2` and opens with something else is sent a GOAWAY",
+      "status": "verified",
+      "evidence": "`Smoke test HTTP/2` (every PR) \u2014 the TLS arm, and a server not given the flag; `Smoke test TLS` (every PR) \u2014 a client offering `h2` to a server without it is selected nothing"
     },
     {
       "id": "I1",
@@ -2015,7 +2047,7 @@
       "category": "I. WebSocket and Server-Sent Events",
       "capability": "WebSocket over HTTP/2 (RFC 8441)",
       "status": "out of scope",
-      "evidence": "follows from having no HTTP/2"
+      "evidence": "the server does not send the setting that offers it, so a browser opens a WebSocket on an HTTP/1.1 connection of its own beside its HTTP/2 one, and a proxy does the same"
     },
     {
       "id": "I16",

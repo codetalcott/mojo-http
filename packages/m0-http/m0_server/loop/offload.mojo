@@ -22,8 +22,11 @@ from m0_server.service import HTTPService
 from m0_server.websocket import is_ws_upgrade_response
 
 from m0_server.loop.state import (
-    LoopState, QUEUE_SHED_RETRY_S, UNUSED, _close_slot, _notice_once,
+    LoopState, QUEUE_SHED_RETRY_S, UNUSED, _close_slot, _notice_once, _release_late,
 )
+from m0_server.h2.conn import is_h2_stream
+from m0_server.h2.frame import INTERNAL_ERROR
+from m0_server.loop.h2 import _flush_h2
 from m0_server.loop.request import _drain_pipelined
 from m0_server.loop.response import _finish_response
 from m0_server.loop.streams import _deliver_bus_frames
@@ -99,7 +102,7 @@ def _admit_waiting[T: HTTPService, B: EventLoopBackend](
         var request = st.offload.take_waiting()
         if st.slot_fds[slot] == UNUSED:
             st.offload.offloaded[slot] = False
-            st.provision_pool.release(slot)
+            _release_late(st, slot)
             continue
         var lane = pool.lane_for(request.uri.path)
         pool.park_request(slot, request^)
@@ -223,6 +226,8 @@ def _service_completions[T: HTTPService, B: EventLoopBackend](
             except:
                 pass
         st.offload.clear_stream(abort_slot)
+        if is_h2_stream(st.slot_fds[abort_slot]):
+            st.tls.h2.streams[abort_slot].code = INTERNAL_ERROR
         _close_slot(handler, backend, st, abort_slot, st.slot_fds[abort_slot])
 
 
@@ -248,7 +253,7 @@ def _complete_one[T: HTTPService, B: EventLoopBackend](
         # than leaked and the connection is closed rather than hung.
         pool.discard(slot)
         if st.slot_fds[slot] == UNUSED:
-            st.provision_pool.release(slot)
+            _release_late(st, slot)
         else:
             _close_slot(handler, backend, st, slot, st.slot_fds[slot])
         return
@@ -261,7 +266,7 @@ def _complete_one[T: HTTPService, B: EventLoopBackend](
         # Abandoned mid-flight: the response has nowhere to go, and this
         # is the point at which the slot is finally safe to reuse.
         pool.discard(slot)
-        st.provision_pool.release(slot)
+        _release_late(st, slot)
         return
     if response.sse_streaming or is_ws_upgrade_response(response):
         # Frame-before-head, made deterministic. The producer sent its
@@ -338,3 +343,5 @@ def service_direct_completions[T: HTTPService, B: EventLoopBackend](
     if len(slots) > 0:
         st.offload.executor_read()
     _admit_waiting(handler, backend, st)
+    if len(st.tls.h2.dirty):
+        _flush_h2(handler, backend, st)

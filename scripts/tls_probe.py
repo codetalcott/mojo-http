@@ -233,8 +233,8 @@ def check_serve(port, cert):
     print("  a held stream opened and its heartbeat arrived")
 
     phase("serve: alpn")
-    # ALPN: the server selects nothing, so a client offering h2 first
-    # speaks HTTP/1.1.
+    # ALPN: not given --http2, the server selects nothing, so a client
+    # offering h2 first speaks HTTP/1.1 (SPEC H15).
     actx = context(cert)
     actx.set_alpn_protocols(["h2", "http/1.1"])
     s = connect(port, actx)

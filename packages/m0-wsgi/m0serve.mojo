@@ -337,7 +337,7 @@ def _check_facts(opts: ServeOptions) -> CheckFacts:
     # ticket key (`m0_server.tls_context`). Only for a whole pair: one half
     # alone is the `tls-pair` refusal, which needs no library.
     if opts.tls_cert.byte_length() > 0 and opts.tls_key.byte_length() > 0:
-        facts.tls(load_tls(opts.tls_cert, opts.tls_key, tls_resume_from_env()))
+        facts.tls(load_tls(opts.tls_cert, opts.tls_key, tls_resume_from_env(), opts.http2))
     if pg_listen_needs_libpq(opts, facts):
         try:
             var probe = PgLib.open()
@@ -921,6 +921,7 @@ def _run_doctor(mut opts: ServeOptions) -> Int:
         String("server"), String("max_connections"), limits.max_connections
     )
     report.add_int(String("server"), String("stream_limit"), limits.stream_limit())
+    report.add_bool(String("server"), String("http2"), limits.http2)
     # What the listener asks the kernel for (SPEC C28), which holds it at
     # its own setting where that is lower.
     report.add_int(String("server"), String("backlog"), opts.listen_backlog())

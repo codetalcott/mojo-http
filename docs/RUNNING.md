@@ -253,8 +253,9 @@ has the Flask version of the whole thing.
 ## In front of it
 
 - The server speaks HTTP/1.1, over TLS when it is given a certificate
-  ([TLS](#tls)). HTTP/2 is a proxy's: Fly, nginx, Caddy and a cloud load
-  balancer all speak HTTP/1.1 to the app.
+  ([TLS](#tls)), and HTTP/2 when it is asked to ([HTTP/2](#http2)). Behind a
+  proxy it needs neither: Fly, nginx, Caddy and a cloud load balancer speak
+  both to the browser and HTTP/1.1 to the app.
 - Compression is the proxy's, and a stream needs two things from it.
   The server sends no `Content-Encoding` (SPEC J8). A proxy that
   compresses a held SSE stream must flush at every event, or the stream
@@ -344,8 +345,9 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
   never Apple's. `M0_LIBSSL` names the file outright (SPEC H3, H13).
   OpenSSL 4 is tested on macOS only.
 - TLS 1.2's suites are ECDHE with AES-GCM or ChaCha20-Poly1305, the
-  server's order first; TLS 1.1 and older are refused (SPEC H7). No ALPN:
-  a client offering `h2` is served HTTP/1.1.
+  server's order first; TLS 1.1 and older are refused (SPEC H7). A client
+  offering `h2` is served HTTP/1.1, or HTTP/2 under
+  [`--http2`](#http2) (SPEC H15).
 - Sessions resume on every worker: they share one ticket key, so a client
   that reconnects to a sibling resumes rather than paying a full handshake,
   and on TLS 1.3 is given a new ticket each time it does
@@ -369,6 +371,41 @@ m0serve myproject.wsgi --tls-cert /etc/m0/fullchain.pem --tls-key /etc/m0/privke
   nginx.
 - A Mojo application's host takes the same two flags
   ([The host](MOJO_HOST.md#tls)).
+
+## HTTP/2
+
+`--http2` (`M0_HTTP2=1`) serves HTTP/2 beside HTTP/1.1 on the same port
+(SPEC A18). It is new and off by default.
+
+```bash
+m0serve myproject.wsgi --http2 --tls-cert fullchain.pem --tls-key privkey.pem
+```
+
+- **What it is for** is a page that holds streams open. A browser opens six
+  HTTP/1.1 connections to a site, all tabs together, so six open event
+  streams leave nothing for the next page. Over HTTP/2 they share one
+  connection, 128 requests at a time (SPEC A43).
+- **Browsers use it over TLS alone**, where the handshake chooses it. In
+  cleartext it is for a client that opens with it, as a proxy can
+  (`curl --http2-prior-knowledge`); `Upgrade: h2c` is ignored.
+- **A request in flight takes a slot of `--max-connections`**, as a
+  connection does, so a loop of 1024 serves eight clients with 128 requests
+  each and refuses the next one's, in a way that lets the client try again
+  (SPEC C30). `--max-keepalive-requests` counts a connection's requests.
+- **Timeouts and drains are HTTP/1.1's.** A connection with nothing in
+  flight is idle; an upload that stalls is ended by `--body-timeout`; on
+  SIGTERM each connection is told, finishes what it has begun and closes
+  (SPEC A44).
+- **Floods are closed on** (SPEC C7): resetting streams, or sending frames
+  that carry nothing, past a thousand at once and a hundred a second.
+- A WebSocket stays on HTTP/1.1. The browser opens a connection of its own
+  for it (SPEC I15).
+- An application is told version `2`, in `SERVER_PROTOCOL` or the ASGI
+  scope's `http_version`, and nothing else differs.
+
+There is no server push, and stream priorities are read and ignored.
+[The note](notes/http2-in-the-loop.md) measures it, against HTTP/1.1 and
+against flare, which is faster.
 
 ## Observability
 

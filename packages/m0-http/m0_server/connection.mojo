@@ -347,6 +347,7 @@ struct ConnectionState(Copyable):
     comptime STREAMING_SSE = 5
     comptime STREAMING_WS = 6
     comptime LINGERING = 7
+    comptime HTTP2 = 8
 
     var kind: Int
 
@@ -380,6 +381,12 @@ struct ConnectionState(Copyable):
     @staticmethod
     def lingering() -> Self:
         return ConnectionState(Self.LINGERING)
+
+    @staticmethod
+    def http2() -> Self:
+        """The connection carries streams, each with a slot and a state of its
+        own; this one reads and writes frames (`loop/h2.mojo`)."""
+        return ConnectionState(Self.HTTP2)
 
 
 struct TCPConnection[network: NetworkType = NetworkType.tcp4]:

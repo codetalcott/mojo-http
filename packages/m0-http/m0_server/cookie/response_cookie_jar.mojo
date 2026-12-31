@@ -107,6 +107,17 @@ struct ResponseCookieJar(Copyable, Sized, Writable):
             if not span_breaks_header_line(line.as_bytes()):
                 write_header(writer, HeaderKey.SET_COOKIE, line)
 
+    def lines(self) -> List[List[UInt8]]:
+        """What `write_latin1_to` writes, a value each, for HTTP/2, whose
+        fields are not lines."""
+        var out = List[List[UInt8]]()
+        for cookie in self._inner.values():
+            if built_cookie_is_well_formed(cookie):
+                _add_latin1(out, cookie.build_header_value())
+        for line in self.raw:
+            _add_latin1(out, line)
+        return out^
+
     def write_latin1_to(self, mut writer: ByteWriter):
         """The jar's lines for the wire, each value in ISO-8859-1 as
         `Headers.write_latin1_to` writes every other header's (RFC 9110
@@ -172,6 +183,14 @@ def built_cookie_is_well_formed(cookie: Cookie) -> Bool:
     if cookie.path and not _adds_no_attribute(cookie.path.value()):
         return False
     return True
+
+
+def _add_latin1(mut out: List[List[UInt8]], value: String):
+    if header_value_kind(value.as_bytes()) == HEADER_VALUE_BREAKS:
+        return
+    var latin1 = encode_latin1_header_value(value)
+    if not span_breaks_header_line(Span(latin1)):
+        out.append(latin1^)
 
 
 def _write_set_cookie_latin1(mut writer: ByteWriter, value: String):

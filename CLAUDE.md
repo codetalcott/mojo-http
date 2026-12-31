@@ -1045,6 +1045,7 @@ request may wait for a handler thread before the LOOP answers it 503, off
 unset; the pool then holds a job per connection, since a request run on
 the loop would stop the clock that times the rest; SPEC E49,
 docs/notes/shedding-load.md),
+`M0_HTTP2` (`1`: m0serve's `--http2`; SPEC A18),
 `M0_INVERTED` (`1`
 runs the loop inside the executor's asyncio loop, where the topology
 allows), `M0_TLS_CERT` and `M0_TLS_KEY` (`--tls-cert` and `--tls-key`, in

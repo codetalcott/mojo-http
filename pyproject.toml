@@ -34,6 +34,9 @@ dev = [
     # nothing installs is green having tested nothing (docs/SPEC.md's rule).
     "fastapi>=0.115",
     "flask>=3.0",
+    # The client of the HTTP/2 gates (scripts/h2lib.py): somebody else's
+    # framing, HPACK and flow control, so the server is not its own witness.
+    "h2>=4.3",
     "markdown-it-py>=4.2.0",
     # `bench-mojo-mount`'s Python arm. In dev because `bin/m0serve` embeds
     # the interpreter on PATH, and under `uv run` that is this venv -- so a
@@ -824,9 +827,55 @@ python3 scripts/emit.py --covers H1 --task smoke-tls
 python3 scripts/emit.py --covers H5 --task smoke-tls
 python3 scripts/emit.py --covers H6 --task smoke-tls
 python3 scripts/emit.py --covers H7 --task smoke-tls
-python3 scripts/emit.py --covers H2 --task smoke-tls
+python3 scripts/emit.py --covers H15 --task smoke-tls
 python3 scripts/emit.py --covers H11 --task smoke-tls
 python3 scripts/emit.py --covers H12 --task smoke-tls
+"""
+
+# HTTP/2 under --http2 (SPEC A18, A43, A44, C30, H15; docs/notes/
+# http2-in-the-loop.md): one application behind each of the ways m0serve runs
+# one -- handler threads, the loop's own thread, an ASGI executor and the
+# loop inside asyncio -- and over TLS, asked by a client whose framing is
+# the `h2` package's. Bodies whole both ways, twenty at once on one
+# connection, a static file, a window kept to, what the application was
+# told; then how a connection ends, a stream nobody reads, and a server not
+# given the flag. h2spec (`poe h2spec`) asks the protocol's own questions.
+[tool.poe.tasks.smoke-http2]
+help = "--http2: exchanges, flow control and endings, over every execution mode and TLS (SPEC A18)"
+deps = ["build-serve"]
+shell = """
+. scripts/smoke/lib.sh
+export SMOKE_DIR
+python3 scripts/tls_cert.py valid "$SMOKE_DIR/tls" > /dev/null || fail 'could not make a certificate'
+for arm in wsgi inline asgi inverted tls ends pressure off; do
+  python3 scripts/h2_probe.py bin/m0serve "$SMOKE_DIR/tls/cert.pem" "$SMOKE_DIR/tls/key.pem" $arm || fail
+done
+for flag in "" --http2; do
+  said=$(bin/m0serve h2_app --app-dir scripts/smoke $flag --doctor | tail -n 1     | python3 -c 'import json, sys; print(json.load(sys.stdin)["server"]["http2"])')
+  want=False; [ -n "$flag" ] && want=True
+  [ "$said" = "$want" ] || fail "--doctor reports http2 $said for '$flag'"
+done
+echo "smoke-http2 OK"
+python3 scripts/emit.py --covers A18 --task smoke-http2
+python3 scripts/emit.py --covers A43 --task smoke-http2
+python3 scripts/emit.py --covers A44 --task smoke-http2
+python3 scripts/emit.py --covers C30 --task smoke-http2
+python3 scripts/emit.py --covers H15 --task smoke-http2
+"""
+
+# HTTP/2's floods (SPEC C7): thirteen of them, three seconds each, beside a
+# client that must be answered throughout.
+[tool.poe.tasks.smoke-http2-floods]
+help = "--http2: each flood ends in a closed connection, and costs nobody else (SPEC C7)"
+deps = ["build-serve"]
+shell = """
+. scripts/smoke/lib.sh
+export SMOKE_DIR
+python3 scripts/h2_flood_probe.py bin/m0serve > "$SMOKE_DIR/floods.out" 2>&1   || { cat "$SMOKE_DIR/floods.out"; fail; }
+cat "$SMOKE_DIR/floods.out"
+python3 scripts/emit.py http2_floods.worst_neighbour_ms "$(grep '^worst_ms ' "$SMOKE_DIR/floods.out" | cut -d' ' -f2)"   --unit ms --limit 250 --task smoke-http2-floods
+echo "smoke-http2-floods OK"
+python3 scripts/emit.py --covers C7 --task smoke-http2-floods
 """
 
 # SPEC H13: smoke-tls whole, against Homebrew's OpenSSL 4. The search path
@@ -7683,6 +7732,14 @@ fi
 exit $rc
 """
 
+[tool.poe.tasks.h2spec]
+help = "PRE-RELEASE: h2spec vs m0serve --http2, cleartext and TLS, against the pinned baseline (SPEC B8; not in CI)"
+deps = ["build-serve"]
+shell = """
+python3 scripts/h2spec_runner.py --selftest || exit 1
+python3 scripts/h2spec_runner.py
+"""
+
 [tool.poe.tasks.testssl]
 help = "PRE-RELEASE: testssl.sh vs m0serve's TLS port, against the pinned baseline (not in CI)"
 deps = ["build-serve"]
@@ -9123,6 +9180,11 @@ cmd = "python3 scripts/outbox_cap_sabotage.py"
 help = "PRE-RELEASE: break each TLS rule (SPEC H1-H8, H10) and insist its gate fails"
 cmd = "python3 scripts/tls_sabotage.py"
 
+# PRE-RELEASE: rebuilds m0serve per probe arm, so tens of minutes.
+[tool.poe.tasks.sabotage-http2]
+help = "PRE-RELEASE: break each HTTP/2 rule (SPEC A18, A43, A44, C7, C30) and insist its check fails"
+cmd = "python3 scripts/h2_sabotage.py"
+
 [tool.poe.tasks.check-ffi-portable]
 help = "Assert the C-ABI artifact does not depend on the machine that built it"
 shell = """
@@ -9712,6 +9774,19 @@ mojo build -I packages/m0-core/ -I packages/m0-http/ -I packages/m0-datastar/ \
 # (the install command is in that file; run it once if this says the
 # browser is missing).
 uv run --no-project --with-requirements scripts/browser-requirements.txt python3 scripts/datastar_form_check.py --bin "$out/todo"
+"""
+
+# What HTTP/2 is for (SPEC A43): a browser opens six connections to a site
+# and no more, so its seventh event stream waits for ever over HTTP/1.1, and
+# so does the page after it.
+[tool.poe.tasks.browser-http2]
+help = "PRE-RELEASE: ten live event streams and a page on one connection, in Chromium, Firefox and WebKit, with HTTP/1.1 as the control (SPEC A43; not in CI)"
+deps = ["build-serve"]
+shell = """
+out=$(mktemp -d)
+trap 'rm -rf "$out"' EXIT
+python3 scripts/tls_cert.py valid "$out/tls" > /dev/null || exit 1
+uv run --no-project --with-requirements scripts/browser-requirements.txt python3 scripts/h2_browser.py bin/m0serve "$out/tls/cert.pem" "$out/tls/key.pem"
 """
 
 [tool.poe.tasks.browser-blobs]

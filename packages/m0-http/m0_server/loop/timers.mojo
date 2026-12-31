@@ -17,9 +17,10 @@ from m0_server.service import HTTPService
 from std.time import perf_counter_ns
 
 from m0_server.loop.state import (
-    LoopState, TIMER_APP_TICK, TIMER_BODY, TIMER_IDLE, TIMER_SSE_FLUSH,
-    TIMER_SSE_HEARTBEAT, UNUSED, _close_slot, _notice_once, _slot_of,
+    LoopState, TIMER_APP_TICK, TIMER_BODY, TIMER_SSE_FLUSH,
+    TIMER_STREAM_HEARTBEAT, UNUSED, _close_slot, _notice_once, _slot_of,
 )
+from m0_server.h2.conn import is_h2_stream
 from m0_server.loop.response import _send_error_to_fd, _take_owed_interim
 from m0_server.loop.streams import _flush_streams, _heartbeat
 
@@ -48,7 +49,7 @@ def _on_timer[T: HTTPService, B: EventLoopBackend](
     # depending on what the slot is — same cadence, same job
     # (keep intermediaries from timing the connection out, and
     # discover dead clients that never sent a FIN).
-    if timer_ident >= TIMER_SSE_HEARTBEAT:
+    if timer_ident >= TIMER_STREAM_HEARTBEAT:
         _heartbeat(handler, backend, st, timer_ident)
         return
 
@@ -61,7 +62,7 @@ def _on_timer[T: HTTPService, B: EventLoopBackend](
 
     # A body timer, the one kind left. Idle deadlines are swept, never
     # armed, so nothing has an idle timer to fire (review record LF26).
-    if timer_ident < TIMER_BODY or timer_ident >= TIMER_IDLE:
+    if timer_ident < TIMER_BODY:
         return
     var fd_val = Int(timer_ident - TIMER_BODY)
 
@@ -138,7 +139,7 @@ def _sweep_deadlines[T: HTTPService, B: EventLoopBackend](
     granularity changes nothing observable; the loop's wait() timeout
     of 1000 ms guarantees the sweep runs even when the server is idle.
     """
-    if st.config.idle_timeout > 0 or st.config.header_read_timeout > 0:
+    if st.config.idle_timeout > 0 or st.config.header_read_timeout > 0 or st.tls.h2.on:
         var sweep_now = perf_counter_ns()
         if sweep_now - st.last_idle_sweep >= 1_000_000_000:
             st.last_idle_sweep = sweep_now
@@ -152,7 +153,8 @@ def _sweep_deadlines[T: HTTPService, B: EventLoopBackend](
                 if st.offload.offloaded[s]:
                     continue
                 if (
-                    st.config.idle_timeout > 0
+                    # With idle timeouts off, an HTTP/2 stream's is its body's.
+                    (st.config.idle_timeout > 0 or is_h2_stream(st.slot_fds[s]))
                     and st.slot_idle_deadline[s] != 0
                     and sweep_now > st.slot_idle_deadline[s]
                 ):

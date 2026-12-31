@@ -1476,6 +1476,13 @@ jobs:
       # a burst that must be refused nothing.
       - name: Smoke test the queue timeout under overload
         run: uv run poe smoke-queue-timeout
+      # HTTP/2 (SPEC A18): what h2spec does not ask, of every execution mode
+      # and over TLS, then the floods, which must cost nobody but the client
+      # that sends them.
+      - name: Smoke test HTTP/2
+        run: uv run poe smoke-http2
+      - name: Smoke test HTTP/2's floods
+        run: uv run poe smoke-http2-floods
       # What a Python application sees under TLS (SPEC H8): the scheme, Django's
       # CSRF check on the https origin, a hold through the pool replayed from
       # the journal, wss, and a view's own `ssl` beside the server's OpenSSL.

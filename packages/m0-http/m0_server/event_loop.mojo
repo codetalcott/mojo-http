@@ -58,6 +58,7 @@ from m0_server.loop.state import LoopState, TIMER_APP_TICK, UNUSED
 from m0_server.connection import ConnectionState
 from m0_server.loop.timers import _on_timer, _sweep_deadlines
 from m0_server.loop.accept import _admit_batches, _recall_handoffs
+from m0_server.loop.h2 import _flush_h2
 from m0_server.loop.request import _on_read
 from m0_server.loop.tls import OWED_READ_PASSES
 from m0_server.loop.response import _on_write
@@ -550,6 +551,10 @@ def _run_pass[T: HTTPService, B: EventLoopBackend](
     # suspended and has resumed.
     _linger_handler_closes(handler, backend, st)
     _resume_suspended_reads(handler, backend, st)
+
+    # What the pass added to its HTTP/2 connections, each in one write.
+    if len(st.tls.h2.dirty):
+        _flush_h2(handler, backend, st)
 
     # Accept sharing: park, publish the count, retire what the channel
     # delivered during this pass from the in-flight word.
