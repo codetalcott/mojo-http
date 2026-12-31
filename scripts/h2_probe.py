@@ -72,6 +72,15 @@ def pattern(n):
     return (bytes(range(251)) * (n // 251 + 1))[:n]
 
 
+def in_the_end(c, path, within=5):
+    """An answer, asked for again while it is refused with `REFUSED_STREAM`:
+    what a client does with that (SPEC C30)."""
+    until = time.time() + within
+    while (r := c.one(path)).reset == 7 and time.time() < until:
+        time.sleep(0.01)
+    return r
+
+
 def same(got, want, what=""):
     if got != want:
         raise AssertionError("%s: %.200r, want %.200r" % (what, got, want))
@@ -249,9 +258,7 @@ def x_a_client_that_cancels():
         c.cancel(c.ask("/big?n=2000000"))
     # Those still on a thread count against the connection's 128, so this may
     # be refused for as long as they run, as SPEC C7 and C30 have it.
-    until = time.time() + 5
-    while (r := c.one("/")).reset == 7 and time.time() < until:
-        time.sleep(0.01)
+    r = in_the_end(c, "/")
     same((r.reset, bytes(r.body)), (None, HELLO))
 
 
@@ -456,6 +463,49 @@ def e_streams_count_as_connections():
         assert 10 <= len(served) <= 16, len(served)
         for r in c.wait(*[c.ask("/") for _ in range(10)]):
             same(bytes(r.body), HELLO)
+
+
+def e_streams_leave_room():
+    """A client holding a stream holds its connection's slot too, and streams
+    still leave the last slots for requests (C20)."""
+    def answered(c, i):
+        while not c.got[i].over and not c.got[i].head:
+            assert c.read(), c.over
+        return c.got[i].status
+
+    with threads("--realtime", "--max-connections", "32"):
+        # Twice: what the first lot held is given back when they go.
+        for turn in ("first", "second"):
+            held = []
+            for _ in range(24):
+                c = client()
+                got = answered(c, i := c.ask("/hold"))
+                if got == "200":
+                    held.append(c)
+                    continue
+                # Refused, with nothing else on its connection: closed, as
+                # over HTTP/1.1, and not left holding what was kept.
+                same((got, c.got[i].fields("retry-after")), ("503", ["5"]))
+                until_closed(c, 1)
+                same(c.over, 0, "a refused client's GOAWAY")
+                c.close()
+            same(len(held), 15, "clients holding a stream, the %s time" % turn)
+            for _ in range(3):
+                x_http_1_beside_it()
+                # Two slots, and the last connection's may not be back yet.
+                same(in_the_end(client(), "/", 1).status, "200")
+            for c in held:
+                c.close()
+            time.sleep(0.2)
+            # A stream that ends by itself is given back by another road.
+            r = client().one("/firehose")
+            assert r.ended and len(r.body) == 800 * 65536, r
+        # And on one connection, one after another: at once they would find no
+        # slot to be answered in.
+        c = client()
+        got = [answered(c, c.ask("/hold")) for _ in range(40)]
+        same((got.count("200"), got.count("503")), (29, 11), "streams on one connection")
+        same(c.one("/").status, "200")
 
 
 # --- pressure ----------------------------------------------------------------

@@ -389,9 +389,14 @@ m0serve myproject.wsgi --http2 --tls-cert fullchain.pem --tls-key privkey.pem
   cleartext it is for a client that opens with it, as a proxy can
   (`curl --http2-prior-knowledge`); `Upgrade: h2c` is ignored.
 - **A request in flight takes a slot of `--max-connections`**, as a
-  connection does, so a loop of 1024 serves eight clients with 128 requests
-  each and refuses the next one's, in a way that lets the client try again
-  (SPEC C30). `--max-keepalive-requests` counts a connection's requests.
+  connection does, so a loop of 1024 serves seven clients with 128 requests
+  each and refuses some of an eighth's, in a way that lets the client try
+  again (SPEC C30). `--max-keepalive-requests` counts a connection's
+  requests.
+- **A client that holds a stream takes two slots of the streams' share**,
+  its connection's and the stream's, and one more for each further stream:
+  a loop of 1024 holds a stream each for 504 clients, where over HTTP/1.1
+  it holds 1008 (SPEC C20). For more, raise `--max-connections`.
 - **Timeouts and drains are HTTP/1.1's.** A connection with nothing in
   flight is idle; an upload that stalls is ended by `--body-timeout`; on
   SIGTERM each connection is told, finishes what it has begun and closes

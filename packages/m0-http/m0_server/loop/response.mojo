@@ -30,8 +30,8 @@ from m0_server.websocket import is_ws_upgrade_response
 from m0_server.loop.state import (
     LoopState, STREAM_KEEPALIVE_PROBES, STREAM_REFUSED_RETRY_S, UNUSED,
     _arm_send_deadline, _await_write, _close_slot, _end_request,
-    _keep_stream_close, _lend_response, _notice_once, _owe_flush, _record_response,
-    _slot_of, _stream_idle, _ws_linger,
+    _hold_stream, _keep_stream_close, _lend_response, _notice_once, _owe_flush,
+    _record_response, _slot_of, _stream_idle, _streams_full, _ws_linger,
 )
 from m0_server.loop.request import _drain_pipelined
 from std.ffi import c_int, external_call
@@ -336,10 +336,14 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
     if (
         (response.sse_streaming or upgraded_ws)
         and not st.offload.is_head[slot]
-        and st.streams_held >= st.config.stream_limit()
         and not st.offload.slot_channel_stream(slot)
+        and _streams_full(st, slot, fd_val)
     ):
         handler.sse_slot_disconnected(slot)
+        if is_h2_stream(fd_val) and st.tls.h2.held_by(slot) == 0:
+            # `should_close`, below, for the connection: kept, it would hold
+            # one of the slots this refusal is keeping free.
+            st.tls.h2.goaway(st.tls.h2.conn_at[st.tls.h2.streams[slot].conn], 0)
         response = ServiceUnavailable(STREAM_REFUSED_RETRY_S)
         upgraded_ws = False
         st.provision_pool.provisions[slot].should_close = True
@@ -412,7 +416,7 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
         # Counted once per stream, by the flag's edge: `_close_slot` and
         # `_chunked_stream_ends`, the flag's two resets, take it back.
         if not st.slot_sse[slot]:
-            st.streams_held += 1
+            _hold_stream(st, slot, fd_val)
         st.slot_sse[slot] = True
         # The outbox sweep's gate: every site that sets a stream flag
         # raises it, or the sweep skips a stream nothing else drains.
@@ -424,7 +428,7 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
 
     if upgraded_ws:
         if not st.slot_ws[slot]:
-            st.streams_held += 1
+            _hold_stream(st, slot, fd_val)
         st.slot_ws[slot] = True
         st.offload.streaming_hint += 1
         st.slot_ws_state[slot].reset()

@@ -201,6 +201,8 @@ struct Conn(Movable):
     var serial: Int
     var away: Int
     """Streams that are over and still hold a slot (`Stream.owner`)."""
+    var held: Int
+    """Its responses that are streams, SSE or a producer's."""
     var faults: Allowance
     """Streams reset, by the peer or for what the peer did (CVE-2023-44487,
     CVE-2025-8671)."""
@@ -214,6 +216,7 @@ struct Conn(Movable):
         self.fd = fd
         self.serial = serial
         self.away = 0
+        self.held = 0
         self.faults = Allowance()
         self.idles = Allowance()
         self.over = False
@@ -268,6 +271,9 @@ struct H2Loop(Movable):
     var spare: List[Bytes]
     """Output buffers no connection is using."""
     var opened: Int
+    var holding: Int
+    """Connections with a stream `held`: the slots they take themselves count
+    against the streams' share of the loop (SPEC C20)."""
     var _by_address: Array[UInt8, BY_ADDRESS]
     """Never read: over 256 bytes, a `mut` argument is passed by its address."""
 
@@ -281,6 +287,7 @@ struct H2Loop(Movable):
         self.fields = Fields()
         self.spare = List[Bytes]()
         self.opened = 0
+        self.holding = 0
         self._by_address = Array[UInt8, BY_ADDRESS](fill=0)
 
     # --- connections ---
@@ -481,6 +488,24 @@ struct H2Loop(Movable):
         # What the loop does for a connection with no streams left is done where
         # it is sent.
         self.mark(i)
+
+    @always_inline
+    def held_by(self, slot: Int) -> Int:
+        """How many streams the connection of the one in `slot` holds."""
+        return self.conns[self.conn_at[self.streams[slot].conn]].held
+
+    def hold(mut self, slot: Int):
+        var i = self.conn_at[self.streams[slot].conn]
+        self.conns[i].held += 1
+        if self.conns[i].held == 1:
+            self.holding += 1
+
+    def let_go(mut self, slot: Int):
+        """Before `detach`, which forgets whose stream it was."""
+        var i = self.conn_at[self.streams[slot].conn]
+        self.conns[i].held -= 1
+        if self.conns[i].held == 0:
+            self.holding -= 1
 
     @always_inline
     def room(self, slot: Int, i: Int) -> Int:

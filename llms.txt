@@ -96,9 +96,10 @@ and 1.3 are served with `--tls-cert` and `--tls-key`, and HTTP/2 with
 - `--http2` (`M0_HTTP2=1`; off by default) serves HTTP/2 beside HTTP/1.1 on
   the port: over TLS to a client that offers it, as every browser does, and
   in cleartext to one that opens with it. Up to 128 requests at once on a
-  connection, each taking one of `--max-connections` slots. For a page that
-  holds event streams: over HTTP/1.1 a browser has six connections to a
-  site. A WebSocket stays on HTTP/1.1. The Mojo host does not have it.
+  connection, each taking one of `--max-connections` slots beside the
+  connection's own. For a page that holds event streams: over HTTP/1.1 a
+  browser has six connections to a site. A WebSocket stays on HTTP/1.1. The
+  Mojo host does not have it.
 - SIGTERM drains in-flight work and exits 0; the server runs as PID 1
   correctly.
 

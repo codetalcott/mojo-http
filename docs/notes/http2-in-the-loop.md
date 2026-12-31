@@ -134,6 +134,12 @@ its code and a WebSocket is asked for over HTTP/1.1.
 
 Each of these was found by a probe and is held by `Smoke test HTTP/2`.
 
+- **Streams took the slots kept for requests.** A loop keeps its last
+  sixteen for them (SPEC C20) and counted streams alone, while each HTTP/2
+  client holding one also takes a slot for its connection. Clients with a
+  stream each filled the loop before the limit was reached, and `/health`
+  was reset. A connection that holds a stream now
+  counts too, and one refused its only stream is closed.
 - **An upload that declares no length reached a WSGI application as
   empty.** WSGI reads `CONTENT_LENGTH` octets and HTTP/2 needs none on the
   wire. It is filled in, as it is for a body that came chunked (L25).

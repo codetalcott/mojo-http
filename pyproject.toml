@@ -832,7 +832,7 @@ python3 scripts/emit.py --covers H11 --task smoke-tls
 python3 scripts/emit.py --covers H12 --task smoke-tls
 """
 
-# HTTP/2 under --http2 (SPEC A18, A43, A44, C30, H15; docs/notes/
+# HTTP/2 under --http2 (SPEC A18, A43, A44, C20, C30, H15; docs/notes/
 # http2-in-the-loop.md): one application behind each of the ways m0serve runs
 # one -- handler threads, the loop's own thread, an ASGI executor and the
 # loop inside asyncio -- and over TLS, asked by a client whose framing is
@@ -859,6 +859,7 @@ echo "smoke-http2 OK"
 python3 scripts/emit.py --covers A18 --task smoke-http2
 python3 scripts/emit.py --covers A43 --task smoke-http2
 python3 scripts/emit.py --covers A44 --task smoke-http2
+python3 scripts/emit.py --covers C20 --task smoke-http2
 python3 scripts/emit.py --covers C30 --task smoke-http2
 python3 scripts/emit.py --covers H15 --task smoke-http2
 """
@@ -9182,7 +9183,7 @@ cmd = "python3 scripts/tls_sabotage.py"
 
 # PRE-RELEASE: rebuilds m0serve per probe arm, so tens of minutes.
 [tool.poe.tasks.sabotage-http2]
-help = "PRE-RELEASE: break each HTTP/2 rule (SPEC A18, A43, A44, C7, C30) and insist its check fails"
+help = "PRE-RELEASE: break each HTTP/2 rule (SPEC A18, A43, A44, C7, C20, C30) and insist its check fails"
 cmd = "python3 scripts/h2_sabotage.py"
 
 [tool.poe.tasks.check-ffi-portable]

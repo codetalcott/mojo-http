@@ -251,10 +251,11 @@ struct LoopState(Movable):
     var fd_to_slot: List[Int]
     var active_count: Int
     var streams_held: Int
-    """Slots that are streams, SSE or WebSocket: raised where
-    `_finish_response` sets a stream flag and lowered by the flag's two
-    resets (`_close_slot`, `_chunked_stream_ends`). A stream past
-    `config.stream_limit()` is answered 503 (SPEC C20)."""
+    """Slots that are streams, SSE or WebSocket: raised by `_hold_stream`,
+    where `_finish_response` sets a stream flag, and lowered by
+    `_let_stream_go` at the flag's two resets (`_close_slot`,
+    `_chunked_stream_ends`). A stream that would take the loop past
+    `config.stream_limit()` is answered 503 (`_streams_full`, SPEC C20)."""
     var metrics: ServerMetrics
     var last_idle_sweep: Int
     var date_cache_sec: Int64
@@ -890,6 +891,32 @@ def _keep_stream_close(mut st: LoopState, slot: Int) -> Bool:
 
 
 @always_inline
+def _streams_full(st: LoopState, slot: Int, fd_val: Int) -> Bool:
+    """Whether one more stream, in `slot`, would take a slot the loop keeps
+    for requests (SPEC C20). Over HTTP/2 a connection that holds a stream
+    keeps a slot of its own as long, so it counts with them: counted by the
+    stream alone, clients holding one each filled the loop at half the
+    limit, and the health check was reset."""
+    var more = 1
+    if is_h2_stream(fd_val) and st.tls.h2.held_by(slot) == 0:
+        more = 2
+    return st.streams_held + st.tls.h2.holding + more > st.config.stream_limit()
+
+
+def _hold_stream(mut st: LoopState, slot: Int, fd_val: Int):
+    """The response in `slot` is a stream from here: counted once."""
+    st.streams_held += 1
+    if is_h2_stream(fd_val):
+        st.tls.h2.hold(slot)
+
+
+def _let_stream_go(mut st: LoopState, slot: Int, fd_val: Int):
+    """It is not one any more."""
+    st.streams_held -= 1
+    if is_h2_stream(fd_val):
+        st.tls.h2.let_go(slot)
+
+
 def _chunked_stream_ends(mut st: LoopState, slot: Int):
     """A chunked stream's terminator is going out: the message is complete,
     and once it lands the connection does what its request asked -- the
@@ -903,7 +930,7 @@ def _chunked_stream_ends(mut st: LoopState, slot: Int):
     `slot_close_after_stream` held it for here.
     """
     if st.slot_sse[slot]:
-        st.streams_held -= 1
+        _let_stream_go(st, slot, st.slot_fds[slot])
     st.slot_sse[slot] = False
     st.slot_zstd[slot] = None
     st.offload.chunked[slot] = False
@@ -1178,7 +1205,7 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
         # One disconnect hook serves both stream kinds — the handler-side
         # cleanup (drop the subscription, forget the slot) is identical.
         handler.sse_slot_disconnected(slot)
-        st.streams_held -= 1
+        _let_stream_go(st, slot, fd_val)
         if over_h2:
             backend.try_delete_timer(_heartbeat_ident(fd_val))
     if over_h2:

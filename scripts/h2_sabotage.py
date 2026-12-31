@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
-"""Break each rule behind the HTTP/2 rows (SPEC A18, A43, A44, C7, C30) and
-insist the check that claims it fails.
+"""Break each rule behind the HTTP/2 rows (SPEC A18, A43, A44, C7, C20, C30)
+and insist the check that claims it fails.
 
 HTTP/2 hides its faults well: a server that forgets a window, a goodbye or a
 declared length answers every plain GET. So each rule here is broken on
@@ -201,6 +201,17 @@ RULES = [
          "    var want = PREFACE.as_bytes()\n    for k in",
          "    var want = PREFACE.as_bytes()\n    if n < 3:\n        return PREFACE_NO\n    for k in",
          **arm("tls", "the preface an octet at a time")),
+    # --- the streams' share (C20) ---
+    rule("a connection that holds a stream counts with it", STATE,
+         "    if is_h2_stream(fd_val) and st.tls.h2.held_by(slot) == 0:\n        more = 2\n"
+         "    return st.streams_held + st.tls.h2.holding + more",
+         "    return st.streams_held + more", **arm("ends", "streams leave room")),
+    rule("and is given back with its last", CONN,
+         "        if self.conns[i].held == 0:\n            self.holding -= 1",
+         "        pass", **arm("ends", "streams leave room")),
+    rule("a client refused its one stream is let go", RESPONSE,
+         "            st.tls.h2.goaway(st.tls.h2.conn_at[st.tls.h2.streams[slot].conn], 0)",
+         "            pass", **arm("ends", "streams leave room")),
     # --- floods (C7) ---
     rule("a reset is counted", CONN,
          "        if not self.conns[i].faults.spend():", "        if False:", **flood("rapid-reset")),

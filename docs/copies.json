@@ -62,7 +62,7 @@
    "page": "apps/site/home.md",
    "opens": "**A loop holds 1024 connections**, `--max-connections` to change it, and",
    "rows": {
-    "C20": "4ff0dc453152"
+    "C20": "4ba1d40bef73"
    },
    "defaults": [
     "max_connections"
@@ -489,7 +489,7 @@
    "page": "llms.txt",
    "opens": "`--max-connections N` (`M0_MAX_CONNECTIONS`, 1024) is the connections",
    "rows": {
-    "C20": "4ff0dc453152",
+    "C20": "4ba1d40bef73",
     "C21": "387b03245b13",
     "C23": "4a9bc88fe590",
     "C25": "084285510bdb"
