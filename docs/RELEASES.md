@@ -6,8 +6,8 @@ the latest minor cannot wait for the next one.
 
 ## The next train
 
-**1.21.0 leaves on Thursday 2026-12-31.** The train after it is 1.22.0 on
-Thursday 2027-01-14.
+**1.22.0 leaves on Thursday 2027-01-14.** The train after it is 1.23.0 on
+Thursday 2027-01-28.
 
 What a train carries so far:
 
