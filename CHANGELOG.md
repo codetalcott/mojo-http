@@ -59,6 +59,24 @@ default is listed under **Behaviour changes**
 
 ### Fixed
 
+- **An ASGI client that stops reading no longer stops every other stream**
+  (SPEC L45). The ASGI streams and WebSockets of a loop shared a limit of
+  128 KB in flight, counted until each client had taken its bytes. Two
+  clients that had stopped reading held all of it, and no other stream or
+  socket was sent a byte for as long as they stayed connected. Four that
+  read a megabyte a second were enough to hold a 300-byte stream past five
+  seconds. Each stream now waits for its own client. Every release since
+  0.12.0 has the defect; responses sent in one piece, and WSGI, never did.
+  An unread stream holds what was sent to it, about 0.2 MB. A loop with many
+  streams also serves them faster: 1.33x the rate on macOS and 1.48x on Linux
+  at 64 connections and 4 KB pieces. A small request beside sixteen of those
+  waits longer, 0.40 ms at the median from 0.24 on macOS, and beside sixteen
+  in 100-byte pieces a fifth as long
+  ([the note](docs/notes/a-client-that-stops-reading.md)).
+- **Two tasks sending to one WebSocket at once no longer overrun it.** Each
+  could be charged for the same room in the socket's window while other
+  streams were busy, and if its client was slow to read, the message past
+  the window ended the connection.
 - **New connections avoid a worker whose ASGI view is blocking**
   (SPEC E51). Under `--workers N` an `async def` view that blocks, on a
   synchronous query or HTTP call, stops every connection its worker holds,

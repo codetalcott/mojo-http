@@ -62,7 +62,9 @@ struct NullHandler[work: Int](ThreadHandler):
     def stream_pending(self) -> Bool:
         return False
 
-    def stream_begin(mut self, slot: Int, gen: Int, ack_fd: Int) -> Bool:
+    def stream_begin(
+        mut self, slot: Int, gen: Int, ack_fd: Int, mut pool: OffloadPool
+    ) -> Bool:
         return False
 
     def stream_pump(

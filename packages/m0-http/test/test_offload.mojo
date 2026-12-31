@@ -553,6 +553,33 @@ def test_chunk_channel_and_executor_ack_pair_are_separate_switches() raises:
     assert_true(pool.slot_channel_stream(3))
 
 
+def test_the_chunk_channel_counts_what_the_loop_has_not_read() raises:
+    """Every frame sent on the chunk channel is counted by the one door they
+    all go through, and one the channel refused is not: a count that only
+    grew would hold every stream back for good. The channel is filled for
+    real, by a loop that never reads it.
+
+    covers: L45
+    """
+    var pool = OffloadPool(8)
+    assert_equal(pool.chunk_bytes_queued(), 0, "no channel, and bytes in it")
+    pool.enable_stream_channel()
+    assert_equal(pool.chunk_bytes_queued(), 0)
+    var frame = List[UInt8](length=16384, fill=0x61)
+    assert_true(pool.send_stream_chunk(Span(frame)))
+    assert_equal(pool.chunk_bytes_queued(), 16384)
+    var sent = 1
+    while pool.send_stream_chunk(Span(frame)):
+        sent += 1
+        assert_true(sent < 4096, "the channel never filled")
+    assert_equal(
+        pool.chunk_bytes_queued(), sent * 16384,
+        "a frame the channel refused stayed in its count",
+    )
+    pool.chunk_bytes_read(16384)
+    assert_equal(pool.chunk_bytes_queued(), (sent - 1) * 16384)
+
+
 def test_a_slot_with_a_pool_ack_fd_is_a_channel_stream_until_cleared() raises:
     var pool = OffloadPool(8)
     pool.enable_stream_channel()

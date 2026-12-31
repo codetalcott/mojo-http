@@ -8589,6 +8589,10 @@ M0_PORT=$port python3 scripts/asgi_sized_stream_probe.py || fail 'a streamed bod
 # The client of a request not yet answered leaves, and an application
 # listening for it hears (L42); one that half-closes is still answered.
 M0_PORT=$port python3 scripts/asgi_gone_probe.py || fail 'a departed client went unheard, or a half-closed one unanswered'
+# Clients that have stopped reading, and clients that read slowly, hold up
+# no other (L45): two unread streams took every other stream's room.
+M0_PORT=$port python3 scripts/asgi_unread_probe.py || fail 'a client that does not read held up the others'
+! grep -Eq 'would not take|outbox refused' "$log" || fail 'a frame was lost while clients were not reading'
 kill -TERM $pid; wait_exit 'the head phase'
 # The switch puts the old answer back, which is also this phase's proof
 # that the probe above can fail.
@@ -8601,6 +8605,7 @@ echo "smoke-asgi OK"
 python3 scripts/emit.py --covers L40 --task smoke-asgi
 python3 scripts/emit.py --covers L41 --task smoke-asgi
 python3 scripts/emit.py --covers L42 --task smoke-asgi
+python3 scripts/emit.py --covers L45 --task smoke-asgi
 python3 scripts/emit.py --covers L39 --task smoke-asgi
 python3 scripts/emit.py --covers L43 --task smoke-asgi
 [ "${M0_INVERTED:-}" = "1" ] || python3 scripts/emit.py --covers L44 --task smoke-asgi

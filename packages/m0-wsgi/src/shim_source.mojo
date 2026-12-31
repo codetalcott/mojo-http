@@ -12,6 +12,7 @@ imports `SHIM_SOURCE` from here, compiles it once per interpreter and
 
 comptime SHIM_SOURCE = """
 import io
+from collections import deque
 
 _app = None
 
@@ -553,19 +554,33 @@ class ClientDisconnected(OSError):
 _ASGI_CREDIT_WINDOW = 64 * 1024
 _ASGI_CHUNK_SPLIT = 32 * 1024
 
-# Per-stream credit bounds ONE stream's pending bytes; this bounds every
-# stream's together. They are not the same limit: the chunk channel is a
-# single SOCK_DGRAM pair shared by every stream on this executor, so N
-# streams put N windows in flight against one finite buffer, and past it
-# `send_stream_chunk` cannot place the datagram -- a dropped chunk, which is
-# a short body under a clean terminator. Twelve concurrent WhiteNoise static
-# files under a real Django project were enough (docs/notes/the-soak-record.md,
-# 2026-08-26). Kept well under the 256 KB socket buffer because the kernel
-# charges per-datagram overhead on top of payload, and because the drain is
-# per loop pass: this caps how far ahead of the wire the executor may run,
-# not how much it may send.
-_ASGI_TOTAL_WINDOW = 128 * 1024
-_exec_global_credit = [_ASGI_TOTAL_WINDOW]
+# Per-stream credit bounds ONE stream's pending bytes, wherever they are.
+# This bounds what sits in the chunk channel: a single SOCK_DGRAM pair that
+# every stream on this loop shares, so N streams could put N windows into one
+# finite buffer. Past it the send waits with the thread, and every other
+# request on this loop waits with it (`_send_chunk_frame`); here the wait is
+# an await. Kept well under the 256 KB socket buffer because the kernel
+# charges per-datagram overhead on top of payload.
+#
+# It counts bytes the loop has not READ (`_port.queued()`), not bytes a
+# client has not taken. Counted that way, as it was, a client that stopped
+# reading kept its share for as long as it liked with nothing of its in the
+# channel, and two of them held all of it: no other stream or socket in the
+# process was sent a byte (SPEC L45). Four whole pieces and their headers.
+_ASGI_CHANNEL_WINDOW = 4 * _ASGI_CHUNK_SPLIT + 1024
+
+# What one turn of the asyncio loop may send, every stream and socket
+# together. A send that has room does not suspend its task, so an
+# application that yields a body with no await of its own sends all of it in
+# one step, and sixteen of them one after the other while a request that has
+# just arrived waits. The bytes in flight used to stop them, held as they
+# were until clients took them. Each send is charged for more than its
+# bytes, because a small one costs as much as a large one. A turn holds one
+# stream's whole window of 4 KB pieces: shorter, and a stream gives way
+# inside every window. The figures behind all three are
+# docs/notes/a-client-that-stops-reading.md.
+_ASGI_TURN = 3 * _ASGI_CHUNK_SPLIT
+_ASGI_SEND_COST = 1024
 
 # How long the shutdown drain lets in-flight tasks finish before it cancels
 # the WebSocket tasks still running. A socket is never cancelled for its
@@ -583,8 +598,14 @@ _HTTP_DRAIN_GRACE = 3.0
 # How long cancelled tasks get for their cancellation to land before one
 # that swallowed it is named and left behind.
 _CANCEL_GRACE = 0.5
-_exec_global_evt = None
-_exec_inflight = {}
+# Set at every drain ack: the loop has been through the channel.
+_exec_room_evt = None
+_room_timer = [False]
+_ROOM_RETRY = 0.001
+# This turn's sends so far, whether its end is scheduled, and who waits for
+# another, in the order they asked (`_next_turn`).
+_turn = [0, False]
+_turn_waiters = deque()
 
 # Tags on the submit channel beyond the plain 8-byte job datagram.
 _TAG_DISCONNECT = 1
@@ -793,7 +814,7 @@ def _ws_frame_bytes(n):
 
 
 async def _ws_spend(slot, owner, nbytes):
-    '''Wait for room in BOTH windows, then charge them -- `_emit` for a socket.
+    '''Charge a socket's window for a frame, once there is room for it.
 
     Until this existed `websocket.send` was not gated at all. An
     application that outran its client filled the loop's 64 KB per-slot
@@ -809,36 +830,97 @@ async def _ws_spend(slot, owner, nbytes):
     over-credits by the difference and the clamp in `_on_ack` absorbs it.
     (Such a message is refused by the outbox anyway -- `queue_frame` caps a
     single frame at `MAX_PENDING_BYTES` -- and now says so.)
-
-    `owner` is the socket's own task. `send` asks whether it has gone
-    before calling here; this asks again after every wait and once more
-    before charging, because an ack and the disconnect can wake it in the
-    same pass -- the credit is there and the socket is not, and a charge
-    then would sit in flight on the slot, which the next client holds by
-    now, until that client's own cleanup.
     '''
-    evt = _exec_credit_evts.get(slot)
-    if evt is None:
+    if slot not in _exec_credit_evts:
         # No window: a socket the loop is not acking (a `--realtime` hold
         # on a WSGI lane). Nothing to wait for and nothing to charge.
         return
     if nbytes > _ASGI_CREDIT_WINDOW:
         nbytes = _ASGI_CREDIT_WINDOW
-    while _exec_credits.get(slot, 0) < nbytes:
-        if _task_gone(owner):
-            raise ClientDisconnected()
-        evt.clear()
-        await evt.wait()
-    while _exec_global_credit[0] < nbytes:
-        if _task_gone(owner):
-            raise ClientDisconnected()
-        _exec_global_evt.clear()
-        await _exec_global_evt.wait()
-    if _task_gone(owner):
+    if not await _spend(slot, owner, nbytes):
         raise ClientDisconnected()
-    _exec_credits[slot] -= nbytes
-    _exec_global_credit[0] -= nbytes
-    _exec_inflight[slot] = _exec_inflight.get(slot, 0) + nbytes
+
+
+async def _spend(slot, owner, nbytes):
+    '''Wait for room in the slot's window, which its client makes by
+    reading, in the chunk channel, which the loop makes, and in this turn
+    of the asyncio loop, then charge the window. False, and nothing
+    charged, once the connection has gone.
+
+    `owner` is the connection's own task. All of it is asked again after
+    every wait, and before the slot is read. The room one wait was for may
+    be gone by the end of the next: two tasks sending to one socket waited
+    for the channel together, and each was charged for the same room. And
+    an ack and the disconnect can end a wait in the same pass: the slot is
+    the next connection's by then, and so is the window.
+
+    Who has waited for a turn has it: asked again it could be spent, by
+    streams that did not have to wait, and its place in the line lost. And
+    a connection alone on its loop gives way to nobody: its window is limit
+    enough, and to give way costs it the GIL, 30 us at a time.
+    '''
+    waited = False
+    while not _task_gone(owner):
+        if _exec_credits[slot] < nbytes:
+            evt = _exec_credit_evts[slot]
+            evt.clear()
+            await evt.wait()
+        elif _port.queued() + nbytes > _ASGI_CHANNEL_WINDOW:
+            await _channel_drained()
+        elif (
+            _turn[0] > _ASGI_TURN and not waited and len(_exec_slot_task) > 1
+        ):
+            await _next_turn(_exec_credits[slot])
+            waited = True
+        else:
+            _exec_credits[slot] -= nbytes
+            _turn[0] += nbytes + _ASGI_SEND_COST
+            return True
+    return False
+
+
+async def _next_turn(room):
+    # The rest of this turn is other tasks'. `room` is what this one could
+    # send before it waits for its client.
+    turn = _loop.create_future()
+    _turn_waiters.append((turn, room))
+    if not _turn[1]:
+        _turn[1] = True
+        _loop.call_soon(_turn_over)
+    await turn
+
+
+def _turn_over():
+    # The next turn goes to as many as could fill it, first come first. Woken
+    # all together, nearly all of 64 streams found it spent and waited again,
+    # which cost them a third of their rate.
+    _turn[0] = given = 0
+    while _turn_waiters and given < _ASGI_TURN:
+        turn, room = _turn_waiters.popleft()
+        if not turn.done():
+            turn.set_result(None)
+            given += room
+    _turn[1] = bool(_turn_waiters)
+    if _turn[1]:
+        _loop.call_soon(_turn_over)
+
+
+async def _channel_drained():
+    # Until the loop has been through the chunk channel. It says so with the
+    # acks for what it then sent, and usually one is on its way. When all it
+    # took was for clients that are not reading there is none, so the wait
+    # is also ended by a timer, one for every waiter: the loop reads the
+    # whole channel in its next pass, so that is once, not a poll.
+    _exec_room_evt.clear()
+    if not _room_timer[0]:
+        _room_timer[0] = True
+        _loop.call_later(_ROOM_RETRY, _room_retry)
+    await _exec_room_evt.wait()
+
+
+def _room_retry():
+    _room_timer[0] = False
+    _exec_room_evt.set()
 
 
 def _task_gone(owner):
@@ -928,15 +1010,6 @@ def _exec_on_disconnect(slot, code=0):
         return
     if owner is not None:
         owner._m0_disconnected = True
-    # The bytes this slot still had in flight are the OLD connection's:
-    # its acks are not coming, and its own cleanup may be skipped below
-    # if a new task has taken the slot by then. Refund here, where the
-    # slot is still unambiguously the old task's.
-    stranded = _exec_inflight.pop(slot, 0)
-    if stranded:
-        _exec_global_credit[0] += stranded
-        if _exec_global_evt is not None:
-            _exec_global_evt.set()
     fut = _exec_disconnects.get(slot)
     if fut is not None and not fut.done():
         fut.set_result(True)
@@ -1004,14 +1077,6 @@ def _exec_on_ws_message(slot, opcode, payload):
 
 
 def _exec_cleanup_slot(slot):
-    # Whatever this slot still had in flight is returned to the global
-    # window: its acks are no longer coming, and a budget that only ever
-    # shrinks stalls every stream after it.
-    stranded = _exec_inflight.pop(slot, 0)
-    if stranded:
-        _exec_global_credit[0] += stranded
-        if _exec_global_evt is not None:
-            _exec_global_evt.set()
     _exec_credits.pop(slot, None)
     _exec_credit_evts.pop(slot, None)
     _exec_disconnects.pop(slot, None)
@@ -1027,7 +1092,7 @@ def asgi_executor_init(fd, ack_fd):
     # adding a WebSocket's close code as a u16 LE (SPEC L28); tagged WS
     # messages, bus frames and job batches are longer. Ack datagrams:
     # (slot: i32, bytes: i32) LE -- drained bytes to re-credit.
-    global _exec_queue, _exec_global_evt
+    global _exec_queue, _exec_room_evt
     import asyncio, os
 
     _exec_queue = None  # every event goes straight to _port (see _exec_put)
@@ -1036,7 +1101,7 @@ def asgi_executor_init(fd, ack_fd):
     _marks[0] = bool(_port.marks())
     # Created here rather than at import: an asyncio.Event binds to the
     # running loop, and this is the first point where that loop exists.
-    _exec_global_evt = asyncio.Event()
+    _exec_room_evt = asyncio.Event()
 
     def _on_submit():
         while True:
@@ -1095,6 +1160,10 @@ def asgi_executor_init(fd, ack_fd):
     _exec_submit_reader[0] = _on_submit
 
     def _on_ack():
+        # Read once a turn at most, so this is a new one. Unsaid, a stream
+        # that waits for its client at every window was made to give up a
+        # turn it had only just been given.
+        _turn[0] = 0
         while True:
             try:
                 data = os.read(ack_fd, 8)
@@ -1113,13 +1182,10 @@ def asgi_executor_init(fd, ack_fd):
                 # slot the instant it closes a connection -- so an ack for
                 # the stream that just ended can land after the next stream
                 # on that slot has seeded its window whole. Added, that
-                # lets the new stream put more than one window of bytes
-                # into the ONE shared chunk channel, which is the
-                # over-commit `_ASGI_TOTAL_WINDOW` exists to prevent and
-                # whose symptom is a dropped datagram: a short body under a
-                # clean terminator. `credit + in flight == the window` is
-                # the invariant a live stream keeps; min() is what makes a
-                # stale ack unable to break it.
+                # lets the new stream have more than one window of bytes
+                # out, and the loop's outbox for it holds one: the frame
+                # past it is refused and the connection ended. min() is what
+                # makes a stale ack unable to do that.
                 credited = _exec_credits[slot] + n
                 if credited > _ASGI_CREDIT_WINDOW:
                     credited = _ASGI_CREDIT_WINDOW
@@ -1127,18 +1193,7 @@ def asgi_executor_init(fd, ack_fd):
                 evt = _exec_credit_evts.get(slot)
                 if evt is not None:
                     evt.set()
-            # The global window is refunded whatever the slot's own state:
-            # bytes that left the channel are bytes the channel has room for
-            # again, and a slot torn down between spend and ack must not
-            # strand its share (that would ratchet the budget to zero and
-            # stall every later stream).
-            spent = _exec_inflight.get(slot, 0)
-            refund = n if n < spent else spent
-            if refund:
-                _exec_inflight[slot] = spent - refund
-                _exec_global_credit[0] += refund
-                if _exec_global_evt is not None:
-                    _exec_global_evt.set()
+            _exec_room_evt.set()
 
     _loop.add_reader(fd, _on_submit)
     if ack_fd >= 0:
@@ -1606,51 +1661,24 @@ class _Cycle:
 
     async def _emit(self, data):
         # Split under the bus frame cap, and never outrun the loop: each
-        # piece waits for the drain acks to leave room in BOTH windows --
-        # this stream's, and every stream's together. The global one is what
-        # keeps N concurrent streams from over-committing the one chunk
-        # channel they share; see _ASGI_TOTAL_WINDOW. Waiting here is an
-        # await, so the loop's GIL and this executor's other tasks both keep
-        # running -- which is why the wait belongs here and not in the Mojo
-        # send.
+        # piece waits for its room (`_spend`). Waiting there is an await, so
+        # the loop's GIL and this executor's other tasks both keep running
+        # -- which is why the wait belongs here and not in the Mojo send.
         #
         # A stream whose client has gone drops what it is given, and asks
         # BEFORE touching the slot's state: the loop may already have given
         # the slot to the next response, and a send kept by the application
-        # (a hub pushing to held streams) wrote into that response.
+        # (a hub pushing to held streams) wrote into that response. Its task
+        # can still be running (a finally awaiting its cleanup), which
+        # `send`'s check lets through, and once the slot's next request is
+        # answered, that request's task has cleaned the slot: read then, it
+        # raised KeyError into whoever sent. `poe test-shim` holds this.
         slot = self.slot
-        owner = self.task
         view = memoryview(data)
         for start in range(0, len(view), _ASGI_CHUNK_SPLIT):
             piece = bytes(view[start : start + _ASGI_CHUNK_SPLIT])
-            # Asked before the slot is read, not only after the wait: a gone
-            # stream's task can still be running (a finally awaiting its
-            # cleanup), which `send`'s check lets through, and once the
-            # slot's next request is answered its task, the owner by then,
-            # has cleaned the slot. Unasked, the read below raised KeyError
-            # into whoever sent. `poe test-shim` holds this line.
-            if _task_gone(owner):
+            if not await _spend(slot, self.task, len(piece)):
                 return await _dropped()
-            evt = _exec_credit_evts[slot]
-            while _exec_credits.get(slot, 0) < len(piece):
-                if _task_gone(owner):
-                    return await _dropped()
-                evt.clear()
-                await evt.wait()
-            while _exec_global_credit[0] < len(piece):
-                if _task_gone(owner):
-                    return await _dropped()
-                _exec_global_evt.clear()
-                await _exec_global_evt.wait()
-            if _task_gone(owner):
-                # Woken by an ack and a disconnect in the same pass: the
-                # credit is there, but this stream is not -- charged, the
-                # bytes would sit in flight on the slot, which the next
-                # response holds by now, until its own cleanup.
-                return await _dropped()
-            _exec_credits[slot] -= len(piece)
-            _exec_global_credit[0] -= len(piece)
-            _exec_inflight[slot] = _exec_inflight.get(slot, 0) + len(piece)
             _exec_put(('stream_chunk', slot, piece))
 
     async def send(self, message):
@@ -1816,8 +1844,7 @@ class _Cycle:
         # words. The loop writes such a stream under its length and used
         # to trim the excess there, where the producer's credit was never
         # returned: a FileResponse over a file that grew after it was
-        # measured waited for ever once a window's worth had been trimmed,
-        # and held its share of every stream's window while it did.
+        # measured waited for ever once a window's worth had been trimmed.
         if self.left < 0:
             return
         if n > self.left:

@@ -44,11 +44,12 @@ from m0_server.c.socket import (
     SOL_SOCKET, SocketOption, close, recv, send, setsockopt,
 )
 from m0_server.c.socketpair import socketpair_dgram
+from m0_server.broadcast import encode_bus_frame
 from m0_server.connection import ConnectionState
 from m0_server.loop.accept import _admit_connection
 from m0_server.loop.request import _on_read
 from m0_server.loop.response import _on_write
-from m0_server.loop.streams import _read_websocket
+from m0_server.loop.streams import _deliver_bus_frames, _read_websocket
 from m0_server.websocket import (
     WS_OP_CLOSE, WS_OP_PING, WS_OP_TEXT, close_frame, encode_ws_frame_masked,
 )
@@ -2879,6 +2880,81 @@ def test_a_frame_queued_for_a_peer_that_has_gone_closes_its_slot_in_that_pass() 
         assert_false(backend.write, "the slot waits to write to a client that has gone")
         assert_false(backend.read)
         assert_equal(st.active_count, 0)
+
+
+struct ChunkOutbox(HTTPService):
+    """A channel's streams as the loop's handler holds them: an outbox per
+    slot, a frame's url naming the slot."""
+
+    var out: List[List[UInt8]]
+
+    def __init__(out self):
+        self.out = List[List[UInt8]]()
+        for _ in range(SLOTS):
+            self.out.append(List[UInt8]())
+
+    def func(mut self, req: HTTPRequest) raises -> HTTPResponse:
+        return OK("unused", "text/plain")
+
+    def sse_is_streaming(self, slot: Int) -> Bool:
+        return True
+
+    def sse_peer_frame(mut self, url: String, event_id: Int, frame: List[UInt8]):
+        for slot in range(SLOTS):
+            if url == String(slot):
+                self.out[slot].extend(Span(frame))
+
+    def sse_drain_slot(mut self, slot: Int) -> List[UInt8]:
+        var bytes = self.out[slot].copy()
+        self.out[slot] = List[UInt8]()
+        return bytes^
+
+
+def test_a_frame_leaves_the_chunk_channels_count_when_the_loop_reads_it() raises:
+    """Who waits for room in the chunk channel waits for the loop, never
+    for a client. A stream whose client has stopped reading is sent two
+    frames: the first is parked on its socket, the second waits behind it
+    in the outbox, and neither is in the channel's count once the loop has
+    read it, though no client took a byte and no ack went. Nor is a frame
+    for a stream that has gone. Counted until the ack, two such clients held
+    the channel's room for as long as they stayed connected.
+
+    covers: L45
+    """
+    var pool = OffloadPool(8)
+    pool.enable_stream_channel()
+    var acks = make_stream_ack_pair()
+    var app = ChunkOutbox()
+    var backend = FakeBackend()
+    var st = LoopState(Fd(-1), _config(), String(""), True, offload_addr=pool.addr())
+    var pair = _stream_pair()
+    var slot = _stream_slot(st, pair[0], False)
+    pool.set_slot_ack_fd(slot, acks[1])
+    _ = _fill_send_buffer(pair[0])
+    st.offload.streaming_hint = 1
+    var payload = List[UInt8](length=1000, fill=0x61)
+    for url in [String(slot), String(slot), String("gone")]:
+        var frame = encode_bus_frame(url, 1, Span(payload))
+        assert_true(pool.send_stream_chunk(Span(frame)))
+        assert_equal(pool.chunk_bytes_queued(), len(frame))
+        _deliver_bus_frames(app, st, pool.stream_chunk_read)
+        assert_equal(
+            pool.chunk_bytes_queued(), 0,
+            "a frame the loop has read is still in the channel's count",
+        )
+        _drain_outboxes(app, backend, st)
+        assert_equal(
+            st.provision_pool.provisions[slot].state.kind, ConnectionState.RESPONDING,
+            "the frame landed, so nothing here was waiting for a client",
+        )
+    assert_equal(len(app.out[slot]), 1000, "the second frame is not waiting in the outbox")
+    var got = List[UInt8]()
+    assert_false(_read_available(acks[0], got))
+    assert_equal(len(got), 0, "the producer was told a client took what it did not")
+    for fd in [pair[0], pair[1], acks[0], acks[1]]:
+        close(Fd(c_int(fd)))
+    # The loop holds the pool by its address, which keeps nothing alive.
+    _ = pool
 
 
 def test_the_farewell_writes_only_into_a_stream_that_takes_one() raises:

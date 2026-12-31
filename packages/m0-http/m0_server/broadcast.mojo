@@ -318,10 +318,14 @@ struct BusReader(Movable):
     longer than `BUS_DATAGRAM_MAX` (cut by the kernel, or longer than any
     publisher sends), or malformed. The event loop reports it on
     `/__metrics` as `http_bus_frames_refused_total`."""
+    var taken: Int
+    """The bytes the last drain took off its channel, refused datagrams
+    included."""
 
     def __init__(out self):
         self.buf = List[UInt8]()
         self.refused = 0
+        self.taken = 0
 
     def drain(mut self, read_fd: Int) -> List[BusFrame]:
         """Read every waiting datagram off a bus channel; decode what parses.
@@ -337,6 +341,7 @@ struct BusReader(Movable):
         """
         if len(self.buf) == 0:
             self.buf.resize(BUS_DATAGRAM_MAX + 1, 0)
+        self.taken = 0
         var frames = List[BusFrame]()
         var fd = Fd(c_int(read_fd))
         while True:
@@ -347,6 +352,7 @@ struct BusReader(Movable):
                 break  # EAGAIN: drained (or the channel died; either way, done)
             if n == 0:
                 break
+            self.taken += Int(n)
             if Int(n) > BUS_DATAGRAM_MAX:
                 self.refused += 1
                 continue
