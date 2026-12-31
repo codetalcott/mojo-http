@@ -647,7 +647,7 @@
       "category": "C. Connection management and denial of service",
       "capability": "HTTP/2's floods end in a closed connection: each may send 1,000 frames at once, and 100 a second after, that reset a stream or carry nothing, whichever side does the resetting (CVE-2023-44487, CVE-2025-8671); past that, and at a header block over 64 KB (CVE-2024-27316), it is sent `ENHANCE_YOUR_CALM` and closed. A reset request still running on a thread counts against the connection's 128 until it is back",
       "status": "verified",
-      "evidence": "`Smoke test HTTP/2's floods` (every PR) \u2014 thirteen floods, three seconds each from a client that connects again whenever it is closed on, two of them never reading what they are owed: each connection closed within seven seconds, the server's memory up by no more than 32 MB, and a second client answered every 10 ms throughout, within 250 ms"
+      "evidence": "`Smoke test HTTP/2's floods` (every PR) \u2014 thirteen floods, three seconds each from a client that connects again whenever it is closed on, two of them never reading what they are owed: each connection closed within seven seconds, the server's memory up by no more than 32 MB, and a second client answered every 10 ms throughout, within 250 ms; and a header block of 80 KB with nothing behind it, refused there"
     },
     {
       "id": "C8",

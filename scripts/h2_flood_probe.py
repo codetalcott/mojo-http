@@ -24,6 +24,11 @@ answers the server owes have nowhere to go.
   hpack-bomb         one octet a field, each naming a 4,000-octet one
   ping, settings     frames that must be answered
   priority, *-empty  frames that carry nothing
+
+And one that is no flood, `long-block`: a header block of five full frames,
+80 KB, with no more behind it. The server must end the connection there. A
+flood cannot show it, being closed on for its thousand frames as well, 16 MB
+on.
 """
 
 import os
@@ -215,6 +220,24 @@ def attack(make, reads):
     return closed, time.perf_counter() - begun, code
 
 
+def long_block():
+    """A block is refused for its size, before it is whole and with nothing
+    to follow it."""
+    s = socket.create_connection((HOST, PORT), 5)
+    s.settimeout(3)
+    s.sendall(b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n" + frame(SETTINGS, 0, 0)
+              + frame(HEADERS, 0, 1, b"b" * 16384) + frame(CONT, 0, 1, b"b" * 16384) * 4)
+    heard = b""
+    try:
+        while got := s.recv(65536):
+            heard += got
+    except socket.timeout:
+        fail("long-block: 80 KB of one header block, and the server waits for more")
+    if heard[-17:-8] != frame(GOAWAY, 0, 0, b"12345678")[:9] or heard[-4:] != b"\0\0\0\x0b":
+        fail("long-block: closed without ENHANCE_YOUR_CALM: %r" % heard[-17:])
+    print("h2_flood_probe: long-block         refused at 80 KB (11)", flush=True)
+
+
 def flood(name, pid):
     make, reads = FLOODS[name]
     before = most = footprint_kb(pid)
@@ -248,7 +271,7 @@ def flood(name, pid):
 
 
 def main():
-    unknown = [n for n in WANT if n not in FLOODS]
+    unknown = [n for n in WANT if n not in FLOODS and n != "long-block"]
     if unknown:
         fail("no flood is named %s" % ", ".join(unknown))
     here = os.path.dirname(os.path.abspath(__file__))
@@ -258,13 +281,16 @@ def main():
     log = os.path.join(os.environ.get("SMOKE_DIR", "."), "h2-flood.log")
     with server(argv, (HOST, PORT), log=log) as proc:
         worst = 0
-        for name in WANT or FLOODS:
+        for name in WANT or [*FLOODS, "long-block"]:
             phase(name)
-            worst = max(worst, flood(name, proc.pid))
+            if name == "long-block":
+                long_block()
+            else:
+                worst = max(worst, flood(name, proc.pid))
     if proc.returncode != 0:
         fail("the server exited %s" % proc.returncode)
     print("worst_ms %.1f" % worst)
-    print("h2_flood_probe: OK, %d floods" % len(WANT or FLOODS))
+    print("h2_flood_probe: OK, %s" % (", ".join(WANT) or "%d floods and a long block" % len(FLOODS)))
 
 
 main()

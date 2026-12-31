@@ -208,7 +208,7 @@ RULES = [
          "        if not self.conns[i].idles.spend():", "        if False:", **flood("ping")),
     rule("a header block has an end", LOOP,
          "    if len(st.tls.h2.conns[i].block) + len(payload) > BLOCK_LIMIT:", "    if False:",
-         **flood("continuation")),
+         **flood("long-block")),
 ]
 
 
