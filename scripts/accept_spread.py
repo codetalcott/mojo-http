@@ -617,28 +617,42 @@ def queued(args, logs, mode, extra):
         if os.getpgid(victim) != p.pid:
             raise SystemExit("%s: pid %d is not in the server's group"
                              % (name, victim))
-        phase("%s: stop worker 1, parked, and send a burst of %d" % (name, args.n))
-        os.kill(victim, signal.SIGSTOP)
-        conns = [dial(port) for _ in range(args.n)]
-        send_asks(conns)
-        answers = [None] * len(conns)
+        for _ in range(3):
+            phase("%s: stop worker 1, parked, and send a burst of %d"
+                  % (name, args.n))
+            os.kill(victim, signal.SIGSTOP)
+            conns = [dial(port) for _ in range(args.n)]
+            send_asks(conns)
+            answers = [None] * len(conns)
 
-        def ask(i):
-            conns[i].settimeout(args.queued_wait)
-            try:
-                answers[i] = pid_over(conns[i], send=False)
-            except socket.timeout:
-                answers[i] = "queued"
-            except (OSError, SystemExit):
-                answers[i] = "closed"
+            def ask(i):
+                conns[i].settimeout(args.queued_wait)
+                try:
+                    answers[i] = pid_over(conns[i], send=False)
+                except socket.timeout:
+                    answers[i] = "queued"
+                except (OSError, SystemExit):
+                    answers[i] = "closed"
 
-        askers = [threading.Thread(target=ask, args=(i,)) for i in range(len(conns))]
-        for t in askers:
-            t.start()
-        for t in askers:
-            t.join()
-        waiting = [i for i, a in enumerate(answers) if a == "queued"]
-        kept = sum(1 for a in answers if a == str(worker0))
+            askers = [threading.Thread(target=ask, args=(i,))
+                      for i in range(len(conns))]
+            for t in askers:
+                t.start()
+            for t in askers:
+                t.join()
+            waiting = [i for i, a in enumerate(answers) if a == "queued"]
+            kept = sum(1 for a in answers if a == str(worker0))
+            if kept != len(conns):
+                break
+            # The stop landed inside one of worker 1's passes, not in its
+            # wait, and a worker inside a pass is rightly handed nothing: 2
+            # servers of 105 on a loaded machine (Linux, 2026-12-30, read
+            # off the shared page). Let the pass end and stop it again. A
+            # parked worker that is handed nothing fails all three.
+            for c in conns:
+                c.close()
+            os.kill(victim, signal.SIGCONT)
+            time.sleep(0.2)
         if not waiting or kept + len(waiting) != len(conns):
             failed.append((name, "the burst of %d did not split between worker 0 "
                            "and the stopped worker 1: %d answered by worker 0, "
