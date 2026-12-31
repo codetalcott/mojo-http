@@ -376,9 +376,10 @@ def _accept_batch[T: HTTPService, B: EventLoopBackend](
 
 def _place_connection[T: HTTPService, B: EventLoopBackend](
     mut handler: T, mut backend: B, mut st: LoopState, fd: Int,
-    var host: String, port: Int,
+    var host: String, port: Int, taken_back: Bool = False,
 ):
-    """Admit a connection here, or pass it to a lighter sibling.
+    """Admit a connection here, or pass it to a lighter sibling. One
+    `taken_back` from a stuck sibling is not sent to a stuck one again.
 
     Accept sharing: a sibling with fewer connections takes it. `pick`
     answers this worker when no sibling is lighter (or all are busy or
@@ -387,7 +388,9 @@ def _place_connection[T: HTTPService, B: EventLoopBackend](
     reads its state again, review B25).
     """
     if st.accept_share.active():
-        var target = st.accept_share.pick(st.active_count, perf_counter_ns())
+        var target = st.accept_share.pick(
+            st.active_count, perf_counter_ns(), taken_back
+        )
         if (
             target != st.accept_share.worker
             and st.accept_share.send(target, fd, host, port)
@@ -410,7 +413,8 @@ def _recall_handoffs[T: HTTPService, B: EventLoopBackend](
     One at a time, asking again after each: placed here, a connection is
     served before the next is taken, and the sibling may be back by then.
     `pick` skips the stuck sibling, which has been busy for longer than
-    `ACCEPT_SHARE_BUSY_NS`.
+    `ACCEPT_SHARE_BUSY_NS`, and does so even where it would take a busy one,
+    every worker's application holding its loop.
     """
     while True:
         var host = String("")
@@ -420,4 +424,6 @@ def _recall_handoffs[T: HTTPService, B: EventLoopBackend](
             return
         if fd < 0:
             continue
-        _place_connection(handler, backend, st, fd, host^, port)
+        _place_connection(
+            handler, backend, st, fd, host^, port, taken_back=True
+        )

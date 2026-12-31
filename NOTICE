@@ -2224,6 +2224,12 @@ lightbug_http, as the package m0_server
         sibling's channel by its sender and placed again
         (`AcceptShare.recall`, `_recall_handoffs`); the loop's wait ends
         when a watch is due, and the shutdown line reports the count.
+      - accept_share.mojo, offload.mojo, loop/offload.mojo,
+        loop/request.mojo (2026-12-30): a worker whose lone ASGI
+        application holds its asyncio loop is passed over (`held`), from a
+        second cache line per worker on the shared page (the stride is 16
+        slots) and, inverted, from a pass that stays open until the
+        application has had its turn (`turn_handed`, `turn_over`).
 
     For the modification history carried into this repository:
         git log --no-merges -- packages/m0-http/lightbug_http \

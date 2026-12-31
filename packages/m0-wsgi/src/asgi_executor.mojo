@@ -37,11 +37,11 @@ from std.python import Python, PythonObject
 from std.python.bindings import PythonModuleBuilder
 from std.sys import stderr
 from std.format import Writable, Writer
-from std.time import sleep
+from std.time import perf_counter_ns, sleep
 
 from std.collections import Optional
 
-from m0_server.accept_share import AcceptShare
+from m0_server.accept_share import AcceptShare, app_begin, app_round
 from m0_server.broadcast import encode_bus_frame
 from m0_server.c.fcntl import set_nonblocking
 from m0_server.c.fd import Fd
@@ -388,6 +388,10 @@ def _ensure_port_type() raises -> PythonObject:
         _ = builder.add_type[ExecutorPort]("ExecutorPort").def_method[
             ExecutorPort.dispatch
         ]("dispatch").def_method[ExecutorPort.flush]("flush").def_method[
+            ExecutorPort.flush_round
+        ]("flush_round").def_method[ExecutorPort.flush_behind](
+            "flush_behind"
+        ).def_method[ExecutorPort.marks]("marks").def_method[
             ExecutorPort.drain_step
         ]("drain_step").def_method[ExecutorPort.drain_finish]("drain_finish").def_method[
             ExecutorPort.pass_
@@ -477,6 +481,10 @@ struct ExecutorState(Movable):
     call, and the outer copy-back would erase what it wrote."""
     var nested_named: Bool
     """Whether a refused nested pass has been named in the log (once)."""
+    var app_marked: Bool
+    """Accept sharing's stamp is on the shared page: requests were handed to
+    the application and the asyncio loop has not come round behind their
+    first step (`dispatch_job`, `ExecutorPort.flush_round`)."""
 
     def __init__(out self, lane: Int, capacity: Int, jobs: Int):
         """`capacity` slots, and `jobs` job entries: the pool's
@@ -499,6 +507,7 @@ struct ExecutorState(Movable):
         self.drain_start = 0
         self.in_pass = False
         self.nested_named = False
+        self.app_marked = False
 
 
 struct ExecutorPort(Movable, Writable):
@@ -561,10 +570,20 @@ struct ExecutorPort(Movable, Writable):
     @staticmethod
     def pass_(py_self: PythonObject) raises -> PythonObject:
         """`_port.pass_()`: one non-blocking pass of the event loop, on this
-        thread. Inverted mode only. True once the shutdown pipe has fired
-        and the drain has run."""
+        thread. Inverted mode only. 1 once the shutdown pipe has fired and
+        the drain has begun, 2 when requests it handed over still owe their
+        first step (`_turn_owed`), else 0."""
         var port = py_self.downcast_value_ptr[ExecutorPort]()
-        return PythonObject(port[]._pass())
+        if port[]._pass():
+            return PythonObject(1)
+        return PythonObject(2 if port[]._turn_owed() else 0)
+
+    def _turn_owed(self) -> Bool:
+        """Accept sharing waits to see the asyncio loop come round behind
+        requests this loop handed over. Inverted mode only."""
+        return Pointer[LoopState, MutUntrackedOrigin](
+            unsafe_from_address=self.loop_addr
+        )[].accept_share.turn_owed
 
     def _pass(mut self) raises -> Bool:
         return self._pass_with[PlatformBackend]()
@@ -816,10 +835,64 @@ struct ExecutorPort(Movable, Writable):
     def flush(py_self: PythonObject) raises -> PythonObject:
         """`_port.flush()`: poke the loop for every completion parked since
         the last flush -- once per loop iteration, scheduled by the shim.
-        True once the drain has begun (inverted mode only): the shim starts
-        its half of the drain on it."""
+        Inverted mode only: 1 once the drain has begun, and the shim starts
+        its half of the drain on it; 2 when the pass inside handed over
+        requests whose first step is still owed, and the shim then queues a
+        flush behind them. 0 otherwise."""
         var port = py_self.downcast_value_ptr[ExecutorPort]()
+        if port[].inverted != 0:
+            # Queued behind every request handed over before it, or the shim
+            # calls `flush_behind`.
+            Pointer[LoopState, MutUntrackedOrigin](
+                unsafe_from_address=port[].loop_addr
+            )[].accept_share.turn_over()
+        return port[]._flush_code()
+
+    @staticmethod
+    def flush_behind(py_self: PythonObject) raises -> PythonObject:
+        """`_port.flush_behind()`: `flush`, when a pass handed requests over
+        after this flush was queued. They have not run, so the turn stays
+        owed."""
+        var port = py_self.downcast_value_ptr[ExecutorPort]()
+        return port[]._flush_code()
+
+    def _flush_code(mut self) raises -> PythonObject:
+        if self._flush():
+            return PythonObject(1)
+        return PythonObject(2 if self.inverted != 0 and self._turn_owed() else 0)
+
+    @staticmethod
+    def marks(py_self: PythonObject) raises -> PythonObject:
+        """`_port.marks()`: whether this executor stamps accept sharing's
+        page, so the shim counts the first steps it hands its loop. False
+        with one worker, and the shim then does nothing for it."""
+        var port = py_self.downcast_value_ptr[ExecutorPort]()
+        return PythonObject(
+            Pointer[OffloadPool, MutUntrackedOrigin](
+                unsafe_from_address=port[].pool_addr
+            )[].app_line != 0
+        )
+
+    @staticmethod
+    def flush_round(py_self: PythonObject, owed: PythonObject) raises -> PythonObject:
+        """`_port.flush_round(owed)`: `flush`, for a turn of the asyncio
+        loop that came round behind first steps it was handed. The stamp is
+        cleared, or moved to now when `owed` is 1: more were handed over
+        behind this turn and have not run."""
+        var port = py_self.downcast_value_ptr[ExecutorPort]()
+        port[]._round(Int(py=owed) != 0)
         return PythonObject(port[]._flush())
+
+    def _round(mut self, owed: Bool):
+        ref pool = Pointer[OffloadPool, MutUntrackedOrigin](
+            unsafe_from_address=self.pool_addr
+        )[]
+        if pool.app_line == 0:
+            return
+        app_round(pool.app_line, perf_counter_ns(), owed)
+        Pointer[ExecutorState, MutUntrackedOrigin](
+            unsafe_from_address=self.state_addr
+        )[].app_marked = owed
 
     def _flush(mut self) -> Bool:
         ref pool = Pointer[OffloadPool, MutUntrackedOrigin](
@@ -1202,6 +1275,24 @@ def _held_101(pending: List[Optional[HTTPResponse]], e: Int) -> Bool:
     return e >= 0 and Bool(pending[e])
 
 
+def _stamp_handed(pool: OffloadPool, marked: Bool) -> Bool:
+    """Accept sharing's stamp, as the application is about to be handed a
+    request: True when this call wrote it, which is once for all the
+    requests handed over before the asyncio loop next comes round
+    (`marked`, the executor state's `app_marked`, which the caller sets).
+
+    Until the loop comes round behind that first step a sibling reads this
+    worker as inside it. A view that blocks there holds every connection
+    the worker has, and after 2 ms a hand-off passes the worker over
+    (`AcceptShare.held`). Written BEFORE the spawn, which an eager task
+    factory runs the step inside. Nothing with one worker (`app_line` 0).
+    """
+    if pool.app_line == 0 or marked:
+        return False
+    app_begin(pool.app_line, perf_counter_ns())
+    return True
+
+
 def dispatch_job(
     pool_addr: Int, handler_addr: Int, state_addr: Int, lane: Int, slot: Int,
 ) raises -> Bool:
@@ -1270,21 +1361,31 @@ def dispatch_job(
             _queue_completion(pool, st.pending_done, slot)
             return False
         st.pending_101[e] = probe^
+        var stamped = _stamp_handed(pool, st.app_marked)
+        st.app_marked = st.app_marked or stamped
         try:
             handler.apps[0]._bridge.spawn_asgi_ws(slot, request)
         except:
+            if stamped:
+                st.app_marked = False
+                app_round(pool.app_line, 0, False)
             st.pending_101[e] = None
             var response = InternalError()
             handler.after_response(st.methods[e], st.paths[e], response)
             pool.put_response(slot, response^, True)
             _queue_completion(pool, st.pending_done, slot)
         return False
+    var stamped = _stamp_handed(pool, st.app_marked)
+    st.app_marked = st.app_marked or stamped
     try:
         handler.apps[0]._bridge.spawn_asgi(slot, request)
     except:
         # The spawn itself failed (environ build, task creation):
         # same policy as a raising handler — 500 and a closed
         # connection, because what it left behind is unknown.
+        if stamped:
+            st.app_marked = False
+            app_round(pool.app_line, 0, False)
         var response = InternalError()
         handler.after_response(st.methods[e], st.paths[e], response)
         pool.put_response(slot, response^, True)

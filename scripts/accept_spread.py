@@ -90,8 +90,20 @@ measured nothing.
 
     python3 scripts/accept_spread.py --self-call --modes fork,spawn
 
-`--tls CERT KEY` serves every measurement but `--unstarted-gap` and
-`--self-call` over TLS,
+`--held` measures the fifth: that a worker whose ASGI application holds its
+asyncio loop is passed over (SPEC E51). One keep-alive connection asks an
+`async def` view that sleeps synchronously (`/block`), again and again, and
+beside it eight connections are opened and each asked `/pid`: none may be
+answered by the blocked worker, in the default shape and under
+`M0_INVERTED=1`. Once the blocker has gone, a burst must spread within
+`--ratio` again. Then the same with `M0_ACCEPT_HELD=0`, where the counts
+alone must send at least one of the eight to the blocked worker, or the
+arm did not measure the rule.
+
+    python3 scripts/accept_spread.py --held
+
+`--tls CERT KEY` serves every measurement but `--unstarted-gap`,
+`--self-call` and `--held` over TLS,
 the pair given to the server as `M0_TLS_CERT` and `M0_TLS_KEY`. A
 connection is handed over before a byte of it is read, so what changes
 hands is a connection whose handshake has not begun: a worker that will
@@ -201,7 +213,7 @@ def wait_started(p, log_path, workers, timeout=60):
 
 
 def start(bin_path, app_dir, port, workers, extra, log, app_bin=None,
-          env_extra=None, target=None):
+          env_extra=None, target=None, spec="bareapp.wsgi"):
     """Start the server and return it once it listens (`target`, a URL,
     once that answers). The caller waits for the workers it needs."""
     env = dict(os.environ, **TLS_ENV, **(env_extra or {}))
@@ -209,7 +221,7 @@ def start(bin_path, app_dir, port, workers, extra, log, app_bin=None,
         cmd = [app_bin]
         env.update(M0_PORT=str(port), M0_WORKERS=str(workers))
     else:
-        cmd = [bin_path, "bareapp.wsgi", "--app-dir", app_dir, "--port", str(port),
+        cmd = [bin_path, spec, "--app-dir", app_dir, "--port", str(port),
                "--workers", str(workers)] + extra
     p = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
                          start_new_session=True, env=env)
@@ -392,6 +404,90 @@ def self_call(args, logs, mode, extra, port):
     return failed
 
 
+def ask_over(conn, path):
+    conn.request("GET", path)
+    return conn.getresponse().read().decode()
+
+
+def held_beside(args, logs, shape, env, port):
+    """Eight connections opened beside one that keeps blocking its worker:
+    how many each of the two groups got, and the burst after it."""
+    log_path = os.path.join(logs, "accept-held-%s-%d.log" % (shape, port))
+    with open(log_path, "w") as log:
+        p = start(args.bin, os.path.join(REPO, "apps", "asgi_bare"), port, 2, [], log,
+                  env_extra=env, spec="bareapp.asgi:application")
+    done = threading.Event()
+    blocked = []
+
+    def block(conn):
+        while not done.is_set():
+            ask_over(conn, "/block?ms=%d" % args.held_ms)
+            blocked.append(1)
+
+    conns = []
+    try:
+        wait_started(p, log_path, 2)
+        blocker = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+        conns.append(blocker)
+        who = ask_over(blocker, "/pid")
+        t = threading.Thread(target=block, args=(blocker,))
+        t.start()
+        # Two whole blocks, so the worker is held or was so lately at every
+        # instant from here on.
+        until = time.monotonic() + 30
+        while len(blocked) < 2 and time.monotonic() < until:
+            time.sleep(0.01)
+        before = len(blocked)
+        beside = []
+        for _ in range(8):
+            c = http.client.HTTPConnection("127.0.0.1", port, timeout=30)
+            conns.append(c)
+            beside.append(ask_over(c, "/pid"))
+        done.set()
+        t.join()
+        if before < 2 or len(blocked) <= before:
+            raise SystemExit("held %s: the blocker made %d requests before the "
+                             "eight and %d in all: it blocked nothing beside them"
+                             % (shape, before, len(blocked)))
+        for c in conns:
+            c.close()
+        conns = []
+        # Passed over for as long again as it was last held.
+        time.sleep(3 * args.held_ms / 1000.0)
+        after = spread(port, args.n, 0)
+    finally:
+        done.set()
+        for c in conns:
+            c.close()
+        stop_server(p)
+    return beside.count(who), after
+
+
+def held(args, logs):
+    """The `--held` measurement in both ASGI shapes. Returns a list of
+    failures."""
+    failed = []
+    for shape, env in (("default", {}), ("inverted", {"M0_INVERTED": "1"})):
+        phase("held %s: eight connections beside a view that blocks" % shape)
+        stuck, after = held_beside(args, logs, shape, env, free_port())
+        phase("held %s: the same with the rule off" % shape)
+        off, _ = held_beside(args, logs, shape, dict(env, M0_ACCEPT_HELD="0"),
+                             free_port())
+        print("%-8s held: %d of 8 went to the blocked worker (%d with the rule "
+              "off); burst %d after it: %s" % (shape, stuck, off, args.n, after),
+              flush=True)
+        if stuck:
+            failed.append((shape, "%d of 8 connections went to a worker whose "
+                           "application held its loop" % stuck))
+        if not off:
+            failed.append((shape, "with M0_ACCEPT_HELD=0 none went to the "
+                           "blocked worker, so this did not measure the rule"))
+        if not within(after, args.ratio, 2):
+            failed.append((shape, "a burst of %d after the blocker had gone "
+                           "landed %s, outside %g:1" % (args.n, after, args.ratio)))
+    return failed
+
+
 def read_log(log_path):
     with open(log_path, errors="replace") as log:
         return log.read()
@@ -521,28 +617,42 @@ def queued(args, logs, mode, extra):
         if os.getpgid(victim) != p.pid:
             raise SystemExit("%s: pid %d is not in the server's group"
                              % (name, victim))
-        phase("%s: stop worker 1, parked, and send a burst of %d" % (name, args.n))
-        os.kill(victim, signal.SIGSTOP)
-        conns = [dial(port) for _ in range(args.n)]
-        send_asks(conns)
-        answers = [None] * len(conns)
+        for _ in range(3):
+            phase("%s: stop worker 1, parked, and send a burst of %d"
+                  % (name, args.n))
+            os.kill(victim, signal.SIGSTOP)
+            conns = [dial(port) for _ in range(args.n)]
+            send_asks(conns)
+            answers = [None] * len(conns)
 
-        def ask(i):
-            conns[i].settimeout(args.queued_wait)
-            try:
-                answers[i] = pid_over(conns[i], send=False)
-            except socket.timeout:
-                answers[i] = "queued"
-            except (OSError, SystemExit):
-                answers[i] = "closed"
+            def ask(i):
+                conns[i].settimeout(args.queued_wait)
+                try:
+                    answers[i] = pid_over(conns[i], send=False)
+                except socket.timeout:
+                    answers[i] = "queued"
+                except (OSError, SystemExit):
+                    answers[i] = "closed"
 
-        askers = [threading.Thread(target=ask, args=(i,)) for i in range(len(conns))]
-        for t in askers:
-            t.start()
-        for t in askers:
-            t.join()
-        waiting = [i for i, a in enumerate(answers) if a == "queued"]
-        kept = sum(1 for a in answers if a == str(worker0))
+            askers = [threading.Thread(target=ask, args=(i,))
+                      for i in range(len(conns))]
+            for t in askers:
+                t.start()
+            for t in askers:
+                t.join()
+            waiting = [i for i, a in enumerate(answers) if a == "queued"]
+            kept = sum(1 for a in answers if a == str(worker0))
+            if kept != len(conns):
+                break
+            # The stop landed inside one of worker 1's passes, not in its
+            # wait, and a worker inside a pass is rightly handed nothing: 2
+            # servers of 105 on a loaded machine (Linux, 2026-12-30, read
+            # off the shared page). Let the pass end and stop it again. A
+            # parked worker that is handed nothing fails all three.
+            for c in conns:
+                c.close()
+            os.kill(victim, signal.SIGCONT)
+            time.sleep(0.2)
         if not waiting or kept + len(waiting) != len(conns):
             failed.append((name, "the burst of %d did not split between worker 0 "
                            "and the stopped worker 1: %d answered by worker 0, "
@@ -661,6 +771,11 @@ def main():
     ap.add_argument("--self-call-bound", type=float, default=2.0, metavar="S",
                     help="with --self-call: the slowest answer allowed; the "
                          "view itself gives up after 10 s")
+    ap.add_argument("--held", action="store_true",
+                    help="measure instead that a worker whose ASGI application "
+                         "holds its asyncio loop is passed over")
+    ap.add_argument("--held-ms", type=int, default=200, metavar="MS",
+                    help="with --held: how long the blocking view sleeps")
     ap.add_argument("--tls", nargs=2, metavar=("CERT", "KEY"),
                     help="serve and measure over TLS, the chain verified "
                          "against CERT")
@@ -671,8 +786,8 @@ def main():
         TLS_ENV.update(M0_TLS_CERT=args.tls[0], M0_TLS_KEY=args.tls[1])
         if args.unstarted_gap > 0:
             raise SystemExit("--unstarted-gap is measured in plain HTTP")
-        if args.self_call:
-            raise SystemExit("--self-call is measured in plain HTTP")
+        if args.self_call or args.held:
+            raise SystemExit("--self-call and --held are measured in plain HTTP")
     if args.workers < 2:
         raise SystemExit("--workers must be >= 2: one worker has nothing to share")
     extra_common = args.extra.split() if args.extra else []
@@ -700,6 +815,18 @@ def main():
         print("accept_spread: a worker the supervisor reaped and did not "
               "replace was handed nothing, and what it had been handed was "
               "closed")
+        return
+    if args.held:
+        if args.workers != 2 or args.app_bin:
+            raise SystemExit("--held measures two m0serve workers")
+        with tempfile.TemporaryDirectory(prefix="accept-spread-") as logs:
+            failed = held(args, logs)
+        for shape, why in failed:
+            print("accept_spread: held %s: %s" % (shape, why))
+        if failed:
+            sys.exit(1)
+        print("accept_spread: a worker whose application held its loop was "
+              "passed over, and shared again once it did not")
         return
     if args.self_call:
         if args.workers != 2 or args.app_bin:

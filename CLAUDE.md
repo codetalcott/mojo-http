@@ -871,8 +871,13 @@ Properties of the design, not defects to fix in passing. Each names its note.
   admitted it; `leave` wins over the per-pass stores. A sibling that sits
   in one pass without receiving what it was sent loses it to the sender
   after 5 ms (`recall`, SPEC E50): `pick` cannot see a view that has just
-  begun, and refusing every sibling mid-pass would undo the spread. One
-  worker pays nothing (`active()` is false). `M0_ACCEPT_SHARE=0` is the A/B knob;
+  begun, and refusing every sibling mid-pass would undo the spread. A lone
+  ASGI application holding its asyncio loop is stamped by the executor, or
+  inverted by the pass that handed it the request, and `pick` passes that
+  worker over (`held`, SPEC E51; `M0_ACCEPT_HELD=0`): the shim's `_flush`
+  says when the loop has come round, so a new way to hand it a request
+  goes through `_stamp_handed` or `turn_handed`. One worker pays nothing
+  (`active()` is false). `M0_ACCEPT_SHARE=0` is the A/B knob;
   `smoke-accept-spread` gates both CI legs, its knob-off negative arm on
   macOS only. On macOS each channel stays in flight (`_anchor_channels`) or
   XNU's collector flushes its hand-offs, and `recv_fd` omits `MSG_DONTWAIT`,
@@ -1051,7 +1056,8 @@ A/B knobs, not flags, each a gate's negative arm or a measurement's:
 body, the answer through 1.17.0; SPEC L40), `M0_TLS_RESUME` (`0` issues no
 session tickets; SPEC H5), `M0_TLS_TICKET_EPOCH_S` (how long one ticket key
 seals, 43200; the rotation gates set 2; SPEC H11),
-`M0_ACCEPT_SHARE` (`0` off), `M0_ACCEPT_BATCH` (default 16; `0` takes the
+`M0_ACCEPT_SHARE` (`0` off), `M0_ACCEPT_HELD` (`0` hands connections to a
+worker whose ASGI application holds its loop), `M0_ACCEPT_BATCH` (default 16; `0` takes the
 whole backlog), `M0_RECLAIM` (`0` resets a connection that meets a full
 loop rather than taking an idle slot back), `M0_POOL_TURN` (`0` drops the pool's GIL hand-off barrier),
 `M0_POOL_TURN_KEEP` (`0` drops the GIL between every job of a thread's

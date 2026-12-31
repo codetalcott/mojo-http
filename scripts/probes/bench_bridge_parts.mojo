@@ -52,6 +52,8 @@ comptime ASGI_SETUP = (
     "    def dispatch(self, ev):\n"
     "        self.events.append(ev)\n"
     "        return False\n"
+    "    def marks(self):\n"
+    "        return False\n"
     "    def flush(self):\n"
     "        pass\n"
     "port = Port()\n"

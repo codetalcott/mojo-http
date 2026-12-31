@@ -912,6 +912,12 @@ struct OffloadPool(Movable):
     already judged -- woken for, or found nobody parked to wake -- is not
     offered again, so each head's deadline is looked at once. Loop-only."""
 
+    var app_line: Int
+    """Accept sharing's executor words for this worker
+    (`AcceptShare.app_line`), or 0: where a lone asyncio executor stamps
+    that it has handed the application requests. Set by the wiring before
+    the executor's thread starts."""
+
     var parallel: Bool
     """The FREE-THREADED rule: `submit` wakes a parked thread whenever
     there is one (a parked thread beside a queued job is an idle core,
@@ -1033,6 +1039,7 @@ struct OffloadPool(Movable):
         self.last_look = 0
         self.lane_gil_free = List[Bool]()
         self.lane_gil_free.append(False)
+        self.app_line = 0
         self.parallel = False
         self._parallel_forced = -1
         var par = getenv("M0_POOL_PARALLEL", "")

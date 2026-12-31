@@ -190,6 +190,10 @@ class Harness:
             self.spawned += 1
         return False
 
+    def marks(self):
+        # One worker: nothing stamps accept sharing's page.
+        return False
+
     def flush(self):
         # True once the drain has begun, which only the inverted port says.
         self.flushes += 1
@@ -2206,6 +2210,130 @@ def test_a_stop_read_by_a_flush_starts_the_drain(h):
     assert h.drain_steps >= 1 and h.drain_finished, (h.drain_steps, h.drain_finished)
 
 
+def _first_steps(h):
+    """Give `h` an application that records each request's first step and
+    answers once `h.gate` is set. Returns the list of first steps."""
+    steps = []
+
+    async def app(scope, receive, send):
+        steps.append(scope["query_string"])
+        await h.gate.wait()
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        await send({"type": "http.response.body", "body": b"ok"})
+
+    h.ns["_app"] = app
+    return steps
+
+
+def test_a_hold_stamp_clears_behind_every_first_step(h):
+    """E51: the port stamps accept sharing's page as it hands the loop a
+    request, and clears it when the shim says the loop has come round behind
+    that request's first step. A flush queued AHEAD of a request has seen
+    none of it: cleared there, the stamp is gone before a view that blocks
+    has begun, and the worker is handed connections all the while. One with
+    some behind it and some ahead moves the stamp (owed 1). The last clears
+    it (owed 0) though no request has sent anything, or an idle worker with
+    a long poll open would read as held."""
+    steps = _first_steps(h)
+    rounds = []
+    h.ns["_marks"][0] = True
+
+    def flush_round(owed):
+        rounds.append((owed, len(steps)))
+        return False
+
+    h.flush_round = flush_round
+
+    async def scenario():
+        for behaviour in ("one", "two"):
+            h.jobs.append(behaviour)
+        # A flush with nothing before it, then two requests in the same turn.
+        h.ns["_exec_put"](("log", -1, "arms a flush ahead of both"))
+        h.ns["_exec_put"](("job", 0))
+        h.ns["_exec_put"](("job", 1))
+        await asyncio.sleep(0.02)
+        assert rounds == [(0, 2)], rounds
+        # A flush behind the third request and ahead of the fourth.
+        rounds.clear()
+        for behaviour in ("three", "four"):
+            h.jobs.append(behaviour)
+            h.ns["_exec_put"](("job", len(steps) + len(h.jobs) - 1))
+        await asyncio.sleep(0.02)
+        assert rounds == [(1, 3), (0, 4)], rounds
+        h.gate.set()
+        await asyncio.sleep(0.02)
+
+    h.loop.run_until_complete(scenario())
+
+
+def _inverted_turns(h, on_backend):
+    """Run the inverted loop with one pass that hands over a request, from
+    the backend's descriptor when `on_backend` and from the tick otherwise,
+    with a flush already queued ahead of it in the first case. Returns the
+    flushes as (which, first steps seen), stopping at the first `flush`."""
+    steps = _first_steps(h)
+    turns = []
+    owed = [False]
+    left, right = socket.socketpair()
+    left.setblocking(False)
+
+    def hand_over():
+        if steps or owed[0]:
+            return False
+        if on_backend:
+            left.recv(1)
+        h.jobs.append("one")
+        h.dispatch(("job", 0))
+        owed[0] = True
+        return 2
+
+    def flush():
+        if not h.gate.is_set():
+            turns.append(("flush", len(steps)))
+        owed[0] = False
+        h.gate.set()  # the drain waits for the request, whose answer flushes
+        return True  # the stop, which ends the run
+
+    def flush_behind():
+        turns.append(("behind", len(steps)))
+        return 2
+
+    h.pass_, h.flush, h.flush_behind = hand_over, flush, flush_behind
+    guard = h.loop.call_later(2.5, h.loop.stop)
+    try:
+        if on_backend:
+            right.send(b"x")
+            # Runs before the backend's reader in the loop's first turn.
+            h.loop.call_soon(h.ns["_exec_put"],
+                             ("log", -1, "arms a flush ahead of the pass"))
+        h.ns["run_forever_inverted"](left.fileno())
+    except RuntimeError:
+        # The guard stopped the loop: `turns` says how far it got.
+        pass
+    finally:
+        guard.cancel()
+        left.close()
+        right.close()
+    return turns
+
+
+def test_an_inverted_flush_ahead_of_a_request_leaves_its_turn_owed(h):
+    """E51: under M0_INVERTED the loop's own pass is the stamp, and `flush`
+    says the application has had its turn. A flush queued before the pass
+    that handed the request over runs before that request does, so the shim
+    calls `flush_behind`, which leaves the turn owed, and queues another."""
+    turns = _inverted_turns(h, on_backend=True)
+    assert turns == [("behind", 0), ("flush", 1)], turns
+
+
+def test_an_inverted_tick_that_hands_a_request_over_is_followed_by_a_flush(h):
+    """E51: the tick's pass arms no flush for its own sake. One that handed
+    a request over must, or the turn stays owed until something else
+    happens, and an idle worker reads as held."""
+    turns = _inverted_turns(h, on_backend=False)
+    assert turns == [("flush", 1)], turns
+
+
 def test_the_serving_run_keeps_a_thread_pools_threads(h):
     """L37: anyio ends each thread of its pool with the task it calls the
     root, and finds that task by the done-callback `run_until_complete`
@@ -2527,6 +2655,9 @@ TESTS = [
     test_a_socket_hears_its_clients_close_code,
     test_an_inverted_disconnect_follows_the_messages_before_it,
     test_a_stop_read_by_a_flush_starts_the_drain,
+    test_a_hold_stamp_clears_behind_every_first_step,
+    test_an_inverted_flush_ahead_of_a_request_leaves_its_turn_owed,
+    test_an_inverted_tick_that_hands_a_request_over_is_followed_by_a_flush,
     test_the_serving_run_keeps_a_thread_pools_threads,
     test_the_publisher_keeps_what_the_fasthtml_page_says,
     test_a_peer_that_finished_sending_is_heard_and_still_answered,
@@ -3001,10 +3132,42 @@ SABOTAGES = [
     ),
     (
         "a stop a flush's pass read waits for a later pass to see it",
-        "    if _port.flush() and not _exec_draining[0] and _exec_start_drain[0] is not None:\n"
+        "    if code == 1 and not _exec_draining[0] and _exec_start_drain[0] is not None:\n"
         "        _exec_start_drain[0]()\n",
-        "    _port.flush()\n",
+        "",
         ("test_a_stop_read_by_a_flush_starts_the_drain",),
+    ),
+    (
+        "a flush clears the hold stamp for requests queued behind it",
+        "        covered = _armed_at[0]\n",
+        "        covered = _spawned[0]\n",
+        ("test_a_hold_stamp_clears_behind_every_first_step",),
+    ),
+    (
+        "nothing settles the hold stamp of requests that send nothing",
+        "    if (code == 2 or _settled[0] != _spawned[0]) and not _flush_armed[0]:\n",
+        "    if code == 2 and not _flush_armed[0]:\n",
+        ("test_a_hold_stamp_clears_behind_every_first_step",),
+    ),
+    (
+        "an inverted flush ends the turn of a request queued behind it",
+        "        elif code == 2:\n            _behind[0] = True\n",
+        "",
+        ("test_an_inverted_flush_ahead_of_a_request_leaves_its_turn_owed",),
+    ),
+    (
+        "an inverted turn left owed by a flush is never settled",
+        "    if (code == 2 or _settled[0] != _spawned[0]) and not _flush_armed[0]:\n",
+        "    if _settled[0] != _spawned[0] and not _flush_armed[0]:\n",
+        ("test_an_inverted_flush_ahead_of_a_request_leaves_its_turn_owed",),
+    ),
+    (
+        "an inverted tick that hands a request over arms no flush",
+        "        if code == 2:\n"
+        "            # Nothing else arms",
+        "        if False:\n"
+        "            # Nothing else arms",
+        ("test_an_inverted_tick_that_hands_a_request_over_is_followed_by_a_flush",),
     ),
     (
         "the inverted loop never registers its drain starter",

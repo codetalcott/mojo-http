@@ -4223,6 +4223,13 @@ python3 scripts/accept_spread.py --reaped --modes fork,spawn --port $(free_port 
 # out the view's own 10 s timeout. The arm fails if nothing was taken back.
 python3 scripts/accept_spread.py --self-call --modes fork,spawn --port $(free_port 2) || exit 1
 python3 scripts/emit.py --covers E50 --task smoke-accept-spread
+# A worker whose ASGI application holds its asyncio loop is passed over (SPEC
+# E51), in both shapes: beside one connection on a view that blocks for 200 ms
+# at a time, none of eight new ones may be answered by its worker, and a burst
+# spreads again once it has gone. With M0_ACCEPT_HELD=0 some of the eight must
+# land there, or the arm is not testing the rule.
+python3 scripts/accept_spread.py --held || exit 1
+python3 scripts/emit.py --covers E51 --task smoke-accept-spread
 # The negative arm on macOS, where the bare race is all but deterministic:
 # with the knob off the same probe must see the skew, or the gate is not
 # testing the mechanism. Linux's race sometimes lands within 2:1 on its own,

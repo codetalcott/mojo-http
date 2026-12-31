@@ -106,6 +106,7 @@ def _admit_waiting[T: HTTPService, B: EventLoopBackend](
         pool.stamp_lane(slot, lane)
         st.offload.inflight += 1
         if handler.direct_job(slot):
+            st.accept_share.turn_handed()
             continue
         if st.offload.queue_submit(slot, lane):
             var unsent = st.offload.flush_lane(lane)

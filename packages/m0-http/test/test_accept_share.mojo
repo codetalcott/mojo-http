@@ -23,6 +23,7 @@ from m0_server.accept_share import (
     AcceptShare, accept_share_slots, ACCEPT_SHARE_FIRST_WORKER_SLOT,
     ACCEPT_SHARE_WORKER_STRIDE, ACCEPT_SHARE_BUSY_NS, STATE_LEFT,
     STATE_NOT_STARTED, STATE_PARKED, HandoffPost, mark_reaped,
+    app_begin, app_round,
 )
 from m0_server.c.fd import Fd
 from m0_server.c.fdpass import (
@@ -1108,6 +1109,235 @@ def test_a_receive_that_meets_a_collector_scan_still_takes_the_datagram() raises
     assert_equal(page.load(_word_slot(1, 2)), 0)
     for fd in clients:
         close(Fd(c_int(fd)))
+
+
+def _started(page: SharedAtomics, share: AcceptShare, worker: Int) -> AcceptShare:
+    """Worker `worker` of `share`, bound to `page`, its loop started."""
+    var w = share.copy()
+    w.bind(worker, page.addr(0))
+    w.start()
+    return w^
+
+
+def test_pick_passes_over_a_sibling_whose_application_holds_its_loop() raises:
+    """A sibling handed requests over `ACCEPT_SHARE_BUSY_NS` ago, whose
+    asyncio loop has not come round behind them, is inside a view that
+    blocks: a connection given to it waits for the view. The lighter worker
+    is passed over, and taken again once the stamp is young or cleared.
+
+    covers: E51
+    """
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = _started(page, share, 0)
+    var w1 = _started(page, share, 1)
+    var now = perf_counter_ns()
+    assert_equal(w0.pick(3, now), 1, "an idle sibling takes it")
+    app_begin(w1.app_line(), now - ACCEPT_SHARE_BUSY_NS - 1)
+    assert_true(w0.held(1, now))
+    assert_equal(w0.pick(3, now), 0, "a held sibling is passed over")
+    # Handed over a moment ago: any worker reads like this for the length of
+    # a first step, and is not passed over for it.
+    app_begin(w1.app_line(), now - 1000)
+    assert_false(w0.held(1, now))
+    assert_equal(w0.pick(3, now), 1)
+    app_round(w1.app_line(), now, False)
+    assert_equal(page.load(_word_slot(1, 8)), 0, "the stamp is cleared")
+    assert_equal(w0.pick(3, now), 1)
+
+
+def test_a_worker_is_passed_over_for_as_long_again_as_it_was_held() raises:
+    """The loop coming round after 50 ms is no sign the next request will
+    not block as well: the worker stays passed over for 50 ms more.
+
+    covers: E51
+    """
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = _started(page, share, 0)
+    var w1 = _started(page, share, 1)
+    var now = perf_counter_ns()
+    var held_for = 50_000_000
+    app_begin(w1.app_line(), now - held_for)
+    app_round(w1.app_line(), now, False)
+    assert_equal(page.load(_word_slot(1, 8)), 0)
+    assert_true(w0.held(1, now + held_for - 1))
+    assert_equal(w0.pick(3, now + 1000), 0)
+    assert_false(w0.held(1, now + held_for + 1))
+    assert_equal(w0.pick(3, now + held_for + 1), 1)
+    # A turn that took under the threshold leaves no memory.
+    var page2 = SharedAtomics(accept_share_slots(2))
+    var v0 = _started(page2, share, 0)
+    var v1 = _started(page2, share, 1)
+    app_begin(v1.app_line(), now - 1000)
+    app_round(v1.app_line(), now, False)
+    assert_false(v0.held(1, now + 1))
+
+
+def test_a_turn_with_first_steps_still_owed_moves_the_stamp() raises:
+    """`owed`: the loop came round, and more requests were handed over
+    behind this turn. The stamp moves to now rather than clearing, so a
+    loop that keeps coming round under load never reads as held."""
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = _started(page, share, 0)
+    var w1 = _started(page, share, 1)
+    var now = perf_counter_ns()
+    app_begin(w1.app_line(), now - 1_000_000)
+    app_round(w1.app_line(), now, True)
+    assert_equal(page.load(_word_slot(1, 8)), now)
+    assert_false(w0.held(1, now + 1_000_000))
+    assert_true(w0.held(1, now + ACCEPT_SHARE_BUSY_NS + 1))
+
+
+def test_a_held_acceptor_gives_its_accepts_to_a_free_sibling() raises:
+    """In the default shape the loop thread goes on accepting while the
+    executor is inside a blocking view. It keeps none of what it accepts
+    while a sibling is free, whatever the two loads are.
+
+    covers: E51
+    """
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = _started(page, share, 0)
+    var w1 = _started(page, share, 1)
+    var now = perf_counter_ns()
+    w1.pass_end(9)
+    assert_equal(w0.pick(1, now), 0, "the lighter acceptor keeps it")
+    app_begin(w0.app_line(), now - ACCEPT_SHARE_BUSY_NS - 1)
+    assert_equal(w0.pick(1, now), 1, "held, it gives to the heavier one")
+
+
+def test_when_every_worker_is_held_the_counts_decide() raises:
+    """Four blockers on four workers: nobody is free, and passing every
+    worker over would leave the acceptor with everything. The spread is
+    what it was before the stamp.
+
+    covers: E51
+    """
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = _started(page, share, 0)
+    var w1 = _started(page, share, 1)
+    var now = perf_counter_ns()
+    app_begin(w0.app_line(), now - ACCEPT_SHARE_BUSY_NS - 1)
+    app_begin(w1.app_line(), now - ACCEPT_SHARE_BUSY_NS - 1)
+    assert_equal(w0.pick(3, now), 1, "the lighter sibling, held or not")
+    w1.pass_end(9)
+    assert_equal(w0.pick(3, now), 0, "and the acceptor when it is lighter")
+
+
+def test_what_a_held_worker_takes_back_is_not_sent_to_a_stuck_one() raises:
+    """With every worker's application holding its loop the counts decide,
+    and a busy sibling may be named. Not for a connection just taken back
+    from it (SPEC E50): it would go round every 5 ms until one of the two
+    came free, and a view waiting on it would wait as long.
+
+    covers: E50, E51
+    """
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = _started(page, share, 0)
+    var w1 = _started(page, share, 1)
+    var now = perf_counter_ns()
+    app_begin(w0.app_line(), now - ACCEPT_SHARE_BUSY_NS - 1)
+    w1.pass_begin(now - 50_000_000)  # stuck in a pass, and the lighter
+    assert_equal(w0.pick(3, now), 1)
+    assert_equal(w0.pick(3, now, taken_back=True), 0, "sent back to the stuck one")
+    w1.pass_end(0)  # it came round
+    assert_equal(w0.pick(3, now, taken_back=True), 1)
+
+
+def test_a_replacement_does_not_inherit_its_predecessors_stamp() raises:
+    """A worker killed inside a blocking view leaves its stamp on the page.
+    The worker that takes the index clears it as it binds, or it would be
+    passed over for good."""
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = _started(page, share, 0)
+    var w1 = _started(page, share, 1)
+    var now = perf_counter_ns()
+    app_begin(w1.app_line(), now - 50_000_000)
+    app_round(w1.app_line(), now - 40_000_000, True)
+    assert_true(w0.held(1, now))
+    var again = share.copy()
+    again.bind(1, page.addr(0))
+    again.start()
+    assert_false(w0.held(1, now))
+    assert_equal(w0.pick(3, now), 1)
+
+
+def test_one_worker_has_no_stamp_to_write() raises:
+    var page = SharedAtomics(accept_share_slots(1))
+    var one = AcceptShare(1)
+    one.bind(0, page.addr(0))
+    assert_equal(one.app_line(), 0)
+
+
+def test_a_pass_that_hands_requests_over_reads_as_inside_until_the_turn() raises:
+    """The inverted shape: the application runs on the loop's own thread,
+    after the pass. The pass leaves its start time on the page, so a view
+    that blocks reads as a pass that has gone on too long, and only a pass
+    behind the application's turn parks the worker again.
+
+    covers: E51
+    """
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = _started(page, share, 0)
+    var w1 = _started(page, share, 1)
+    w1.app_turns = True
+    var now = perf_counter_ns()
+    var began = now - 50_000_000
+    w1.pass_begin(began)
+    w1.turn_handed()
+    w1.pass_end(1)
+    assert_equal(page.load(_word_slot(1, 0)), began, "not parked")
+    assert_equal(w0.pick(3, now), 0, "a sibling inside a view is passed over")
+    # A pass that runs before the requests have had their first step comes
+    # round, and still does not park.
+    w1.pass_begin(now)
+    assert_true(w0.held(1, now + 1), "and for as long again")
+    w1.pass_end(1)
+    assert_equal(page.load(_word_slot(1, 0)), now)
+    w1.turn_over()
+    w1.pass_begin(now + 1000)
+    w1.pass_end(1)
+    assert_equal(page.load(_word_slot(1, 0)), STATE_PARKED)
+    assert_equal(w0.pick(3, now + 60_000_000), 1)
+
+
+def test_a_request_handed_over_outside_a_pass_is_stamped() raises:
+    """A pipelined request behind an answer the flush sent is handed over
+    with no pass on the stack, and nothing else would write the page."""
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w1 = _started(page, share, 1)
+    w1.turn_handed()
+    assert_equal(page.load(_word_slot(1, 0)), STATE_PARKED, "off by default")
+    w1.app_turns = True
+    w1.turn_handed()
+    assert_true(page.load(_word_slot(1, 0)) > 0)
+
+
+def test_with_every_worker_inside_a_view_the_counts_decide() raises:
+    """The inverted shape's four blockers: the acceptor has just come out of
+    its own view and every sibling is inside one."""
+    var page = SharedAtomics(accept_share_slots(2))
+    var share = AcceptShare(2)
+    var w0 = _started(page, share, 0)
+    var w1 = _started(page, share, 1)
+    w0.app_turns = True
+    w1.app_turns = True
+    var now = perf_counter_ns()
+    w1.pass_begin(now - 40_000_000)
+    w1.turn_handed()
+    w1.pass_end(1)
+    w0.pass_begin(now - 50_000_000)
+    w0.turn_handed()
+    w0.pass_end(1)
+    w0.pass_begin(now)
+    assert_equal(w0.pick(3, now), 1, "not kept only because all are inside")
 
 
 def main() raises:

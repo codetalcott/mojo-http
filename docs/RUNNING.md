@@ -121,6 +121,14 @@ Mojo or hold mount, or an ASGI mount beside a WSGI one) keeps its pool.
 A view may call its own server while something else is free to answer:
 another worker, or a handler thread in a pool. One worker with no pool runs
 the view on its loop, and the call waits until its client gives up.
+
+An `async def` view that blocks, on a synchronous query or `time.sleep`,
+stops every other request on its worker. With several workers and no
+`--mount`, new connections go to one that is not blocked while there is one,
+but only if the view blocks before its first `await`, and the connections
+the blocked worker already holds still wait. Put the call in a thread
+(`await asyncio.to_thread(...)`).
+
 `--realtime` sits beside a pool or a mount, and a mounted server mixes a
 WSGI pool with an ASGI executor in one process. The design behind the split
 is [Why two execution modes](WSGI_VS_ASGI.md).
