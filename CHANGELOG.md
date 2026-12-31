@@ -37,6 +37,18 @@ default is listed under **Behaviour changes**
   1 KiB a connection of `--max-connections`. An idle TLS connection went
   from 19.7 to 13.6 KiB, and a quiet SSE hold from 8.2 to 0.2. Throughput
   is the same.
+- **A request costs less to read and a response less to write**
+  ([the note](docs/notes/what-a-call-copies.md)). Cookies and query
+  parameters are parsed when a view asks for one, so an application that
+  parses its own, as every WSGI and ASGI one does, no longer pays for a
+  parse it never reads. On Linux (an aarch64 VM on an Apple M4,
+  2026-12-30) the Mojo hello application answers 1.07x the requests at 16
+  connections and 1.40x those of a browser, with twelve fields, cookies and
+  a query. m0serve answers a browser's request to a 13-byte WSGI
+  application at 1.38x the rate and to an ASGI one at 1.07x. **In a Mojo
+  application `req.uri.queries` is no longer a `Dict`.** `in`, `[]`, `get`
+  and `len` work as before; iterate `req.uri.queries.to_dict().items()`.
+  `ParsedRequestHeaders.cookies`, a list, is now `cookie`, the joined text.
 - **A chunked upload to FastHTML is no longer a difference from uvicorn**
   (SPEC L36). python-fasthtml 0.15.6 stopped reading a request with no
   `Content-Length` as an empty form, so a multipart upload sent chunked

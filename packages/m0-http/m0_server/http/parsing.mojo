@@ -159,7 +159,7 @@ struct HTTPHeader(Copyable, Movable):
     Four integers, no Strings. It used to carry `name: String` and
     `value: String`, materialised by the scanners and then read back as
     bytes by the one consumer — `parse_request_headers` / the response
-    twin — which copied them AGAIN into the `Headers` blob. Two copies of
+    twin — which copied them AGAIN into the `Headers`. Two copies of
     every header per request, the first of which existed only to be the
     source of the second; measured at 1.2 µs of a 3.7 µs user-space request
     on the twelve-header browser shape (`scripts/probes/bench_http_parts.mojo`).
@@ -261,7 +261,7 @@ def scan_to_eol[
 
     `start` and `length` index `buf`'s underlying span; nothing is copied,
     because a header's value only ever becomes bytes in the
-    `Headers` blob — the `String` it used to build was a copy made to be
+    `Headers` — the `String` it used to build was a copy made to be
     copied again, and at twelve headers per request that copying was a
     third of the whole user-space request (`scripts/probes/bench_http_parts.mojo`).
 

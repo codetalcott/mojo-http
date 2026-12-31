@@ -98,12 +98,118 @@ def _is_disallowed(v: UInt8, disallowed_escapes: List[String]) -> Bool:
     return False
 
 
-comptime QueryMap = Dict[String, String]
-
-
 struct QueryDelimiters:
     comptime ITEM = "&"
     comptime ITEM_ASSIGN = "="
+
+
+struct QueryMap(Copyable, Sized):
+    """A query's parameters by name, decoded, the last of a repeated name.
+
+    Kept as the query's own text and read when a parameter is asked for: a
+    lookup walks the text, and a request whose parameters nobody asks for
+    -- every one a WSGI or ASGI application is served, since it parses
+    `QUERY_STRING` itself -- pays for no parse. It was a `Dict` filled for
+    each request that carried a query, most of what building one cost.
+    """
+
+    var _text: String
+
+    def __init__(out self, var query: String = String()):
+        """The parameters of `query`, the text after a target's `?`."""
+        self._text = query^
+
+    def _value_of(self, key: String) -> Tuple[Int, Int]:
+        """Where the value of the last parameter named `key` is in the text,
+        still encoded; `(-1, -1)` when there is none."""
+        var text = self._text.as_bytes()
+        var found = (-1, -1)
+        if key.byte_length() == 0:
+            return found
+        var at = 0
+        while at < len(text):
+            var item = _next_item(text, at)
+            if _decodes_to(text[at : item[0]], key.as_bytes()):
+                found = (min(item[0] + 1, item[1]), item[1])
+            at = item[1] + 1
+        return found
+
+    def __contains__(self, key: String) -> Bool:
+        return self._value_of(key)[0] >= 0
+
+    def get(self, key: String) -> Optional[String]:
+        """The parameter's value, or None."""
+        var v = self._value_of(key)
+        if v[0] < 0:
+            return None
+        return _decoded(self._text.as_bytes()[v[0] : v[1]])
+
+    def get(self, key: String, var default: String) -> String:
+        """The parameter's value, or `default`."""
+        var v = self._value_of(key)
+        if v[0] < 0:
+            return default^
+        return _decoded(self._text.as_bytes()[v[0] : v[1]])
+
+    def __getitem__(self, key: String) raises -> String:
+        """The parameter's value.
+
+        Raises:
+            If the query has no parameter of that name.
+        """
+        var v = self._value_of(key)
+        if v[0] < 0:
+            raise Error("the query has no parameter named ", key)
+        return _decoded(self._text.as_bytes()[v[0] : v[1]])
+
+    def to_dict(self) -> Dict[String, String]:
+        """Every parameter, in the order each name first came."""
+        var out = Dict[String, String]()
+        var text = self._text.as_bytes()
+        var at = 0
+        while at < len(text):
+            var item = _next_item(text, at)
+            if item[0] > at:
+                out[_decoded(text[at : item[0]])] = _decoded(
+                    text[min(item[0] + 1, item[1]) : item[1]]
+                )
+            at = item[1] + 1
+        return out^
+
+    def __len__(self) -> Int:
+        """How many different names the query has."""
+        return len(self.to_dict())
+
+
+@always_inline
+def _next_item(text: Span[UInt8, _], start: Int) -> Tuple[Int, Int]:
+    """The parameter that starts at `start`: where its name ends, at its
+    first `=` or its own end, and where it does, at the next `&`."""
+    var name_end = -1
+    var i = start
+    while i < len(text) and text[i] != UInt8(ord(QueryDelimiters.ITEM)):
+        if name_end < 0 and text[i] == UInt8(ord(QueryDelimiters.ITEM_ASSIGN)):
+            name_end = i
+        i += 1
+    return (name_end if name_end >= 0 else i, i)
+
+
+def _decoded(text: Span[UInt8, _]) -> String:
+    """One name or value of a query, `+` and escapes decoded."""
+    return unquote[expand_plus=True](String(unsafe_from_utf8=text))
+
+
+def _decodes_to(name: Span[UInt8, _], key: Span[UInt8, _]) -> Bool:
+    """Whether a parameter's encoded name is `key`. A name that decodes to
+    nothing is no name at all, and `key` is never empty."""
+    var plain = True
+    for c in name:
+        if c == UInt8(ord("%")) or c == UInt8(ord("+")):
+            plain = False
+            break
+    if not plain:
+        return _decoded(name).as_bytes() == key
+    return name == key
 
 
 def scheme_separator(uri: StringSpan) -> Int:
@@ -222,6 +328,39 @@ struct URI(Copyable, Writable):
     var host: String
     var port: Optional[UInt16]
     var request_uri: String
+
+    @staticmethod
+    @always_inline
+    def of_target(target: String, host: String, port: Optional[UInt16]) -> URI:
+        """The URI of a request whose target is a path and perhaps a query,
+        or `*`, at a server on `host` and `port`.
+
+        What `parse` makes of the same target, in one pass: there is no
+        scheme, userinfo or authority to look for in one that opens with
+        `/`, so it splits at the first `?`. `test_uri.mojo` holds the two
+        to each other.
+        """
+        var text = target.as_bytes()
+        var escaped = False
+        var end = 0
+        while end < len(text) and text[end] != UInt8(ord("?")):
+            escaped |= text[end] == UInt8(ord("%"))
+            end += 1
+        var path = target if end == len(text) else String(unsafe_from_utf8=text[:end])
+        if escaped:
+            path = unquote(path, disallowed_escapes=["/"])
+        var query = String()
+        if end + 1 < len(text):
+            query = String(unsafe_from_utf8=text[end + 1 :])
+        return URI(
+            scheme="http",
+            path=path^,
+            query_string=query,
+            queries=QueryMap(query),
+            host=host,
+            port=port,
+            request_uri=target,
+        )
 
     @staticmethod
     def parse(var uri: String) raises URIParseError -> URI:
@@ -366,20 +505,7 @@ struct URI(Copyable, Writable):
             # kept in the query or the path as h11 keeps it, never a cut.
             query = String(reader.read_bytes()[1:])
 
-        var queries = QueryMap()
-        if query:
-            var query_items = query.split(QueryDelimiters.ITEM)
-
-            for item in query_items:
-                var key_val = item.split(QueryDelimiters.ITEM_ASSIGN, 1)
-                var key = unquote[expand_plus=True](String(key_val[0]))
-
-                if key:
-                    queries[key] = ""
-                    if len(key_val) == 2:
-                        queries[key] = unquote[expand_plus=True](String(key_val[1]))
-
-        result.queries = queries^
+        result.queries = QueryMap(query)
         result.query_string = query^
         return result^
 

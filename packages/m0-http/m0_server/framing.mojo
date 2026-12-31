@@ -114,6 +114,7 @@ struct HeadFraming(Copyable, Movable):
         )
 
 
+@always_inline
 def frame_request_head(
     buffer: Span[Byte, _],
     scanned: Int,

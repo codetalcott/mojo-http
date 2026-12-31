@@ -12,6 +12,11 @@ from m0_server.c.kqueue import EVFILT_READ, EVFILT_WRITE, EVFILT_TIMER
 
 comptime _MAX_EVENTS = 64
 """Events one `wait` can report: the size of each backend's event buffer."""
+comptime BY_ADDRESS = 257
+"""Bytes a backend carries and never reads. Mojo passes a `mut` argument by
+its address only when it is over 256 bytes, and copies a smaller one in and
+back at every call (docs/notes/mut-arguments-and-raw-addresses.md): a
+request crosses about ten calls that hand the backend on."""
 
 
 trait EventLoopBackend:

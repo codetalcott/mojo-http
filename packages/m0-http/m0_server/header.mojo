@@ -215,14 +215,20 @@ struct ParsedRequestHeaders(Movable):
     var path: String
     var protocol: String
     var headers: Headers
-    var cookies: List[String]
+    var cookie: String
+    """The `Cookie` lines as one field value, joined with `; `; `headers`
+    holds the same."""
     var bytes_consumed: Int
     """Number of bytes consumed from the input buffer (includes the final \\r\\n\\r\\n)."""
 
+    @always_inline
     def content_length(self) -> Int:
         """Get the Content-Length header value, or 0 if not present."""
+        if self.headers.known_index(KH_CONTENT_LENGTH) < 0:
+            return 0
         return self.headers.content_length()
 
+    @always_inline
     def is_chunked_body(self) -> Bool:
         """Return True if Transfer-Encoding: chunked is present.
 
@@ -255,6 +261,7 @@ struct ParsedRequestHeaders(Movable):
         var last = trim_ows(te, a, len(te))
         return name_is(te[last[0]:last[1]], "chunked")
 
+    @always_inline
     def faulty_framing(self) -> Bool:
         """Whether RFC 9112 §6.1 calls this request's framing faulty.
 
@@ -268,8 +275,8 @@ struct ParsedRequestHeaders(Movable):
         request pipelined behind it was answered too.
         """
         return (
-            self.protocol == "HTTP/1.0"
-            and self.headers.known_index(KH_TRANSFER_ENCODING) >= 0
+            self.headers.known_index(KH_TRANSFER_ENCODING) >= 0
+            and self.protocol == "HTTP/1.0"
         )
 
 @fieldwise_init
@@ -571,31 +578,32 @@ def _presence_bit(name: Span[Byte, _]) -> UInt64:
     return UInt64(1) << UInt64(h & 63)
 
 
+comptime ENTRY_BYTES = 16
+"""One header's entry in a `Headers`: four `Int32`s."""
+
+
 struct Headers(Copyable, Writable):
     """Collection of HTTP headers, stored as spans into one flat buffer.
 
     Header names are normalized to lowercase, so lookup is case-insensitive.
 
-    Storage is a single byte blob holding every name and value back to back,
-    indexed by parallel (offset, length) arrays — the SoA pattern used
-    elsewhere in this repo. This replaced a `Dict[String, String]`, which
-    cost two String allocations per header to fill plus a third on every
-    lookup (`key.lower()` allocates a probe copy before it can hash). A
-    request carries 5-15 headers; over that range a linear scan of
-    contiguous bytes beats hashing outright, and it allocates nothing.
+    Storage is one allocation: every name and value back to back from its
+    start, and from its end, growing down to meet them, one packed entry per
+    header saying where they are. A request carries 5-15 headers; over that
+    range a linear scan of contiguous bytes beats hashing outright, and it
+    allocates nothing. (It was a `Dict[String, String]`, two String
+    allocations a header and a third a lookup; then two lists, the second
+    for the index, and an allocation and a free of that for every request
+    and every response.)
 
     Insertion order is preserved, which the Dict did not guarantee.
     """
 
     var _buf: List[Byte]
-    """Every name and value, back to back. Names are stored lowercased."""
-    var _idx: List[Int32]
-    """One packed entry per header, stride 4: name offset, name length,
-    value offset, value length. One array rather than four parallel ones,
-    because a Headers is built fresh for every request AND every response —
-    four index allocations per construction was a fifth of the hello row's
-    allocator traffic, and nothing outside this struct ever saw the four
-    arrays."""
+    """Every name and value, back to back: its length is theirs. Names are
+    stored lowercased. The entries are past them, at the end of its
+    capacity, so nothing may grow it but `_room`, which moves both."""
+    var _count: Int
     var _present: UInt64
     """One bit per name inserted (`_presence_bit`), never cleared. A
     lookup whose bit is clear answers "absent" without touching the index,
@@ -610,9 +618,68 @@ struct Headers(Copyable, Writable):
 
     def __init__(out self):
         self._buf = List[Byte]()
-        self._idx = List[Int32]()
+        self._count = 0
         self._present = 0
         self._known = Array[Int16, KNOWN_HEADER_COUNT](fill=-1)
+
+    def __init__(out self, *, copy: Self):
+        self._buf = List[Byte]()
+        self._count = 0
+        self._present = copy._present
+        self._known = copy._known.copy()
+        if copy._count > 0:
+            self._move_to(copy._buf, copy._count, len(copy._buf) + ENTRY_BYTES * copy._count)
+            self._count = copy._count
+
+    @always_inline
+    def _move_to(mut self, source: List[Byte], entries: Int, capacity: Int):
+        """Take `source`'s bytes and its entries into a new allocation."""
+        var grown = List[Byte](capacity=capacity)
+        var to = grown.unsafe_ptr()
+        var of = source.unsafe_ptr()
+        if len(source) > 0:
+            unsafe_memcpy(dest=to, src=of, count=len(source))
+        if entries > 0:
+            unsafe_memcpy(
+                dest=to.unsafe_offset(grown.capacity() - ENTRY_BYTES * entries),
+                src=of.unsafe_offset(source.capacity() - ENTRY_BYTES * entries),
+                count=ENTRY_BYTES * entries,
+            )
+        grown._len = len(source)
+        self._buf = grown^
+
+    @always_inline
+    def _room(mut self, bytes: Int, entries: Int):
+        """Make room for `bytes` more of names and values and `entries` more
+        entries, growing geometrically: `List` reserves exactly."""
+        var needed = len(self._buf) + bytes + ENTRY_BYTES * (self._count + entries)
+        if self._buf.capacity() < needed:
+            Self._grow(Pointer(to=self), max(needed, 2 * self._buf.capacity(), 256))
+
+    @staticmethod
+    @no_inline
+    def _grow(to: MutPointer[Self, _], capacity: Int):
+        var old = List[Byte]()
+        swap(old, to[]._buf)
+        to[]._move_to(old, to[]._count, capacity)
+
+    @always_inline
+    def _entry(self, i: Int) -> SIMD[DType.int32, 4]:
+        """Header `i`'s name offset, name length, value offset and value
+        length. `i` is below `count()`."""
+        debug_assert(0 <= i < self._count, "no such header")
+        return (
+            self._buf.unsafe_ptr()
+            .unsafe_offset(self._buf.capacity() - ENTRY_BYTES * (i + 1))
+            .unsafe_bitcast[Int32]()
+            .unsafe_load[width=4, alignment=1]()
+        )
+
+    @always_inline
+    def _put_entry(mut self, i: Int, entry: SIMD[DType.int32, 4]):
+        self._buf.unsafe_ptr().unsafe_offset(
+            self._buf.capacity() - ENTRY_BYTES * (i + 1)
+        ).unsafe_bitcast[Int32]().unsafe_store[width=4, alignment=1](entry)
 
     def __init__(out self, var *headers: Header):
         self = Headers()
@@ -621,11 +688,11 @@ struct Headers(Copyable, Writable):
 
     @always_inline
     def count(self) -> Int:
-        return len(self._idx) // 4
+        return self._count
 
     @always_inline
     def empty(self) -> Bool:
-        return len(self._idx) == 0
+        return self._count == 0
 
     def _name_matches(self, i: Int, probe: Span[Byte, _]) -> Bool:
         """Whether entry `i`'s name equals `probe`, case-insensitively.
@@ -633,10 +700,11 @@ struct Headers(Copyable, Writable):
         Stored names are already lowercase, so only the probe needs folding
         — which is what lets a lookup run without allocating.
         """
-        var n = Int(self._idx[4 * i + 1])
+        var at = self._entry(i)
+        var n = Int(at[1])
         if n != len(probe):
             return False
-        var off = Int(self._idx[4 * i])
+        var off = Int(at[0])
         for j in range(n):
             if self._buf[off + j] != ascii_lower_byte(probe[j]):
                 return False
@@ -684,14 +752,14 @@ struct Headers(Copyable, Writable):
         blob, which was 77% of that bridge's entire per-request cost. Walking
         `count()` with these two spans allocates nothing at all.
         """
-        var off = Int(self._idx[4 * i + 2])
-        return Span(self._buf)[off : off + Int(self._idx[4 * i + 3])]
+        var at = self._entry(i)
+        return Span(self._buf)[Int(at[2]) : Int(at[2] + at[3])]
 
     @always_inline
     def name_span(self, i: Int) -> type_of(Span(self._buf)):
         """Header `i`'s name, lowercased, as bytes in place. See `value_span`."""
-        var off = Int(self._idx[4 * i])
-        return Span(self._buf)[off : off + Int(self._idx[4 * i + 1])]
+        var at = self._entry(i)
+        return Span(self._buf)[Int(at[0]) : Int(at[0] + at[1])]
 
     @always_inline
     def __contains__(self, key: String) -> Bool:
@@ -775,33 +843,43 @@ struct Headers(Copyable, Writable):
         return out^
 
     def reserve(mut self, bytes: Int, entries: Int):
-        """Size the blob and the index for what is about to be inserted.
+        """Size the allocation for what is about to be inserted.
 
         A parse knows both numbers before it inserts anything — the bytes
-        it consumed bound the blob, the fields it counted bound the index —
-        and without them the twelve inserts of a browser request grew the
-        blob through nine reallocations and the index through seven.
+        it consumed bound the names and values, the fields it counted the
+        entries — and without them the inserts of a browser's request grew
+        it several times over.
         """
-        self._buf.reserve(bytes)
-        self._idx.reserve(4 * entries)
+        self._room(bytes, entries)
 
+    @always_inline
     def set_bytes(mut self, name: Span[Byte, _], value: Span[Byte, _]):
         """Insert or overwrite, taking both sides as raw bytes.
 
         The parser's entry point: it hands over slices of the receive
-        buffer, and the name is lowercased on the way into the blob so no
+        buffer, and the name is lowercased on the way in, so no
         separate `.lower()` copy is ever made. The value goes in as one
         copy; only the name is walked, for the lowercasing.
 
-        An overwrite appends the new value and repoints the index rather
-        than compacting the blob. The stranded bytes are bounded by the
-        header count and die with the request.
+        An overwrite goes where the old value was when it fits, and after
+        everything else when it does not: the bytes that strands are bounded
+        by the header count and die with the request.
         """
         self._set_bytes(name, value, known_header_id(name))
 
+    @always_inline
     def _set_bytes(mut self, name: Span[Byte, _], value: Span[Byte, _], kid: Int):
         """`set_bytes` with the name already classified (`known_header_id`),
         so the parser, which dispatches on the id anyway, classifies once."""
+        Self._set_at(Pointer(to=self), name, value, kid)
+
+    @staticmethod
+    def _set_at(to: MutPointer[Self, _], name: Span[Byte, _], value: Span[Byte, _], kid: Int):
+        """`_set_bytes`, on the collection's address: a `mut self` this small
+        is copied in and stored back at every call
+        (docs/notes/mut-arguments-and-raw-addresses.md), and there is a call
+        a header."""
+        ref self = to[]
         var i: Int
         if kid >= 0:
             i = Int(self._known[kid])
@@ -809,29 +887,31 @@ struct Headers(Copyable, Writable):
             i = self._find_unknown(name)
         var v_off = len(self._buf)
         var n_len = len(name)
-        # Room for the value and the name together, grown geometrically:
-        # `reserve` sizes a List exactly, so reserving per insert made an
-        # unreserved collection (a handler's response) reallocate on every
-        # one -- measured as +0.13 µs on `OK()` before this line existed.
         var v_len = len(value)
-        var needed = v_off + v_len + n_len
-        if self._buf.capacity() < needed:
-            var grown = self._buf.capacity() * 2
-            if grown < 128:
-                grown = 128
-            self._buf.reserve(needed if needed > grown else grown)
-        # The blob has room for the value and the name now, so both go in
-        # by raw copy with one length store at the end -- `extend`'s
-        # capacity test and `memcpy` call per header, and an `append` per
-        # name byte, were together 3-4 % of the loop thread.
+        if i >= 0:
+            var at = self._entry(i)
+            if v_len <= Int(at[3]):
+                v_off = Int(at[2])
+            else:
+                self._room(v_len, 0)
+                self._buf._len = v_off + v_len
+            if v_len > 0:
+                unsafe_memcpy(
+                    dest=self._buf.unsafe_ptr().unsafe_offset(v_off),
+                    src=value.unsafe_ptr(), count=v_len,
+                )
+            at[2] = Int32(v_off)
+            at[3] = Int32(v_len)
+            self._put_entry(i, at)
+            return
+        # Room for both now, so both go in by raw copy with one length store
+        # at the end -- `extend`'s capacity test and `memcpy` call per
+        # header, and an `append` per name byte, were together 3-4 % of the
+        # loop thread.
+        self._room(v_len + n_len, 1)
         var dst = self._buf.unsafe_ptr()
         if v_len > 0:
             unsafe_memcpy(dest=dst.unsafe_offset(v_off), src=value.unsafe_ptr(), count=v_len)
-        if i >= 0:
-            self._buf._len = v_off + v_len
-            self._idx[4 * i + 2] = Int32(v_off)
-            self._idx[4 * i + 3] = Int32(v_len)
-            return
         var n_off = v_off + v_len
         # Lowercased eight bytes at a time: ASCII letters are the only
         # bytes case-folding touches, and a header name is ASCII by
@@ -849,23 +929,11 @@ struct Headers(Copyable, Writable):
             dst.unsafe_offset(n_off + j)[] = ascii_lower_byte(src[unsafe_offset=j])
             j += 1
         self._buf._len = n_off + n_len
-        var entry = self.count()
-        # Four words per entry, so `append`'s one-at-a-time doubling (1,
-        # 2, 4, 8...) reallocated three times for the FIRST header of an
-        # unreserved collection; eight entries up front is one allocation
-        # for a typical response.
-        var at = len(self._idx)
-        if self._idx.capacity() < at + 4:
-            var grown_idx = self._idx.capacity() * 2
-            if grown_idx < 32:
-                grown_idx = 32
-            self._idx.reserve(grown_idx)
-        var ip = self._idx.unsafe_ptr()
-        ip.unsafe_offset(at)[] = Int32(n_off)
-        ip.unsafe_offset(at + 1)[] = Int32(n_len)
-        ip.unsafe_offset(at + 2)[] = Int32(v_off)
-        ip.unsafe_offset(at + 3)[] = Int32(v_len)
-        self._idx._len = at + 4
+        var entry = self._count
+        self._count = entry + 1
+        self._put_entry(
+            entry, SIMD[DType.int32, 4](Int32(n_off), Int32(n_len), Int32(v_off), Int32(v_len))
+        )
         if kid >= 0:
             self._known[kid] = Int16(entry)
         self._present |= _presence_bit(name)
@@ -884,6 +952,7 @@ struct Headers(Copyable, Writable):
         """
         self.set_int_known(known_header_id(key.as_bytes()), key.as_bytes(), value)
 
+    @always_inline
     def set_int_known(mut self, kid: Int, name: Span[Byte, _], value: Int):
         """`set_int` for a name already classified; -1 is any other name."""
         var digits = Array[Byte, 20](fill=0)
@@ -906,14 +975,15 @@ struct Headers(Copyable, Writable):
     def pop(mut self, key: String):
         """Remove a header by name (no-op if absent).
 
-        Removes the index entry only; the name and value bytes stay in the
-        blob as garbage, same rationale as an overwrite in `set_bytes`.
+        Removes the entry only; the name and value bytes stay in the
+        allocation until the collection goes.
         """
         var i = self._find(key.as_bytes())
         if i < 0:
             return
-        for _ in range(4):
-            _ = self._idx.pop(4 * i)
+        for e in range(i + 1, self._count):
+            self._put_entry(e - 1, self._entry(e))
+        self._count -= 1
         # Every entry after `i` moved down one; the known-name index is
         # rebuilt rather than patched, because a pop is rare (a 101, a
         # stream head) and a patch that missed a case would be a lookup
@@ -929,10 +999,10 @@ struct Headers(Copyable, Writable):
     def content_length(self) -> Int:
         """Content-Length as an Int, or 0 if absent or malformed.
 
-        Reads the digits straight out of the blob; the Dict version built a
+        Reads the digits where they are stored; the Dict version built a
         String first, on a path that runs for every request with a body.
         """
-        var i = self._find(HeaderKey.CONTENT_LENGTH.as_bytes())
+        var i = self.known_index(KH_CONTENT_LENGTH)
         if i < 0:
             return 0
         var value = self.value_span(i)
@@ -961,6 +1031,7 @@ struct Headers(Copyable, Writable):
                 lineBreak,
             )
 
+    @always_inline
     def write_latin1_to(self, mut writer: ByteWriter):
         """Write headers with values transcoded to ISO-8859-1 for the wire.
 
@@ -998,7 +1069,7 @@ struct Headers(Copyable, Writable):
                 writer.write_header_line(name, Span(latin1))
 
     def __eq__(self, other: Headers) -> Bool:
-        if len(self._idx) != len(other._idx):
+        if self._count != other._count:
             return False
         for i in range(self.count()):
             var j = other._find(self.name_span(i))
@@ -1142,6 +1213,7 @@ def host_value_is_valid(value: Span[Byte, _]) -> Bool:
     return True
 
 
+@always_inline
 def parse_request_headers(
     buffer: Span[Byte, _],
 ) raises RequestParseError -> ParsedRequestHeaders:
@@ -1242,10 +1314,11 @@ def parse_request_headers(
         path = reduced^
 
     var headers = Headers()
-    # Every name and value is a slice of the bytes consumed, so that is the
-    # blob's bound; the index needs exactly the count.
+    # Every name and value is a slice of the bytes consumed, so that bounds
+    # their bytes; the entries need exactly the count.
     headers.reserve(ret, num_headers)
-    var cookies = List[String]()
+    var cookie = String()
+    var has_cookie = False
     var seen_content_length = False
     var seen_transfer_encoding = False
     # -1 while no Host field has been seen; its length after. A second Host
@@ -1279,11 +1352,22 @@ def parse_request_headers(
 
         var kid = known_header_id(name_bytes)
         if kid == KH_COOKIE:
-            # Collected for the jar *and* left in `headers` below, because a
+            # Kept for the jar *and* left in `headers` below, because a
             # WSGI application is handed the raw header and parses cookies
             # itself. Diverting it out of `headers` is what kept `HTTP_COOKIE`
             # out of the environ, and with it every session and CSRF token.
-            cookies.append(String(unsafe_from_utf8=value))
+            #
+            # RFC 6265 §5.4 sends a single line, but HTTP/2 downgrades and
+            # some proxies split it across several, and the pieces are one
+            # "; "-joined list — so joining is what a second line means, not
+            # a fallback. Set after the loop because `Headers` is a
+            # unique-key map: set per line it would keep only the last.
+            if has_cookie:
+                cookie += "; "
+                cookie += StringSpan(unsafe_from_utf8=value)
+            else:
+                cookie = String(unsafe_from_utf8=value)
+                has_cookie = True
         elif kid == KH_CONTENT_LENGTH:
             if seen_content_length:
                 raise RequestParseError(InvalidHTTPRequestError())
@@ -1345,9 +1429,10 @@ def parse_request_headers(
                 # and its `Cookie` lines are joined below, with "; ".
                 #
                 # Joined OUTSIDE the store and set once after the loop, as
-                # `Cookie` is: the store's blob never overwrites, so setting
-                # the list so far at every line left a copy of it each
-                # time -- 98 lines of a 32 KB head made a 1.5 MB blob.
+                # `Cookie` is: a longer value never fits where the shorter
+                # one was, so setting the list so far at every line left a
+                # copy of it each time -- 98 lines of a 32 KB head made
+                # 1.5 MB of them.
                 var at = headers.known_index(KH_CONNECTION)
                 if at >= 0:
                     if len(connection) == 0:
@@ -1363,14 +1448,8 @@ def parse_request_headers(
             HeaderKey.CONNECTION.as_bytes(), Span(connection), KH_CONNECTION
         )
 
-    # Put the cookies back as one `Cookie` field. RFC 6265 §5.4 sends a single
-    # header, but HTTP/2 downgrades and some proxies split it across several,
-    # and the pieces are one "; "-joined list — so joining is what a second
-    # header means, not a fallback. Done after the loop because `Headers` is a
-    # unique-key map: setting it per header line would keep only the last.
-    if len(cookies) > 0:
-        var joined = StaticString("; ").join(cookies)
-        headers._set_bytes(HeaderKey.COOKIE.as_bytes(), joined.as_bytes(), KH_COOKIE)
+    if has_cookie:
+        headers._set_bytes(HeaderKey.COOKIE.as_bytes(), cookie.as_bytes(), KH_COOKIE)
 
     # RFC 9112 §6.3: reject requests with both Transfer-Encoding and Content-Length
     if seen_transfer_encoding and seen_content_length:
@@ -1490,7 +1569,7 @@ def parse_request_headers(
         path=path^,
         protocol=protocol^,
         headers=headers^,
-        cookies=cookies^,
+        cookie=cookie^,
         bytes_consumed=ret,
     )
 

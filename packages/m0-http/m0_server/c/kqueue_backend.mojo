@@ -13,7 +13,7 @@ from m0_server.c.kqueue import (
 )
 from m0_server.c.pipe import close_fd
 from m0_server.event_loop_backend import (
-    ConstructibleBackend, EventLoopBackend, _MAX_EVENTS,
+    BY_ADDRESS, ConstructibleBackend, EventLoopBackend, _MAX_EVENTS,
 )
 from std.memory.alloc import unsafe_alloc
 
@@ -24,6 +24,7 @@ struct KqueueBackend(ConstructibleBackend):
     var kq: Fd
     var _events: Pointer[kevent_t, MutUntrackedOrigin]
     var _n_ready: Int
+    var _by_address: Array[UInt8, BY_ADDRESS]
 
     def __init__(out self) raises:
         self.kq = kqueue()
@@ -31,6 +32,7 @@ struct KqueueBackend(ConstructibleBackend):
         for i in range(_MAX_EVENTS):
             self._events[unsafe_offset=i] = kevent_t(0, 0, 0, 0, 0, 0)
         self._n_ready = 0
+        self._by_address = Array[UInt8, BY_ADDRESS](fill=0)
 
     def __deinit__(deinit self):
         """Close the kqueue and free the event buffer. A loop's backend is

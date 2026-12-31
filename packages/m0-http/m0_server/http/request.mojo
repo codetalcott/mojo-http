@@ -11,7 +11,7 @@ from m0_server.strings import (
     strHttp11,
     whitespace,
 )
-from m0_server.uri import URI, QueryMap
+from m0_server.uri import URI
 from std.utils import Variant
 
 from m0_server.cookie import RequestCookieJar
@@ -123,6 +123,7 @@ struct HTTPRequest(Copyable, Encodable, Writable):
     does (rate limits, allow-lists, audit logs) rather than erroring."""
 
     @staticmethod
+    @always_inline
     def from_parsed(
         server_host: String,
         server_port: Optional[UInt16],
@@ -161,41 +162,39 @@ struct HTTPRequest(Copyable, Encodable, Writable):
             RequestBuildError: If the target is longer than `max_uri_length`,
                 or `URI.parse` refuses it.
         """
+        return HTTPRequest._from_head(server_host, server_port, parsed, body^, max_uri_length)
+
+    @staticmethod
+    @always_inline
+    def _from_head(
+        server_host: String,
+        server_port: Optional[UInt16],
+        mut parsed: ParsedRequestHeaders,
+        var body: Bytes,
+        max_uri_length: Int,
+    ) raises RequestBuildError -> HTTPRequest:
+        """`from_parsed`, from a head that stays where it is and is left with
+        no headers."""
         if parsed.path.byte_length() > max_uri_length:
             raise RequestBuildError(URITooLongError())
 
         var cookies = RequestCookieJar()
-        for cookie_ref in parsed.cookies:
-            cookies.add_pairs(cookie_ref)
+        if parsed.cookie.byte_length() > 0:
+            cookies.add_pairs(parsed.cookie)
 
-        # Fast path: an origin-form path with no percent-escapes and no query
-        # string needs no URI parsing at all — every derived field is the
-        # path itself. This is the overwhelmingly common case for API
-        # traffic; anything else falls back to the full parser.
+        # A path, with or without a query, needs no search for a scheme or
+        # an authority; a target of any other shape gets the whole parser.
         #
         # The asterisk-form target of a server-wide OPTIONS (RFC 9112
-        # §3.2.4; the header parse admits `*` for OPTIONS alone) takes the
-        # same path, so the application reads `*`: the parser below, handed
+        # §3.2.4; the header parse admits `*` for OPTIONS alone) goes with
+        # the paths, so the application reads `*`: the parser below, handed
         # the address and `*`, answered `/`, and `OPTIONS *` reached the
         # application as `OPTIONS /` (review record LF41).
-        var needs_full_parse = parsed.path != "*" and (
-            parsed.path.byte_length() == 0
-            or parsed.path.as_bytes()[0] != 0x2F  # '/'
-            or ("%" in parsed.path)
-            or ("?" in parsed.path)
-        )
-
         var parsed_uri: URI
-        if not needs_full_parse:
-            parsed_uri = URI(
-                scheme="http",
-                path=parsed.path,
-                query_string="",
-                queries=QueryMap(),
-                host=server_host,
-                port=server_port,
-                request_uri=parsed.path,
-            )
+        if (
+            parsed.path.byte_length() > 0 and parsed.path.as_bytes()[0] == 0x2F  # '/'
+        ) or parsed.path == "*":
+            parsed_uri = URI.of_target(parsed.path, server_host, server_port)
         else:
             # The target alone: a path has no authority for the parse to
             # find, and the server's comes from the caller (LF54).
@@ -212,9 +211,8 @@ struct HTTPRequest(Copyable, Encodable, Writable):
         # Asked before the headers move into the request below.
         var dechunked = parsed.is_chunked_body()
 
-        # Take the parsed headers by swap rather than copying them —
-        # `parsed` is owned here, but Mojo cannot destroy a struct with one
-        # field moved out, so swap an empty collection into its place.
+        # Take the parsed headers by swap rather than copying them: an
+        # empty collection goes into their place.
         var taken_headers = Headers()
         swap(taken_headers, parsed.headers)
 
@@ -242,6 +240,7 @@ struct HTTPRequest(Copyable, Encodable, Writable):
 
         return request^
 
+    @always_inline
     def __init__(
         out self,
         var uri: URI,
@@ -319,6 +318,8 @@ struct HTTPRequest(Copyable, Encodable, Writable):
         Answered against the header bytes directly — the `get(...).lower()`
         form built two Strings per request just to compare four characters.
         """
+        if self.headers.known_index(KH_CONNECTION) < 0:
+            return self.protocol == strHttp10
         if self.headers.has_token_ignore_case(HeaderKey.CONNECTION, "close"):
             return True
         if self.protocol != strHttp10:

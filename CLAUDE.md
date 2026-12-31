@@ -738,8 +738,8 @@ piece: an app that asks, a wire gate, then the lift.
   `login.mojo` itself) hold it.
 - **`form(req)`** (`src/form.mojo`) is `Optional`: None unless the content
   type is the form's, compared whole, so "not a form" cannot be read as an
-  empty one. Deliberately NOT factored out of `URI.parse`, which fills a
-  last-wins `Dict` by contract; `test_form.mojo`'s encoding table is the
+  empty one. Deliberately NOT factored out of `QueryMap`, which is
+  last-wins by contract; `test_form.mojo`'s encoding table is the
   anti-drift device, and stays a test rather than a shared loop.
 - **A resource over a table** (SPEC N46–N48, O25, D60–D62;
   docs/notes/a-resource-over-a-table.md). `Views.resource` is a

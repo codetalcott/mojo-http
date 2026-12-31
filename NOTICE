@@ -2230,6 +2230,16 @@ lightbug_http, as the package m0_server
         second cache line per worker on the shared page (the stride is 16
         slots) and, inverted, from a pass that stays open until the
         application has had its turn (`turn_handed`, `turn_over`).
+      - header.mojo, uri.mojo, cookie/request_cookie_jar.mojo,
+        http/request.mojo, http/response.mojo, io/bytes.mojo,
+        loop/request.mojo, framing.mojo, server.mojo,
+        event_loop_backend.mojo, c/epoll_backend.mojo,
+        c/kqueue_backend.mojo (2026-12-30): a request's cookies and query
+        are kept as text and read when asked for (`QueryMap` is a type of
+        its own and no longer a `Dict`; `URI.of_target` splits a path
+        without the whole parse), a `Headers` is one allocation, a status
+        line one write, and what each request hands on goes by address or
+        is inlined (docs/notes/what-a-call-copies.md).
 
     For the modification history carried into this repository:
         git log --no-merges -- packages/m0-http/lightbug_http \

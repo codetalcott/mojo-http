@@ -76,7 +76,7 @@ def test_pairs_skip_entries_with_no_value() raises:
 
     assert_equal(jar["a"], "1")
     assert_false("" in jar)
-    assert_equal(len(jar._inner), 1)
+    assert_equal(len(jar.to_dict()), 1)
 
 
 def test_lookup_is_case_sensitive_both_ways() raises:
@@ -204,7 +204,7 @@ def test_the_pairs_edges() raises:
     var empty = RequestCookieJar()
     empty.add_pairs("")
     empty.add_pairs("  ;; ; ")
-    assert_equal(len(empty._inner), 0)
+    assert_equal(len(empty.to_dict()), 0)
     var jar = RequestCookieJar()
     jar.add_pairs("=v; a=1;; b = 2 ; c=; =; d=4;")
     assert_false("" in jar, "a pair with no name is skipped")
@@ -213,7 +213,7 @@ def test_the_pairs_edges() raises:
     assert_equal(jar["b"], " 2")
     assert_equal(jar["c"], "")
     assert_equal(jar["d"], "4")
-    assert_equal(len(jar._inner), 4)
+    assert_equal(len(jar.to_dict()), 4)
     # A repeated name keeps its last value, as Django's `parse_cookie`.
     var twice = RequestCookieJar()
     twice.add_pairs("s=first; s=second")

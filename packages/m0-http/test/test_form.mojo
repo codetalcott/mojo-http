@@ -100,12 +100,12 @@ def test_form_accepts_parameters_and_any_case_on_the_content_type() raises:
 
 
 def test_decodes_exactly_as_the_query_parser_does() raises:
-    """The anti-drift device. `URI.parse` keeps its own twelve-line loop
-    because it fills a last-wins `Dict`; this module keeps repeats. They
+    """The anti-drift device. `QueryMap` has a parser of its own because a
+    repeated name has its last value there; this module keeps repeats. They
     must still decode every VALUE the same way, so one table of encodings
     goes through both, and for every key the query's value must equal the
-    form's LAST value for that key (the Dict's rule), with the same set of
-    distinct keys on both sides.
+    form's LAST value for that key, with the same set of distinct keys on
+    both sides.
 
     covers: N6
     """

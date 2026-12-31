@@ -55,6 +55,37 @@ struct ByteWriter(Writer):
         comptime for i in range(args.__len__()):
             args[i].write_to(self)
 
+    def reserve(mut self, more: Int):
+        """Make room for `more` bytes, so what writes them grows nothing."""
+        self._inner.reserve(len(self._inner) + more)
+
+    def write_status_line(mut self, protocol: Span[Byte, _], code: Int, text: Span[Byte, _]):
+        """`protocol code text\r\n`, as one reservation."""
+        var p = len(protocol)
+        var t = len(text)
+        var at = len(self._inner)
+        if not 100 <= code <= 999:
+            self.write_bytes(protocol)
+            self.write(" ", code, " ")
+            self.write_bytes(text)
+            self.write("\r\n")
+            return
+        self.reserve(p + t + 7)
+        var dst = self._inner.unsafe_ptr().unsafe_offset(at)
+        unsafe_memcpy(dest=dst, src=protocol.unsafe_ptr(), count=p)
+        dst = dst.unsafe_offset(p)
+        dst[] = 0x20
+        dst.unsafe_offset(1)[] = UInt8(0x30 + code // 100)
+        dst.unsafe_offset(2)[] = UInt8(0x30 + code // 10 % 10)
+        dst.unsafe_offset(3)[] = UInt8(0x30 + code % 10)
+        dst.unsafe_offset(4)[] = 0x20
+        dst = dst.unsafe_offset(5)
+        if t > 0:
+            unsafe_memcpy(dest=dst, src=text.unsafe_ptr(), count=t)
+        dst.unsafe_offset(t)[] = 0x0D
+        dst.unsafe_offset(t + 1)[] = 0x0A
+        self._inner._len = at + p + t + 7
+
     def write_header_line(mut self, name: Span[Byte, _], value: Span[Byte, _]):
         """`name: value\r\n` as one reservation and two copies.
 

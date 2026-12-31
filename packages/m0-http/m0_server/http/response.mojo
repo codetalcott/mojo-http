@@ -120,6 +120,7 @@ struct HTTPResponse(Encodable, Movable, Writable):
     whatever connection recycled the slot. 0 (`STREAM_GEN_NONE` in
     `offload.mojo`) means "not a channel stream"."""
 
+    @always_inline
     def __init__(
         out self,
         body_bytes: Span[Byte, _],
@@ -266,16 +267,18 @@ struct HTTPResponse(Encodable, Movable, Writable):
         var writer = ByteWriter(buf^)
         # The head's rules, here for `encode` too: an injected reason phrase is
         # emptied, an injected header or `Set-Cookie` line dropped.
-        writer.write(self.protocol, whitespace, self.status_code, whitespace)
-        if not span_breaks_header_line(self.status_text.as_bytes()):
-            writer.write(self.status_text)
-        writer.write(lineBreak)
+        var phrase = self.status_text.as_bytes()
+        writer.write_status_line(
+            self.protocol.as_bytes(), self.status_code,
+            phrase[:0] if span_breaks_header_line(phrase) else phrase,
+        )
         if self.headers.known_index(KH_SERVER) < 0:
-            writer.write("server: mojo-http", lineBreak)
+            writer.write_header_line("server".as_bytes(), "mojo-http".as_bytes())
         if self.headers.known_index(KH_DATE) < 0:
             write_header(writer, HeaderKey.DATE, http_date_now())
         self.headers.write_latin1_to(writer)
-        self.cookies.write_latin1_to(writer)
+        if not self.cookies.empty():
+            self.cookies.write_latin1_to(writer)
         writer.write(lineBreak)
         writer.consuming_write(self.body_raw^)
         return writer^.consume()
