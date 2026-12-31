@@ -304,6 +304,8 @@ struct HTTPRequest(Copyable, Encodable, Writable):
         Answered against the header bytes directly — the `get(...).lower()`
         form built two Strings per request just to compare four characters.
         """
+        if self.headers.known_index(KH_CONNECTION) < 0:
+            return self.protocol == strHttp10
         if self.headers.has_token_ignore_case(HeaderKey.CONNECTION, "close"):
             return True
         if self.protocol != strHttp10:

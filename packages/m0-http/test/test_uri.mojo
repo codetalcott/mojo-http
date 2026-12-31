@@ -189,7 +189,7 @@ def test_a_path_target_splits_as_the_whole_parser_splits_it() raises:
     seed(20261230)
     var letters = "ab?&=%+#/:@2F6".as_bytes()
     for _ in range(20_000):
-        var target = [UInt8(ord("/"))]
+        var target: List[UInt8] = [UInt8(ord("/"))]
         for _ in range(Int(random_ui64(0, 20))):
             target.append(letters[Int(random_ui64(0, UInt64(len(letters) - 1)))])
         check(String(unsafe_from_utf8=Span(target)))

@@ -221,10 +221,14 @@ struct ParsedRequestHeaders(Movable):
     var bytes_consumed: Int
     """Number of bytes consumed from the input buffer (includes the final \\r\\n\\r\\n)."""
 
+    @always_inline
     def content_length(self) -> Int:
         """Get the Content-Length header value, or 0 if not present."""
+        if self.headers.known_index(KH_CONTENT_LENGTH) < 0:
+            return 0
         return self.headers.content_length()
 
+    @always_inline
     def is_chunked_body(self) -> Bool:
         """Return True if Transfer-Encoding: chunked is present.
 
@@ -257,6 +261,7 @@ struct ParsedRequestHeaders(Movable):
         var last = trim_ows(te, a, len(te))
         return name_is(te[last[0]:last[1]], "chunked")
 
+    @always_inline
     def faulty_framing(self) -> Bool:
         """Whether RFC 9112 §6.1 calls this request's framing faulty.
 
@@ -270,8 +275,8 @@ struct ParsedRequestHeaders(Movable):
         request pipelined behind it was answered too.
         """
         return (
-            self.protocol == "HTTP/1.0"
-            and self.headers.known_index(KH_TRANSFER_ENCODING) >= 0
+            self.headers.known_index(KH_TRANSFER_ENCODING) >= 0
+            and self.protocol == "HTTP/1.0"
         )
 
 @fieldwise_init
@@ -626,6 +631,7 @@ struct Headers(Copyable, Writable):
             self._move_to(copy._buf, copy._count, len(copy._buf) + ENTRY_BYTES * copy._count)
             self._count = copy._count
 
+    @always_inline
     def _move_to(mut self, source: List[Byte], entries: Int, capacity: Int):
         """Take `source`'s bytes and its entries into a new allocation."""
         var grown = List[Byte](capacity=capacity)
@@ -648,13 +654,14 @@ struct Headers(Copyable, Writable):
         entries, growing geometrically: `List` reserves exactly."""
         var needed = len(self._buf) + bytes + ENTRY_BYTES * (self._count + entries)
         if self._buf.capacity() < needed:
-            self._grow(max(needed, 2 * self._buf.capacity(), 256))
+            Self._grow(Pointer(to=self), max(needed, 2 * self._buf.capacity(), 256))
 
+    @staticmethod
     @no_inline
-    def _grow(mut self, capacity: Int):
+    def _grow(to: MutPointer[Self, _], capacity: Int):
         var old = List[Byte]()
-        swap(old, self._buf)
-        self._move_to(old, self._count, capacity)
+        swap(old, to[]._buf)
+        to[]._move_to(old, to[]._count, capacity)
 
     @always_inline
     def _entry(self, i: Int) -> SIMD[DType.int32, 4]:
@@ -852,6 +859,7 @@ struct Headers(Copyable, Writable):
         """
         self._room(bytes, entries)
 
+    @always_inline
     def set_bytes(mut self, name: Span[Byte, _], value: Span[Byte, _]):
         """Insert or overwrite, taking both sides as raw bytes.
 
@@ -866,9 +874,19 @@ struct Headers(Copyable, Writable):
         """
         self._set_bytes(name, value, known_header_id(name))
 
+    @always_inline
     def _set_bytes(mut self, name: Span[Byte, _], value: Span[Byte, _], kid: Int):
         """`set_bytes` with the name already classified (`known_header_id`),
         so the parser, which dispatches on the id anyway, classifies once."""
+        Self._set_at(Pointer(to=self), name, value, kid)
+
+    @staticmethod
+    def _set_at(to: MutPointer[Self, _], name: Span[Byte, _], value: Span[Byte, _], kid: Int):
+        """`_set_bytes`, on the collection's address: a `mut self` this small
+        is copied in and stored back at every call
+        (docs/notes/mut-arguments-and-raw-addresses.md), and there is a call
+        a header."""
+        ref self = to[]
         var i: Int
         if kid >= 0:
             i = Int(self._known[kid])
@@ -941,6 +959,7 @@ struct Headers(Copyable, Writable):
         """
         self.set_int_known(known_header_id(key.as_bytes()), key.as_bytes(), value)
 
+    @always_inline
     def set_int_known(mut self, kid: Int, name: Span[Byte, _], value: Int):
         """`set_int` for a name already classified; -1 is any other name."""
         var digits = Array[Byte, 20](fill=0)
@@ -990,7 +1009,7 @@ struct Headers(Copyable, Writable):
         Reads the digits where they are stored; the Dict version built a
         String first, on a path that runs for every request with a body.
         """
-        var i = self._find(HeaderKey.CONTENT_LENGTH.as_bytes())
+        var i = self.known_index(KH_CONTENT_LENGTH)
         if i < 0:
             return 0
         var value = self.value_span(i)
