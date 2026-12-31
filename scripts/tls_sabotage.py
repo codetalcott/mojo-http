@@ -404,16 +404,24 @@ RULES = [
 ]
 
 
+_wsgi_sabotaged = False  # `m0_wsgi.mojoc` was last built from an edited tree
+
+
 def build(paths) -> Outcome | None:
     """Rebuild what the edited files reach; None once it built.
 
     `build-serve` compiles `m0serve.mojo` against `m0_wsgi.mojoc`, so an
     edit to `packages/m0-wsgi/src` needs `build-wsgi` first or the binary
     holds the unsabotaged package and the rule looks guarded when nothing
-    was tested. The fork resolves from source in `build-serve`."""
+    was tested. The build after that one needs it as well, whatever it
+    edits: the package still holds the last rule's sabotage, and a gate can
+    fail on that. The fork resolves from source in `build-serve`."""
+    global _wsgi_sabotaged
+    edits_wsgi = any(Path(p).parts[:3] == WSGI_SRC for p in paths)
     tasks = ["build-serve"]
-    if any(Path(p).parts[:3] == WSGI_SRC for p in paths):
+    if edits_wsgi or _wsgi_sabotaged:
         tasks.insert(0, "build-wsgi")
+    _wsgi_sabotaged = _wsgi_sabotaged or edits_wsgi
     for task in tasks:
         p = run_command([POE, task], timeout=1800)
         if p.timed_out:
@@ -423,6 +431,7 @@ def build(paths) -> Outcome | None:
             return Outcome.unbuilt(
                 f"`poe {task}`: " + (said.group(0).strip() if said else last_line(p.output)),
                 p.output)
+    _wsgi_sabotaged = edits_wsgi
     return None
 
 
