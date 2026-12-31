@@ -95,7 +95,7 @@ RULES = [
          "        if self.lib.value().has_pending(ssl):\n            self._owe(slot)\n"
          "        else:\n            self.more[slot] = False\n        return UInt(got)",
          "        self.more[slot] = False\n        return UInt(got)",
-         gate=SMOKE),
+         gate=SMOKE, expect="sent in one TLS record was not answered"),
     # H1: a static file leaves `sendfile` for the TLS write.
     rule("a static file through the SSL", RESPONSE,
          "    if tls.ssl[slot] != 0:\n        return _pump_body_fd_tls(tls, slot, provision)\n",
