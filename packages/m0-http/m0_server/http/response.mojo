@@ -120,6 +120,7 @@ struct HTTPResponse(Encodable, Movable, Writable):
     whatever connection recycled the slot. 0 (`STREAM_GEN_NONE` in
     `offload.mojo`) means "not a channel stream"."""
 
+    @always_inline
     def __init__(
         out self,
         body_bytes: Span[Byte, _],

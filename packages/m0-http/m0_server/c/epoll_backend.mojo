@@ -27,7 +27,7 @@ from m0_server.c.fd import Fd
 from m0_server.c.pipe import close_fd
 from m0_server.c.socket_error import SysError
 from m0_server.event_loop_backend import (
-    ConstructibleBackend, EventLoopBackend, _MAX_EVENTS,
+    BY_ADDRESS, ConstructibleBackend, EventLoopBackend, _MAX_EVENTS,
 )
 from std.ffi import ErrNo, c_int, get_errno
 from std.memory.alloc import unsafe_alloc
@@ -88,6 +88,7 @@ struct EpollBackend(ConstructibleBackend):
     # The kernel refused `epoll_pwait2` once; `wait_ns` rounds up to
     # `epoll_wait`'s milliseconds from then on.
     var _no_pwait2: Bool
+    var _by_address: Array[UInt8, BY_ADDRESS]
 
     def __init__(out self) raises:
         var epfd_raw = epoll_create1(c_int(O_CLOEXEC))
@@ -100,6 +101,7 @@ struct EpollBackend(ConstructibleBackend):
         self._timer_fds = List[Int32](length=_TIMER_MAP_START, fill=-1)
         self._n_ready = 0
         self._no_pwait2 = False
+        self._by_address = Array[UInt8, BY_ADDRESS](fill=0)
 
     def __deinit__(deinit self):
         """Close every timerfd still held, then the epoll instance, and free

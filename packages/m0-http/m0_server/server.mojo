@@ -398,6 +398,7 @@ struct SpareBuffers(Movable):
         self.held = 0
         self.size = size
 
+    @always_inline
     def lend(mut self) -> Bytes:
         """An empty buffer with room for one read."""
         if len(self.free) == 0:
@@ -406,6 +407,7 @@ struct SpareBuffers(Movable):
         self.held -= buffer.capacity()
         return buffer^
 
+    @always_inline
     def take_back(mut self, mut buffer: Bytes):
         """Take `buffer`'s allocation, leaving it empty with none. Kept for
         the next `lend`, or freed: one smaller than a read, which would only
@@ -465,6 +467,7 @@ struct ProvisionPool(Movable):
         for _ in range(capacity):
             self.provisions.append(ConnectionProvision(config))
 
+    @always_inline
     def borrow(mut self) raises ProvisionError -> Int:
         """Allocate a slot. O(1) via leading-zero count on bitmask words."""
         for w in range(self.num_words):
@@ -476,6 +479,7 @@ struct ProvisionPool(Movable):
                 return w * 64 + bit_pos
         raise ProvisionPoolExhaustedError()
 
+    @always_inline
     def release(mut self, index: Int):
         """Release a slot. O(1) bit set."""
         var w = index // 64

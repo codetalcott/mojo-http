@@ -330,6 +330,7 @@ struct URI(Copyable, Writable):
     var request_uri: String
 
     @staticmethod
+    @always_inline
     def of_target(target: String, host: String, port: Optional[UInt16]) -> URI:
         """The URI of a request whose target is a path and perhaps a query,
         or `*`, at a server on `host` and `port`.

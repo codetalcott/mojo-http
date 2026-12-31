@@ -1038,6 +1038,7 @@ struct Headers(Copyable, Writable):
                 lineBreak,
             )
 
+    @always_inline
     def write_latin1_to(self, mut writer: ByteWriter):
         """Write headers with values transcoded to ISO-8859-1 for the wire.
 
@@ -1219,6 +1220,7 @@ def host_value_is_valid(value: Span[Byte, _]) -> Bool:
     return True
 
 
+@always_inline
 def parse_request_headers(
     buffer: Span[Byte, _],
 ) raises RequestParseError -> ParsedRequestHeaders:

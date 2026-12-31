@@ -123,6 +123,7 @@ struct HTTPRequest(Copyable, Encodable, Writable):
     does (rate limits, allow-lists, audit logs) rather than erroring."""
 
     @staticmethod
+    @always_inline
     def from_parsed(
         server_host: String,
         server_port: Optional[UInt16],
@@ -227,6 +228,7 @@ struct HTTPRequest(Copyable, Encodable, Writable):
 
         return request^
 
+    @always_inline
     def __init__(
         out self,
         var uri: URI,
