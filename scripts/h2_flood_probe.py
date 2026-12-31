@@ -279,6 +279,7 @@ def main():
             "--port", str(PORT), "--http2", "--blocking-threads", "4",
             "--max-keepalive-requests", "0"]
     log = os.path.join(os.environ.get("SMOKE_DIR", "."), "h2-flood.log")
+    phase("the server starts")
     with server(argv, (HOST, PORT), log=log) as proc:
         worst = 0
         for name in WANT or [*FLOODS, "long-block"]:
@@ -287,6 +288,7 @@ def main():
                 long_block()
             else:
                 worst = max(worst, flood(name, proc.pid))
+        phase("the server stops")
     if proc.returncode != 0:
         fail("the server exited %s" % proc.returncode)
     print("worst_ms %.1f" % worst)

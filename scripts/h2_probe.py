@@ -545,6 +545,7 @@ def run(prefix):
 def main(files):
     with open(os.path.join(files, "big.bin"), "wb") as f:
         f.write(FILE)
+    phase("%s: the server starts" % ARM)
     if ARM in ("ends", "pressure", "off"):
         n = run({"ends": "e_", "pressure": "p_", "off": "o_"}[ARM])
     else:
@@ -557,6 +558,7 @@ def main(files):
         app = "h2_app:asgi" if ARM in ("asgi", "inverted") else "h2_app"
         with serving(*flags, app=app, tls=ARM == "tls", **env) as proc:
             n = run("x_")
+            phase("%s: the server stops" % ARM)
         if proc.returncode != 0:
             fail("%s: the server exited %s" % (ARM, proc.returncode))
     print("h2_probe: %s OK, %d checks" % (ARM, n))
