@@ -1,0 +1,321 @@
+{
+  "bench": "layer_split",
+  "recorded_utc": "2026-12-31T19:08:58+00:00",
+  "environment": {
+    "version": "1.21.0",
+    "git_sha": "d1173260",
+    "source_stamp": "",
+    "git_dirty": false,
+    "os": "Darwin 27.2.0",
+    "machine": "arm64",
+    "python": "Python 3.14.7 (main, Aug 14 2026, 15:24:10) [Clang 22.1.3 ]",
+    "mojo": "Mojo 1.3.0 (421b1046)",
+    "granian": "granian 2.8.10",
+    "wrk": "wrk 4.2.0 [kqueue] Copyright (C) 2012 Will Glozer",
+    "numpy": "2.5.3",
+    "cpu": "Apple M4",
+    "cores_physical": "10",
+    "os_build": "macOS 27.2.1 (26B131)",
+    "memory_bytes": "17179869184",
+    "cores_performance": "4",
+    "cores_efficiency": "6",
+    "power_source": "AC Power",
+    "low_power_mode": "0",
+    "thermal": "No thermal warning level has been recorded; No performance warning level has been recorded; No CPU power status has been recorded"
+  },
+  "parameters": {
+    "duration": "10s",
+    "connections": "16",
+    "rounds": "3",
+    "accepted_drift": "layer-split-20261208T213939Z.json"
+  },
+  "definitions": {
+    "medians.rps_per_core": "median rps across rounds / median cores across rounds; the figure docs/BENCHMARKS.md renders",
+    "medians.rps_per_core_rounds": "median across rounds of each round's own rps per core",
+    "cores": "process CPU seconds over wall seconds during the measured window"
+  },
+  "rows": [
+    {
+      "round": 1,
+      "name": "hello(no python,1proc)",
+      "rps": 267127.58,
+      "p50_us": 46.0,
+      "p90_us": 88.0,
+      "p99_us": 104.0,
+      "max_us": 6100.0,
+      "cores": 0.99
+    },
+    {
+      "round": 1,
+      "name": "m0serve+bare w1 bt0",
+      "rps": 153520.99,
+      "p50_us": 90.0,
+      "p90_us": 173.0,
+      "p99_us": 195.0,
+      "max_us": 17040.0,
+      "cores": 0.99
+    },
+    {
+      "round": 1,
+      "name": "m0serve+bare w1 bt1",
+      "rps": 212575.19,
+      "p50_us": 61.0,
+      "p90_us": 86.0,
+      "p99_us": 135.0,
+      "max_us": 13110.0,
+      "cores": 1.75
+    },
+    {
+      "round": 1,
+      "name": "m0serve+bare zero-config",
+      "rps": 181955.65,
+      "p50_us": 70.0,
+      "p90_us": 111.0,
+      "p99_us": 225.0,
+      "max_us": 13880.0,
+      "cores": 1.66
+    },
+    {
+      "round": 1,
+      "name": "granian+bare w1",
+      "rps": 199665.29,
+      "p50_us": 67.0,
+      "p90_us": 92.0,
+      "p99_us": 129.0,
+      "max_us": 757.0,
+      "cores": 1.79
+    },
+    {
+      "round": 1,
+      "name": "m0serve+bare w4 bt1",
+      "rps": 159323.9,
+      "p50_us": 83.0,
+      "p90_us": 113.0,
+      "p99_us": 143.0,
+      "max_us": 9640.0,
+      "cores": 4.52
+    },
+    {
+      "round": 1,
+      "name": "granian+bare w4",
+      "rps": 156237.41,
+      "p50_us": 86.0,
+      "p90_us": 123.0,
+      "p99_us": 161.0,
+      "max_us": 808.0,
+      "cores": 4.28
+    },
+    {
+      "round": 2,
+      "name": "hello(no python,1proc)",
+      "rps": 268863.67,
+      "p50_us": 45.0,
+      "p90_us": 87.0,
+      "p99_us": 101.0,
+      "max_us": 4840.0,
+      "cores": 0.98
+    },
+    {
+      "round": 2,
+      "name": "m0serve+bare w1 bt0",
+      "rps": 159460.81,
+      "p50_us": 86.0,
+      "p90_us": 165.0,
+      "p99_us": 184.0,
+      "max_us": 16760.0,
+      "cores": 0.99
+    },
+    {
+      "round": 2,
+      "name": "m0serve+bare w1 bt1",
+      "rps": 215238.16,
+      "p50_us": 60.0,
+      "p90_us": 84.0,
+      "p99_us": 128.0,
+      "max_us": 10090.0,
+      "cores": 1.76
+    },
+    {
+      "round": 2,
+      "name": "m0serve+bare zero-config",
+      "rps": 212678.93,
+      "p50_us": 61.0,
+      "p90_us": 85.0,
+      "p99_us": 141.0,
+      "max_us": 17190.0,
+      "cores": 1.77
+    },
+    {
+      "round": 2,
+      "name": "granian+bare w1",
+      "rps": 194665.78,
+      "p50_us": 68.0,
+      "p90_us": 96.0,
+      "p99_us": 147.0,
+      "max_us": 6640.0,
+      "cores": 1.78
+    },
+    {
+      "round": 2,
+      "name": "m0serve+bare w4 bt1",
+      "rps": 157710.85,
+      "p50_us": 84.0,
+      "p90_us": 113.0,
+      "p99_us": 150.0,
+      "max_us": 9500.0,
+      "cores": 4.51
+    },
+    {
+      "round": 2,
+      "name": "granian+bare w4",
+      "rps": 152802.26,
+      "p50_us": 86.0,
+      "p90_us": 136.0,
+      "p99_us": 184.0,
+      "max_us": 801.0,
+      "cores": 4.12
+    },
+    {
+      "round": 3,
+      "name": "hello(no python,1proc)",
+      "rps": 269714.8,
+      "p50_us": 45.0,
+      "p90_us": 87.0,
+      "p99_us": 99.0,
+      "max_us": 8080.0,
+      "cores": 0.99
+    },
+    {
+      "round": 3,
+      "name": "m0serve+bare w1 bt0",
+      "rps": 157241.12,
+      "p50_us": 88.0,
+      "p90_us": 168.0,
+      "p99_us": 188.0,
+      "max_us": 13710.0,
+      "cores": 0.99
+    },
+    {
+      "round": 3,
+      "name": "m0serve+bare w1 bt1",
+      "rps": 216222.41,
+      "p50_us": 60.0,
+      "p90_us": 83.0,
+      "p99_us": 124.0,
+      "max_us": 980.0,
+      "cores": 1.76
+    },
+    {
+      "round": 3,
+      "name": "m0serve+bare zero-config",
+      "rps": 214670.55,
+      "p50_us": 61.0,
+      "p90_us": 84.0,
+      "p99_us": 131.0,
+      "max_us": 18990.0,
+      "cores": 1.75
+    },
+    {
+      "round": 3,
+      "name": "granian+bare w1",
+      "rps": 197961.09,
+      "p50_us": 67.0,
+      "p90_us": 93.0,
+      "p99_us": 137.0,
+      "max_us": 2060.0,
+      "cores": 1.79
+    },
+    {
+      "round": 3,
+      "name": "m0serve+bare w4 bt1",
+      "rps": 159269.39,
+      "p50_us": 83.0,
+      "p90_us": 113.0,
+      "p99_us": 142.0,
+      "max_us": 3750.0,
+      "cores": 4.51
+    },
+    {
+      "round": 3,
+      "name": "granian+bare w4",
+      "rps": 155254.21,
+      "p50_us": 85.0,
+      "p90_us": 127.0,
+      "p99_us": 169.0,
+      "max_us": 438.0,
+      "cores": 4.34
+    }
+  ],
+  "medians": {
+    "hello(no python,1proc)": {
+      "rounds": 3,
+      "rps": 268863.67,
+      "cores": 0.99,
+      "rps_per_core": 271579,
+      "rps_per_core_rounds": 272439,
+      "p99_us": 101.0,
+      "p99_us_min": 99.0,
+      "p99_us_max": 104.0
+    },
+    "m0serve+bare w1 bt0": {
+      "rounds": 3,
+      "rps": 157241.12,
+      "cores": 0.99,
+      "rps_per_core": 158829,
+      "rps_per_core_rounds": 158829,
+      "p99_us": 188.0,
+      "p99_us_min": 184.0,
+      "p99_us_max": 195.0
+    },
+    "m0serve+bare w1 bt1": {
+      "rounds": 3,
+      "rps": 215238.16,
+      "cores": 1.76,
+      "rps_per_core": 122294,
+      "rps_per_core_rounds": 122294,
+      "p99_us": 128.0,
+      "p99_us_min": 124.0,
+      "p99_us_max": 135.0
+    },
+    "m0serve+bare zero-config": {
+      "rounds": 3,
+      "rps": 212678.93,
+      "cores": 1.75,
+      "rps_per_core": 121531,
+      "rps_per_core_rounds": 120158,
+      "p99_us": 141.0,
+      "p99_us_min": 131.0,
+      "p99_us_max": 225.0
+    },
+    "granian+bare w1": {
+      "rounds": 3,
+      "rps": 197961.09,
+      "cores": 1.79,
+      "rps_per_core": 110593,
+      "rps_per_core_rounds": 110593,
+      "p99_us": 137.0,
+      "p99_us_min": 129.0,
+      "p99_us_max": 147.0
+    },
+    "m0serve+bare w4 bt1": {
+      "rounds": 3,
+      "rps": 159269.39,
+      "cores": 4.51,
+      "rps_per_core": 35315,
+      "rps_per_core_rounds": 35249,
+      "p99_us": 143.0,
+      "p99_us_min": 142.0,
+      "p99_us_max": 150.0
+    },
+    "granian+bare w4": {
+      "rounds": 3,
+      "rps": 155254.21,
+      "cores": 4.28,
+      "rps_per_core": 36274,
+      "rps_per_core_rounds": 36504,
+      "p99_us": 169.0,
+      "p99_us_min": 161.0,
+      "p99_us_max": 184.0
+    }
+  }
+}

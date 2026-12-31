@@ -1,0 +1,933 @@
+{
+ "b": "LF24",
+ "rounds": 5,
+ "fast_requests": 300,
+ "environment": {
+  "git_sha": "d1173260123046f52b3285f11893a599c9e64a83",
+  "git_dirty": false,
+  "os": "macOS-27.2.1-arm64-arm-64bit-Mach-O",
+  "machine": "arm64",
+  "recorded_utc": "2026-12-31T18:58:00.180816+00:00"
+ },
+ "cells": [
+  {
+   "round": 1,
+   "arm": "A",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:31, 1 user, load averages: 1.23 1.39 1.58",
+    "ps": [
+     " %CPU COMM",
+     " 80.4 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  3.7 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     "  2.8 uv",
+     "  2.5 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  1.9 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  1.2 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)",
+     "  0.7 /bin/bash"
+    ]
+   },
+   "p50_ms": 0.07770850788801908,
+   "p99_ms": 0.11866702698171139,
+   "n": 300
+  },
+  {
+   "round": 1,
+   "arm": "A",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:31, 1 user, load averages: 1.23 1.39 1.58",
+    "ps": [
+     " %CPU COMM",
+     " 80.9 /opt/homebrew/opt/syncthing/bin/syncthing",
+     " 12.2 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  7.0 /usr/libexec/syspolicyd",
+     "  6.7 /usr/libexec/trustd",
+     "  2.7 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     "  2.3 /System/Library/PrivateFrameworks/XprotectFramework.framework/Versions/A/XPCServices/XprotectService.xpc/Contents/MacOS/XprotectService",
+     "  1.2 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)"
+    ]
+   },
+   "p50_ms": 0.11020805686712265,
+   "p99_ms": 0.8718749741092324,
+   "n": 300
+  },
+  {
+   "round": 1,
+   "arm": "A",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:31, 1 user, load averages: 1.23 1.39 1.58",
+    "ps": [
+     " %CPU COMM",
+     " 80.4 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  9.2 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)",
+     "  6.1 /usr/libexec/secd",
+     "  5.9 /Users/williamtalcott/.vscode/extensions/anthropic.claude-code-2.1.358-darwin-arm64/resources/native-binary/claude",
+     "  3.1 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine",
+     "  3.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+     "  3.0 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3"
+    ]
+   },
+   "p50_ms": 0.09622896322980523,
+   "p99_ms": 0.20399992354214191,
+   "n": 300
+  },
+  {
+   "round": 1,
+   "arm": "A",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:31, 1 user, load averages: 1.23 1.39 1.58",
+    "ps": [
+     " %CPU COMM",
+     " 78.3 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  6.0 /usr/libexec/secd",
+     "  5.6 /usr/libexec/airportd",
+     "  5.4 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)",
+     "  4.6 /Library/Apple/System/Library/PrivateFrameworks/RemotePairing.framework/Versions/A/XPCServices/remotepairingd.xpc/Contents/MacOS/remotepairingd",
+     "  4.3 /System/Library/Frameworks/AddressBook.framework/Versions/A/Helpers/AddressBookSourceSync.app/Contents/MacOS/AddressBookSourceSync",
+     "  4.0 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer"
+    ]
+   },
+   "ms_per_request": 0.661,
+   "p99_ms": 19.78,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  },
+  {
+   "round": 1,
+   "arm": "LF24",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.50 1.44 1.60",
+    "ps": [
+     " %CPU COMM",
+     "113.9 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  1.7 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Resources/backgroundtaskmanagementd",
+     "  1.0 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds",
+     "  0.6 /usr/sbin/distnoted",
+     "  0.6 /usr/sbin/distnoted",
+     "  0.4 /System/Library/CoreServices/Dock.app/Contents/MacOS/Dock",
+     "  0.3 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter"
+    ]
+   },
+   "p50_ms": 0.07866648957133293,
+   "p99_ms": 0.12550002429634333,
+   "n": 300
+  },
+  {
+   "round": 1,
+   "arm": "LF24",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.50 1.44 1.60",
+    "ps": [
+     " %CPU COMM",
+     " 92.0 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  4.5 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  4.3 /usr/libexec/syspolicyd",
+     "  3.2 /System/Library/PrivateFrameworks/XprotectFramework.framework/Versions/A/XPCServices/XprotectService.xpc/Contents/MacOS/XprotectService",
+     "  1.0 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+     "  0.5 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Resources/backgroundtaskmanagementd",
+     "  0.3 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds"
+    ]
+   },
+   "p50_ms": 0.09466649498790503,
+   "p99_ms": 0.21287496201694012,
+   "n": 300
+  },
+  {
+   "round": 1,
+   "arm": "LF24",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.50 1.44 1.60",
+    "ps": [
+     " %CPU COMM",
+     " 88.6 /opt/homebrew/opt/syncthing/bin/syncthing",
+     " 69.6 /System/Library/Frameworks/AddressBook.framework/Versions/A/Helpers/AddressBookSourceSync.app/Contents/MacOS/AddressBookSourceSync",
+     " 68.7 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)",
+     " 19.9 /usr/libexec/trustd",
+     "  8.8 /System/Library/PrivateFrameworks/AOSKit.framework/Versions/A/XPCServices/com.apple.iCloudHelper.xpc/Contents/MacOS/com.apple.iCloudHelper",
+     "  3.7 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN",
+     "  3.0 /usr/libexec/logd"
+    ]
+   },
+   "p50_ms": 0.09054149268195033,
+   "p99_ms": 0.2763329539448023,
+   "n": 300
+  },
+  {
+   "round": 1,
+   "arm": "LF24",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.50 1.44 1.60",
+    "ps": [
+     " %CPU COMM",
+     "110.4 /opt/homebrew/opt/syncthing/bin/syncthing",
+     " 19.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)",
+     " 14.7 /System/Library/Frameworks/Contacts.framework/Support/contactsd",
+     " 13.7 /usr/libexec/knowledge-agent",
+     "  8.4 /System/Library/Frameworks/AddressBook.framework/Versions/A/Helpers/AddressBookSourceSync.app/Contents/MacOS/AddressBookSourceSync",
+     "  4.1 /System/Library/PrivateFrameworks/IMDPersistence.framework/XPCServices/IMDPersistenceAgent.xpc/Contents/MacOS/IMDPersistenceAgent",
+     "  4.0 /System/Library/PrivateFrameworks/TelephonyUtilities.framework/callservicesd"
+    ]
+   },
+   "ms_per_request": 0.658,
+   "p99_ms": 15.87,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  },
+  {
+   "round": 2,
+   "arm": "A",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.82 1.51 1.62",
+    "ps": [
+     " %CPU COMM",
+     "112.8 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  1.6 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+     "  1.2 /System/Library/Frameworks/Contacts.framework/Support/contactsd",
+     "  1.0 /usr/libexec/knowledge-agent",
+     "  0.4 /System/Library/Frameworks/AddressBook.framework/Versions/A/Helpers/AddressBookSourceSync.app/Contents/MacOS/AddressBookSourceSync",
+     "  0.2 /usr/libexec/gamed",
+     "  0.2 /usr/libexec/airportd"
+    ]
+   },
+   "p50_ms": 0.07374997949227691,
+   "p99_ms": 0.1050001010298729,
+   "n": 300
+  },
+  {
+   "round": 2,
+   "arm": "A",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.82 1.51 1.62",
+    "ps": [
+     " %CPU COMM",
+     "117.1 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  4.3 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  1.8 /usr/libexec/syspolicyd",
+     "  0.6 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+     "  0.4 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine",
+     "  0.4 /System/Library/Frameworks/Contacts.framework/Support/contactsd",
+     "  0.3 /System/Library/Frameworks/AddressBook.framework/Versions/A/Helpers/AddressBookSourceSync.app/Contents/MacOS/AddressBookSourceSync"
+    ]
+   },
+   "p50_ms": 0.09422953007742763,
+   "p99_ms": 0.1816670410335064,
+   "n": 300
+  },
+  {
+   "round": 2,
+   "arm": "A",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.82 1.51 1.62",
+    "ps": [
+     " %CPU COMM",
+     "118.8 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  8.8 /System/Library/Frameworks/Contacts.framework/Support/contactsd",
+     "  7.2 /System/Library/PrivateFrameworks/CoreSuggestions.framework/Versions/A/Support/suggestd",
+     "  2.2 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.6 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Resources/backgroundtaskmanagementd",
+     "  0.1 /usr/libexec/clocksyncd",
+     "  0.1 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd"
+    ]
+   },
+   "p50_ms": 0.09558303281664848,
+   "p99_ms": 0.161041971296072,
+   "n": 300
+  },
+  {
+   "round": 2,
+   "arm": "A",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.75 1.50 1.62",
+    "ps": [
+     " %CPU COMM",
+     "116.6 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  1.5 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.2 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN",
+     "  0.2 /System/Library/PrivateFrameworks/CoreSuggestions.framework/Versions/A/Support/suggestd",
+     "  0.2 /System/Library/Frameworks/Contacts.framework/Support/contactsd",
+     "  0.1 /usr/libexec/clocksyncd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter"
+    ]
+   },
+   "ms_per_request": 0.658,
+   "p99_ms": 15.88,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  },
+  {
+   "round": 2,
+   "arm": "LF24",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.85 1.52 1.62",
+    "ps": [
+     " %CPU COMM",
+     " 94.1 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  0.4 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Resources/backgroundtaskmanagementd",
+     "  0.1 /usr/sbin/distnoted",
+     "  0.1 /usr/libexec/clocksyncd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+     "  0.0 /bin/bash"
+    ]
+   },
+   "p50_ms": 0.07416651351377368,
+   "p99_ms": 0.10654202196747065,
+   "n": 300
+  },
+  {
+   "round": 2,
+   "arm": "LF24",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.85 1.52 1.62",
+    "ps": [
+     " %CPU COMM",
+     " 93.7 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  1.2 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.2 /usr/sbin/notifyd",
+     "  0.1 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Resources/backgroundtaskmanagementd",
+     "  0.1 /usr/libexec/clocksyncd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /usr/libexec/logd"
+    ]
+   },
+   "p50_ms": 0.09570806287229061,
+   "p99_ms": 0.17379201017320156,
+   "n": 300
+  },
+  {
+   "round": 2,
+   "arm": "LF24",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.79 1.51 1.62",
+    "ps": [
+     " %CPU COMM",
+     " 69.6 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  2.1 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  1.1 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine",
+     "  0.8 /usr/sbin/bluetoothd",
+     "  0.3 /usr/libexec/searchpartyd",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  0.1 /usr/libexec/sharingd"
+    ]
+   },
+   "p50_ms": 0.09606254752725363,
+   "p99_ms": 0.181750045157969,
+   "n": 300
+  },
+  {
+   "round": 2,
+   "arm": "LF24",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.79 1.51 1.62",
+    "ps": [
+     " %CPU COMM",
+     " 90.7 /opt/homebrew/opt/syncthing/bin/syncthing",
+     "  1.7 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.3 /usr/libexec/searchpartyd",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  0.1 /usr/sbin/bluetoothd",
+     "  0.1 /usr/libexec/airportd",
+     "  0.1 /usr/libexec/clocksyncd"
+    ]
+   },
+   "ms_per_request": 0.658,
+   "p99_ms": 15.86,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  },
+  {
+   "round": 3,
+   "arm": "A",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.74 1.51 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  0.7 /Library/SystemExtensions/D3E70E17-CA7D-4439-B467-1765840B6F4B/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension",
+     "  0.3 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+     "  0.1 /usr/libexec/syspolicyd",
+     "  0.1 /usr/libexec/symptomsd",
+     "  0.1 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+     "  0.1 /usr/libexec/clocksyncd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter"
+    ]
+   },
+   "p50_ms": 0.07368746446445584,
+   "p99_ms": 0.09904196485877037,
+   "n": 300
+  },
+  {
+   "round": 3,
+   "arm": "A",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.74 1.51 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  1.2 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.4 /Library/SystemExtensions/D3E70E17-CA7D-4439-B467-1765840B6F4B/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension",
+     "  0.3 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+     "  0.2 /usr/sbin/notifyd",
+     "  0.1 /usr/libexec/sharingd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /usr/libexec/syspolicyd"
+    ]
+   },
+   "p50_ms": 0.12520852033048868,
+   "p99_ms": 0.21524995099753141,
+   "n": 300
+  },
+  {
+   "round": 3,
+   "arm": "A",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.74 1.51 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  3.0 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  0.1 /usr/libexec/clocksyncd",
+     "  0.1 /usr/sbin/systemstats",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  0.1 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN"
+    ]
+   },
+   "p50_ms": 0.1268544583581388,
+   "p99_ms": 0.503125018440187,
+   "n": 300
+  },
+  {
+   "round": 3,
+   "arm": "A",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.74 1.51 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  4.7 /usr/libexec/airportd",
+     "  2.9 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN",
+     "  2.5 /usr/libexec/runningboardd",
+     "  2.4 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  1.7 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+     "  1.4 /usr/libexec/wifip2pd",
+     "  1.0 /Library/Apple/System/Library/PrivateFrameworks/RemotePairing.framework/Versions/A/XPCServices/remotepairingd.xpc/Contents/MacOS/remotepairingd"
+    ]
+   },
+   "ms_per_request": 0.658,
+   "p99_ms": 15.85,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  },
+  {
+   "round": 3,
+   "arm": "LF24",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.78 1.53 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  0.6 /System/Applications/Notes.app/Contents/MacOS/Notes",
+     "  0.6 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.4 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN",
+     "  0.3 /usr/sbin/bluetoothd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /usr/libexec/rapportd",
+     "  0.1 /usr/libexec/sharingd"
+    ]
+   },
+   "p50_ms": 0.07931300206109881,
+   "p99_ms": 0.10958407074213028,
+   "n": 300
+  },
+  {
+   "round": 3,
+   "arm": "LF24",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.78 1.53 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  0.6 /System/Applications/Notes.app/Contents/MacOS/Notes",
+     "  0.6 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.4 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN",
+     "  0.3 /usr/sbin/bluetoothd",
+     "  0.1 /usr/libexec/opendirectoryd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /usr/libexec/rapportd"
+    ]
+   },
+   "p50_ms": 0.1229585031978786,
+   "p99_ms": 0.2061250852420926,
+   "n": 300
+  },
+  {
+   "round": 3,
+   "arm": "LF24",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.78 1.53 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  3.1 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  1.0 /usr/libexec/airportd",
+     "  0.5 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN",
+     "  0.4 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+     "  0.3 /usr/libexec/logd",
+     "  0.3 /System/Applications/Notes.app/Contents/MacOS/Notes",
+     "  0.2 /Library/SystemExtensions/D3E70E17-CA7D-4439-B467-1765840B6F4B/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension"
+    ]
+   },
+   "p50_ms": 0.1221455167979002,
+   "p99_ms": 0.18754100892692804,
+   "n": 300
+  },
+  {
+   "round": 3,
+   "arm": "LF24",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:58  up 6 days,  2:32, 1 user, load averages: 1.78 1.53 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  2.9 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  1.3 /System/Applications/Notes.app/Contents/MacOS/Notes",
+     "  0.2 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/FSEvents.framework/Versions/A/Support/fseventsd",
+     "  0.2 /System/Library/PrivateFrameworks/CascadeSets.framework/Versions/A/XPCServices/SetStoreUpdateService.xpc/Contents/MacOS/SetStoreUpdateService",
+     "  0.2 /usr/libexec/spotlightknowledged.updater",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  0.1 /Users/williamtalcott/.vscode/extensions/anthropic.claude-code-2.1.358-darwin-arm64/resources/native-binary/claude"
+    ]
+   },
+   "ms_per_request": 0.658,
+   "p99_ms": 15.85,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  },
+  {
+   "round": 4,
+   "arm": "A",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.74 1.53 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  0.3 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+     "  0.2 /usr/sbin/bluetoothd",
+     "  0.2 /usr/libexec/runningboardd",
+     "  0.2 /usr/libexec/airportd",
+     "  0.2 /usr/libexec/symptomsd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /Users/williamtalcott/.vscode/extensions/tailscale.vscode-tailscale-1.1.0/bin/vscode-tailscale_darwin_arm64_v8.0/vscode-tailscale"
+    ]
+   },
+   "p50_ms": 0.07356249261647463,
+   "p99_ms": 0.10099995415657759,
+   "n": 300
+  },
+  {
+   "round": 4,
+   "arm": "A",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.74 1.53 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  4.6 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.2 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+     "  0.2 /usr/libexec/symptomsd",
+     "  0.1 /usr/sbin/notifyd",
+     "  0.1 /usr/libexec/opendirectoryd",
+     "  0.1 /System/Library/PrivateFrameworks/FileProvider.framework/Support/fileproviderd",
+     "  0.1 /usr/libexec/airportd"
+    ]
+   },
+   "p50_ms": 0.12197898468002677,
+   "p99_ms": 0.19062496721744537,
+   "n": 300
+  },
+  {
+   "round": 4,
+   "arm": "A",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.74 1.53 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  2.9 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.8 /Users/williamtalcott/.vscode/extensions/tailscale.vscode-tailscale-1.1.0/bin/vscode-tailscale_darwin_arm64_v8.0/vscode-tailscale",
+     "  0.2 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  0.1 /usr/libexec/clocksyncd"
+    ]
+   },
+   "p50_ms": 0.12281251838430762,
+   "p99_ms": 0.19108294509351254,
+   "n": 300
+  },
+  {
+   "round": 4,
+   "arm": "A",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.68 1.52 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  1.8 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.5 /usr/libexec/configd",
+     "  0.4 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+     "  0.4 /usr/libexec/airportd",
+     "  0.3 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper",
+     "  0.2 /usr/sbin/mDNSResponder",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)"
+    ]
+   },
+   "ms_per_request": 0.658,
+   "p99_ms": 15.86,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  },
+  {
+   "round": 4,
+   "arm": "LF24",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.70 1.53 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  0.3 /Applications/Visual Studio Code.app/Contents/MacOS/Code",
+     "  0.2 /usr/libexec/opendirectoryd",
+     "  0.1 /usr/sbin/notifyd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /usr/libexec/clocksyncd",
+     "  0.1 /usr/libexec/nearbyd",
+     "  0.1 /usr/libexec/symptomsd"
+    ]
+   },
+   "p50_ms": 0.0779164838604629,
+   "p99_ms": 0.11470797471702099,
+   "n": 300
+  },
+  {
+   "round": 4,
+   "arm": "LF24",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.70 1.53 1.62",
+    "ps": [
+     " %CPU COMM",
+     "  4.6 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.2 /Applications/Visual Studio Code.app/Contents/MacOS/Code",
+     "  0.2 /usr/sbin/distnoted",
+     "  0.1 /usr/libexec/clocksyncd",
+     "  0.1 /System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+     "  0.1 /usr/sbin/bluetoothd",
+     "  0.1 /usr/libexec/symptomsd"
+    ]
+   },
+   "p50_ms": 0.12220803182572126,
+   "p99_ms": 0.20716700237244368,
+   "n": 300
+  },
+  {
+   "round": 4,
+   "arm": "LF24",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.65 1.52 1.61",
+    "ps": [
+     " %CPU COMM",
+     "  2.9 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  1.8 /System/Library/Frameworks/Virtualization.framework/Versions/A/XPCServices/com.apple.Virtualization.VirtualMachine.xpc/Contents/MacOS/com.apple.Virtualization.VirtualMachine",
+     "  0.3 /System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+     "  0.2 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN",
+     "  0.1 /usr/libexec/clocksyncd",
+     "  0.1 ugrep",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper"
+    ]
+   },
+   "p50_ms": 0.13256201054900885,
+   "p99_ms": 0.20279199816286564,
+   "n": 300
+  },
+  {
+   "round": 4,
+   "arm": "LF24",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.65 1.52 1.61",
+    "ps": [
+     " %CPU COMM",
+     " 24.2 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     " 18.9 /System/Library/CoreServices/loginwindow.app/Contents/MacOS/loginwindow",
+     " 15.1 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension",
+     " 15.0 /usr/libexec/inputanalyticsd",
+     " 10.3 /System/Library/PrivateFrameworks/BiomeStreams.framework/Support/BiomeAgent",
+     "  8.9 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService",
+     "  8.6 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Renderer).app/Contents/MacOS/Code Helper (Renderer)"
+    ]
+   },
+   "ms_per_request": 0.657,
+   "p99_ms": 15.84,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  },
+  {
+   "round": 5,
+   "arm": "A",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.78 1.55 1.62",
+    "ps": [
+     " %CPU COMM",
+     " 99.4 /usr/libexec/duetexpertd",
+     "  9.5 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     "  8.8 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension",
+     "  2.5 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService",
+     "  0.8 /Library/SystemExtensions/D3E70E17-CA7D-4439-B467-1765840B6F4B/io.tailscale.ipn.macsys.network-extension.systemextension/Contents/MacOS/io.tailscale.ipn.macsys.network-extension",
+     "  0.2 /System/Library/PrivateFrameworks/BiomeStreams.framework/Support/BiomeAgent",
+     "  0.1 /usr/libexec/clocksyncd"
+    ]
+   },
+   "p50_ms": 0.08062494453042746,
+   "p99_ms": 0.10033405851572752,
+   "n": 300
+  },
+  {
+   "round": 5,
+   "arm": "A",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.78 1.55 1.62",
+    "ps": [
+     " %CPU COMM",
+     " 81.0 /usr/libexec/duetexpertd",
+     " 12.4 /System/Library/PrivateFrameworks/AppPredictionFoundation.framework/Versions/A/XPCServices/AppPredictionIntentsHelperService.xpc/Contents/MacOS/AppPredictionIntentsHelperService",
+     " 11.2 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     "  9.7 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension",
+     "  5.0 /System/Library/Frameworks/Contacts.framework/Support/contactsd",
+     "  4.3 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  2.6 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService"
+    ]
+   },
+   "p50_ms": 0.13399997260421515,
+   "p99_ms": 0.2252919366583228,
+   "n": 300
+  },
+  {
+   "round": 5,
+   "arm": "A",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.78 1.55 1.62",
+    "ps": [
+     " %CPU COMM",
+     " 21.1 /usr/libexec/duetexpertd",
+     " 11.2 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     "  7.0 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension",
+     "  5.6 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/corespotlightd",
+     "  3.9 /System/Library/PrivateFrameworks/AppPredictionFoundation.framework/Versions/A/XPCServices/AppPredictionIntentsHelperService.xpc/Contents/MacOS/AppPredictionIntentsHelperService",
+     "  3.1 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  3.0 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService"
+    ]
+   },
+   "p50_ms": 0.12406246969476342,
+   "p99_ms": 0.19675004296004772,
+   "n": 300
+  },
+  {
+   "round": 5,
+   "arm": "A",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.78 1.55 1.62",
+    "ps": [
+     " %CPU COMM",
+     " 49.3 /sbin/launchd",
+     " 12.8 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     "  7.8 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension",
+     "  3.2 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService",
+     "  2.7 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.7 /usr/libexec/duetexpertd",
+     "  0.6 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN"
+    ]
+   },
+   "ms_per_request": 0.658,
+   "p99_ms": 15.85,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  },
+  {
+   "round": 5,
+   "arm": "LF24",
+   "measure": "pooled_slow0",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.81 1.56 1.63",
+    "ps": [
+     " %CPU COMM",
+     "  8.2 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     "  7.2 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension",
+     "  1.9 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService",
+     "  1.8 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Resources/backgroundtaskmanagementd",
+     "  1.2 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds",
+     "  0.6 /usr/sbin/distnoted",
+     "  0.6 /usr/sbin/distnoted"
+    ]
+   },
+   "p50_ms": 0.08137495024129748,
+   "p99_ms": 0.1080420333892107,
+   "n": 300
+  },
+  {
+   "round": 5,
+   "arm": "LF24",
+   "measure": "pooled_slow1",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.81 1.56 1.63",
+    "ps": [
+     " %CPU COMM",
+     "  8.8 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     "  8.5 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension",
+     "  5.2 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  2.4 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService",
+     "  1.0 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Resources/backgroundtaskmanagementd",
+     "  0.7 /System/Library/Frameworks/CoreServices.framework/Versions/A/Frameworks/Metadata.framework/Versions/A/Support/mds",
+     "  0.3 /usr/libexec/logd"
+    ]
+   },
+   "p50_ms": 0.13081199722364545,
+   "p99_ms": 0.18458301201462746,
+   "n": 300
+  },
+  {
+   "round": 5,
+   "arm": "LF24",
+   "measure": "pooled_slow2",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.81 1.56 1.63",
+    "ps": [
+     " %CPU COMM",
+     "  9.8 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     "  8.3 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension",
+     "  3.4 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService",
+     "  2.6 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  0.2 /System/Library/DriverExtensions/com.apple.DriverKit-AppleBCMWLAN.dext/com.apple.DriverKit-AppleBCMWLAN",
+     "  0.1 /Users/williamtalcott/.vscode/extensions/anthropic.claude-code-2.1.358-darwin-arm64/resources/native-binary/claude",
+     "  0.1 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper.app/Contents/MacOS/Code Helper"
+    ]
+   },
+   "p50_ms": 0.1212914939969778,
+   "p99_ms": 0.21166703663766384,
+   "n": 300
+  },
+  {
+   "round": 5,
+   "arm": "LF24",
+   "measure": "fair",
+   "machine": {
+    "uptime": "13:59  up 6 days,  2:33, 1 user, load averages: 1.81 1.56 1.63",
+    "ps": [
+     " %CPU COMM",
+     " 13.4 /System/Library/PrivateFrameworks/SkyLight.framework/Resources/WindowServer",
+     " 11.9 /System/Library/ExtensionKit/Extensions/WallpaperAerialsExtension.appex/Contents/MacOS/WallpaperAerialsExtension",
+     "  9.8 /System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService",
+     "  5.3 /System/Library/PrivateFrameworks/BackgroundTaskManagement.framework/Resources/backgroundtaskmanagementd",
+     "  2.3 /Users/williamtalcott/projects/.worktrees/mh-rel-1210/.venv/bin/python3",
+     "  1.4 /Applications/Visual Studio Code.app/Contents/Frameworks/Code Helper (Plugin).app/Contents/MacOS/Code Helper (Plugin)",
+     "  1.2 /usr/libexec/locationd"
+    ]
+   },
+   "ms_per_request": 0.658,
+   "p99_ms": 15.85,
+   "long_waits": 0.0,
+   "long_waits_bound": 5.0,
+   "in_order": true
+  }
+ ],
+ "summary": {
+  "pooled_slow0": {
+   "key": "p50_ms",
+   "A": {
+    "median": 0.07374997949227691,
+    "min": 0.07356249261647463,
+    "max": 0.08062494453042746
+   },
+   "LF24": {
+    "median": 0.07866648957133293,
+    "min": 0.07416651351377368,
+    "max": 0.08137495024129748
+   },
+   "b_vs_a": 0
+  },
+  "pooled_slow1": {
+   "key": "p50_ms",
+   "A": {
+    "median": 0.12197898468002677,
+    "min": 0.09422953007742763,
+    "max": 0.13399997260421515
+   },
+   "LF24": {
+    "median": 0.12220803182572126,
+    "min": 0.09466649498790503,
+    "max": 0.13081199722364545
+   },
+   "b_vs_a": 0
+  },
+  "pooled_slow2": {
+   "key": "p50_ms",
+   "A": {
+    "median": 0.12281251838430762,
+    "min": 0.09558303281664848,
+    "max": 0.1268544583581388
+   },
+   "LF24": {
+    "median": 0.1212914939969778,
+    "min": 0.09054149268195033,
+    "max": 0.13256201054900885
+   },
+   "b_vs_a": 0
+  },
+  "fair": {
+   "key": "ms_per_request",
+   "A": {
+    "median": 0.658,
+    "min": 0.658,
+    "max": 0.661
+   },
+   "LF24": {
+    "median": 0.658,
+    "min": 0.657,
+    "max": 0.658
+   },
+   "b_vs_a": 0
+  }
+ },
+ "verdict": "no difference"
+}
