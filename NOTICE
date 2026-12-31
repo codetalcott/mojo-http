@@ -2240,6 +2240,11 @@ lightbug_http, as the package m0_server
         without the whole parse), a `Headers` is one allocation, a status
         line one write, and what each request hands on goes by address or
         is inlined (docs/notes/what-a-call-copies.md).
+      - offload.mojo, broadcast.mojo, loop/streams.mojo (2026-12-31): the
+        bytes sent on the chunk channel that the loop has not read are
+        counted (`chunk_queued`), added by the one door its producers send
+        through and taken off as the loop reads
+        (docs/notes/a-client-that-stops-reading.md).
 
     For the modification history carried into this repository:
         git log --no-merges -- packages/m0-http/lightbug_http \

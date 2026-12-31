@@ -73,7 +73,8 @@ event loop, fed by the Mojo loop and answering back through it; streaming
 responses stream for real, `websocket` scopes work, and the framework's whole
 surface runs unmodified. The Mojo loop still owns framing and flow control:
 every stream is credit-gated so a fast producer cannot overrun a slow client
-or the channel between the two threads.
+or the channel between the two threads, and a client that stops reading holds
+up its own stream and no other (L45).
 
 **What an application can count on**, each as uvicorn does it, and each a
 SPEC row with a gate:

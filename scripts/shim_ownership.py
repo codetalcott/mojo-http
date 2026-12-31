@@ -140,6 +140,7 @@ class Harness:
         self.overrun_errors = []    # what an overrunning stream's send raised
         self.drain_steps = 0        # the inverted drain's steps taken
         self.drain_finished = False  # the inverted drain's tail ran
+        self.unread = None          # the chunk channel's bytes, once `stall`ed
         self.ns["_port"] = self
         self.ns["set_scope_base"]("testhost", 8088)
 
@@ -156,6 +157,8 @@ class Harness:
 
     def dispatch(self, ev):
         self.events.append(ev)
+        if self.unread is not None and ev[0] in ("stream_chunk", "ws_send"):
+            self.unread += len(ev[-1])
         if ev[0] == "job":
             slot = ev[1]
             if slot < 0:
@@ -190,6 +193,11 @@ class Harness:
             self.spawned += 1
         return False
 
+    def queued(self):
+        # What the loop has not read: nothing, unless a test has stopped it
+        # (`stall`).
+        return self.unread or 0
+
     def marks(self):
         # One worker: nothing stamps accept sharing's page.
         return False
@@ -213,6 +221,7 @@ class Harness:
 
     # --- the application ---------------------------------------------------
 
+    TINY_PIECES = 500
     WS_FLOOD_FRAMES = 100
     WS_FLOOD_SIZE = 4096
 
@@ -630,6 +639,16 @@ class Harness:
                     await asyncio.Event().wait()
             await asyncio.create_task(body())
             return
+        if behaviour == "tiny":
+            # A body yielded in small pieces with no await between them:
+            # rows of an export, say. Every send has room, so nothing
+            # suspends the task but the server.
+            for _ in range(Harness.TINY_PIECES):
+                await send({"type": "http.response.body", "body": b"x" * 100,
+                            "more_body": True})
+            await send({"type": "http.response.body", "body": b"",
+                        "more_body": False})
+            return
         size = 1024
         if behaviour.startswith("bytes"):
             size = int(behaviour[len("bytes"):])
@@ -677,6 +696,15 @@ class Harness:
     def ack(self, slot, nbytes):
         self.ack_w.send(int(slot).to_bytes(4, "little")
                         + int(nbytes).to_bytes(4, "little"))
+
+    def stall(self):
+        """The loop stops reading the chunk channel, until `read`."""
+        self.unread = 0
+
+    def read(self):
+        """The loop reads the whole channel and acks nothing: what it took
+        was for clients that are not reading."""
+        self.unread = 0
 
     def settle(self, passes=60):
         """Run the loop long enough for every reader, task step and
@@ -738,19 +766,7 @@ class Harness:
 
 # --- the tests -------------------------------------------------------------
 #
-# Each takes a Harness and raises AssertionError on failure. The shared
-# postcondition every one of them ends with is that the global in-flight
-# budget came back whole: a slot torn down without refunding its share
-# ratchets `_ASGI_TOTAL_WINDOW` towards zero and stalls every later stream,
-# which is the same class of silent failure by another route.
-
-
-def _assert_global_window_whole(h, note=""):
-    total = h.ns["_ASGI_TOTAL_WINDOW"]
-    have = h.ns["_exec_global_credit"][0]
-    assert have == total, (
-        "the global in-flight window did not come back whole%s: %d of %d"
-        % (note, have, total))
+# Each takes a Harness and raises AssertionError on failure.
 
 
 def _recycle(h, first="bytes32768", second="slow"):
@@ -789,22 +805,20 @@ def test_a_stale_task_does_not_wipe_its_successors_slot_state(h):
         if ev[0] in ("err", "stream_note"):
             raise AssertionError(
                 "the successor's stream raised: %r" % (ev,))
-    _assert_global_window_whole(h)
 
 
 def test_a_finished_owner_does_clean_its_slot(h):
     """The converse, and the reason the test above cannot be satisfied by
     simply never cleaning up: an owner that finishes MUST release the
-    slot's state and refund its in-flight bytes."""
+    slot's state."""
     h.job(0, "finish")
     h.settle()
     assert "stream_end" in h.kinds(0), (
         "the stream did not end: %r" % (h.kinds(0),))
     for name in ("_exec_credits", "_exec_credit_evts", "_exec_stream_tasks",
-                 "_exec_slot_task", "_exec_inflight"):
+                 "_exec_slot_task"):
         assert 0 not in h.ns[name], (
             "%s still holds slot 0 after its owner finished" % name)
-    _assert_global_window_whole(h)
 
 
 def test_a_disconnected_owner_does_clean_its_slot(h):
@@ -819,8 +833,8 @@ def test_a_disconnected_owner_does_clean_its_slot(h):
     and a finished socket's window, event and inbox, stayed on the slot
     after its connection had ended. The owner record is not checked here;
     that is the child-task test's."""
-    tables = ("_exec_inflight", "_exec_credits", "_exec_credit_evts",
-              "_exec_disconnects", "_exec_stream_tasks", "_exec_ws_inbox")
+    tables = ("_exec_credits", "_exec_credit_evts", "_exec_disconnects",
+              "_exec_stream_tasks", "_exec_ws_inbox")
     for slot, behaviour, began, what in ((0, "bytes1024", "stream_start",
                                           "stream"),
                                          (1, "wskeep", "ws_accept", "socket")):
@@ -836,7 +850,6 @@ def test_a_disconnected_owner_does_clean_its_slot(h):
         assert not left, (
             "a disconnected %s's slot still holds %s after its owner "
             "finished" % (what, ", ".join(left)))
-    _assert_global_window_whole(h)
 
 
 def test_a_lingering_task_does_not_end_its_successors_stream(h):
@@ -868,7 +881,6 @@ def test_a_lingering_task_does_not_end_its_successors_stream(h):
     assert ends[0] == len(kinds) - 1, (
         "the successor's stream was ended before its last chunk: %r"
         % (kinds,))
-    _assert_global_window_whole(h)
 
 
 def test_a_successor_does_not_inherit_its_predecessors_disconnect(h):
@@ -883,7 +895,6 @@ def test_a_successor_does_not_inherit_its_predecessors_disconnect(h):
         "previous connection's disconnect: %r" % (after,))
     assert "stream_abort" not in after, (
         "the successor aborted rather than ended: %r" % (after,))
-    _assert_global_window_whole(h)
 
 
 def test_a_stale_ack_cannot_inflate_the_successors_window(h):
@@ -892,10 +903,9 @@ def test_a_stale_ack_cannot_inflate_the_successors_window(h):
     The loop acks bytes it has flushed for the stream that was on the slot;
     if the connection closes and the next one lands on the same slot before
     that ack is read, the credit belongs to a stream that no longer exists.
-    Added, it lets the new stream put more than one window of bytes into
-    the ONE shared chunk channel — the over-commit `_ASGI_TOTAL_WINDOW`
-    exists to prevent, whose symptom is dropped datagrams and short bodies
-    under clean terminators."""
+    Added, it lets the new stream have more than one window of bytes out,
+    and the loop's outbox for it holds one: the frame past it is refused
+    and the connection ended."""
     window = h.ns["_ASGI_CREDIT_WINDOW"]
     h.job(0, "bytes%d" % (window // 2))
     h.settle()
@@ -979,7 +989,6 @@ def test_a_successors_receive_does_not_hear_its_predecessors_disconnect(h):
     h.disconnect(0)
     h.settle()
     assert second.done(), "the successor outlived its own disconnect"
-    _assert_global_window_whole(h)
 
 
 def test_a_websocket_successors_receive_does_not_hear_its_predecessors_disconnect(h):
@@ -1085,7 +1094,6 @@ def test_a_stream_sent_from_a_child_task_marks_the_owner(h):
     assert not caught, (
         "a done-callback raised after a disconnected child-produced "
         "stream: %r" % (caught[0].get("exception"),))
-    _assert_global_window_whole(h)
 
 
 def test_an_eager_stream_sent_from_a_child_task_marks_the_owner(h):
@@ -1122,7 +1130,6 @@ def test_an_eager_stream_sent_from_a_child_task_marks_the_owner(h):
     assert not late, (
         "the slot was answered after its stream's head: %r" % (late,))
     assert owner.done(), "the owner outlived its client's disconnect"
-    _assert_global_window_whole(h)
 
 
 def test_a_websocket_send_waits_for_its_window(h):
@@ -1534,62 +1541,306 @@ def test_receive_after_the_response_is_a_disconnect(h):
         "a receive() after the response did not answer: %r" % (h.bg_receive,))
 
 
-def test_a_gone_socket_is_not_charged_for_the_credit_it_woke_to(h):
-    """I2: an ack and the disconnect in one pass woke a waiting send with
-    enough credit, and it charged the window before asking whether its
-    socket had gone -- leaving those bytes in flight on the slot, which
-    the next client now holds, until that client's own cleanup."""
-    frame = h.ns["_ws_frame_bytes"](Harness.WS_FLOOD_SIZE)
-    h.job(0, "wsflood")
+def _fill_channel(h, slot):
+    """Stop the loop and fill the channel, from two streams at `slot` and
+    the one after: what is left has room for no 16 KB piece."""
+    h.stall()
+    for s in range(slot, slot + 2):
+        h.job(s, "bytes%d" % h.ns["_ASGI_CREDIT_WINDOW"])
     h.settle()
-    h.ack(0, frame)
+    left = h.ns["_ASGI_CHANNEL_WINDOW"] - h.unread
+    assert 0 <= left < 16384, "the channel has room for %d bytes" % left
+
+
+def test_a_gone_socket_is_not_charged_for_the_room_it_woke_to(h):
+    """I2: a send that waited for room, and whose socket went while it did,
+    charged the slot's window when the room came. The slot is the next
+    client's by then, and so was the window."""
+    window = h.ns["_ASGI_CREDIT_WINDOW"]
+    h.job(0, "wskeep")
+    h.settle()
+    _fill_channel(h, 1)
+    pusher = h.loop.create_task(h.foreign(
+        h.ws_sends[0], {"type": "websocket.send", "bytes": b"z" * 16384}))
+    h.settle()
+    assert not pusher.done(), "the send never had to wait for room"
     h.disconnect(0)
     h.job(0, "wshold")
+    h.read()
     h.settle()
-    assert h.ns["_exec_inflight"].get(0, 0) == 0, (
-        "%d bytes charged to a socket that had gone stay in flight on the "
-        "slot" % h.ns["_exec_inflight"].get(0, 0))
-    _assert_global_window_whole(h)
+    assert pusher.done() and pusher.result() == "ClientDisconnected", (
+        "a send whose socket had gone did not say so: %r" % (pusher,))
+    assert h.ns["_exec_credits"][0] == window, (
+        "%d bytes of the next client's window were charged to a socket that "
+        "had gone" % (window - h.ns["_exec_credits"][0]))
 
 
-def test_a_gone_stream_is_not_charged_for_the_credit_it_woke_to(h):
-    """I2, the stream half: a hub pushing to a held stream waits on the
-    stream's credit from a task that is not the stream's, so nothing
-    cancels it when the client goes."""
+def test_a_gone_stream_is_not_charged_for_the_room_it_woke_to(h):
+    """I2, the stream half: a hub pushing to a held stream waits in a task
+    that is not the stream's, so nothing cancels it when the client goes."""
     window = h.ns["_ASGI_CREDIT_WINDOW"]
     h.job(0, "storehold")
     h.settle()
-    stale = h.http_sends[0]
-    piece = b"z" * (window // 2)
-
-    async def push():
-        for _ in range(3):
-            await stale({"type": "http.response.body", "body": piece,
-                         "more_body": True})
-    pusher = h.loop.create_task(push())
+    _fill_channel(h, 1)
+    pusher = h.loop.create_task(h.foreign(
+        h.http_sends[0], {"type": "http.response.body", "body": b"z" * 16384,
+                          "more_body": True}))
     h.settle()
-    assert not pusher.done(), "the pusher never had to wait for credit"
-    h.ack(0, window // 2)
+    assert not pusher.done(), "the push never had to wait for room"
+    mark = len(h.events)
     h.disconnect(0)
     h.job(0, "wshold")
+    h.read()
     h.settle()
-    pusher.cancel()
+    assert pusher.done() and pusher.result() == "returned", (
+        "a push to a gone stream was not a quiet no-op: %r" % (pusher,))
+    assert h.ns["_exec_credits"][0] == window, (
+        "%d bytes of the next client's window were charged to a stream that "
+        "had gone" % (window - h.ns["_exec_credits"][0]))
+    sent = [e[0] for e in h.events[mark:]
+            if len(e) > 1 and e[1] == 0 and e[0] == "stream_chunk"]
+    assert not sent, "the push reached the slot's next client"
+
+
+def test_streams_nobody_reads_hold_up_no_other(h):
+    """SPEC L45. What bounds every stream together is the room in the chunk
+    channel, and bytes parked for a client that is not reading are not in
+    it. Counted until the CLIENT took them, two unread streams held all of
+    it: every other stream and socket in the process was sent nothing, for
+    as long as the two stayed connected."""
+    window = h.ns["_ASGI_CREDIT_WINDOW"]
+    for slot in range(8):
+        h.job(slot, "wsflood" if slot % 2 else "bytes%d" % (4 * window))
+    h.settle()
+    frame = h.ns["_ws_frame_bytes"](Harness.WS_FLOOD_SIZE)
+    for slot in range(8):
+        sent = sum(len(e[-1]) for e in h.events if len(e) > 1
+                   and e[1] == slot and e[0] in ("stream_chunk", "ws_send"))
+        fits = window // frame * Harness.WS_FLOOD_SIZE if slot % 2 else window
+        assert sent == fits, (
+            "with no client reading, slot %d was sent %d bytes and its own "
+            "window is %d" % (slot, sent, fits))
+    h.job(8, "finish")
+    h.job(9, "wskeep")
+    h.settle()
+    assert "stream_end" in h.kinds(8), (
+        "a stream beside eight unread ones never ended: %r" % (h.kinds(8),))
+    said = h.run(h.foreign(h.ws_sends[-1],
+                           {"type": "websocket.send", "text": "hello"}))
+    assert said == "returned" and "ws_send" in h.kinds(9), (
+        "a socket beside eight unread streams could not send: %r" % said)
+
+
+def test_the_channel_holds_what_fits_and_no_more(h):
+    """The chunk channel is one socket pair with a finite buffer, and a send
+    past it waits with the thread, every other request on the loop behind
+    it. Twelve streams at once were enough (the soak record, 2026-08-26)."""
+    limit = h.ns["_ASGI_CHANNEL_WINDOW"]
+    h.stall()
+    for slot in range(12):
+        h.job(slot, "wsflood" if slot % 2 else "bytes65536")
+    h.settle()
+    assert 0 < h.unread <= limit, (
+        "%d bytes in a channel nobody is reading; the limit is %d"
+        % (h.unread, limit))
+
+
+def test_room_in_the_channel_is_noticed_without_an_ack(h):
+    """The loop's acks say it has been through the channel, and it acks what
+    a client took. When all it read was for clients that are not reading
+    there is none, so the wait ends on a timer too: without it, a stream
+    that met a full channel waited for some other client to read."""
+    _fill_channel(h, 0)
+    h.job(3, "bytes32768")
     h.settle(passes=5)
-    assert h.ns["_exec_inflight"].get(0, 0) == 0, (
-        "%d bytes charged to a stream that had gone stay in flight on the "
-        "slot" % h.ns["_exec_inflight"].get(0, 0))
-    _assert_global_window_whole(h)
+    assert "stream_chunk" not in h.kinds(3), "the channel was not full"
+    h.read()
+    h.settle(passes=20)
+    assert "stream_chunk" in h.kinds(3), (
+        "the loop read the channel and the stream waiting for it was not "
+        "told")
+
+
+def test_an_ack_ends_the_wait_for_the_channel_at_once(h):
+    """The timer is for when no ack comes. A stream waiting for the channel
+    beside clients that read is woken by the ack, in the pass that made the
+    room."""
+    h.ns["_ROOM_RETRY"] = 60
+    _fill_channel(h, 0)
+    h.job(3, "bytes32768")
+    h.settle(passes=5)
+    assert "stream_chunk" not in h.kinds(3), "the channel was not full"
+    h.read()
+    h.ack(0, 32768)
+    h.settle(passes=20)
+    assert "stream_chunk" in h.kinds(3), (
+        "an ack for another stream did not wake the one waiting for the "
+        "channel")
+
+
+def test_one_turn_sends_so_much_and_no_more(h):
+    """A send with room does not suspend its task, so bodies yielded with no
+    await of their own went out whole, one after the other in one turn of
+    the asyncio loop, and a request that had arrived behind sixteen of them
+    waited for all sixteen: 14.9 ms where the old limit on bytes in flight
+    had kept it to 2.3. Eight arrive with a plain request behind them, in one
+    read: it is answered once a turn's worth has gone, and they all end."""
+    for slot in range(8):
+        h.job(slot, "tiny")
+    h.job(8, "plain")
+    h.settle()
+    turn = h.ns["_ASGI_TURN"] // (100 + h.ns["_ASGI_SEND_COST"]) + 2
+    kinds = [(e[0], e[1]) for e in h.events if len(e) > 1]
+    ahead = [k for k, _ in kinds[:kinds.index(("done", 8))]].count("stream_chunk")
+    assert 0 < ahead <= turn, (
+        "%d pieces went out ahead of a request that arrived with them; a "
+        "turn is %d" % (ahead, turn))
+    for slot in range(8):
+        assert h.kinds(slot).count("stream_chunk") == Harness.TINY_PIECES
+        assert h.kinds(slot)[-1] == "stream_end", h.kinds(slot)[-1]
+
+
+def _counting_waits(h):
+    """How often each send waited for a turn, and how many turns ended."""
+    waits, ended = [], []
+    spend, wait, over = (h.ns[n] for n in ("_spend", "_next_turn", "_turn_over"))
+
+    async def counted_spend(slot, owner, nbytes):
+        me = asyncio.current_task()
+        me.waits = 0
+        try:
+            return await spend(slot, owner, nbytes)
+        finally:
+            waits.append(me.waits)
+
+    async def counted_wait(room):
+        asyncio.current_task().waits += 1
+        await wait(room)
+
+    h.ns["_spend"], h.ns["_next_turn"] = counted_spend, counted_wait
+    h.ns["_turn_over"] = lambda: (ended.append(1), over())
+    return waits, ended
+
+
+def test_a_turn_wakes_no_more_than_can_use_it(h):
+    """Woken all together at the end of every turn, all but the first few
+    streams found the next one spent and waited again. Sixty-four of them
+    spent a third of their rate on it. Of the sixteen here about three wait
+    for each turn; woken all together, nine did."""
+    waits, ended = _counting_waits(h)
+    for slot in range(16):
+        h.job(slot, "tiny")
+    h.settle(passes=400)
+    assert all(h.kinds(slot)[-1] == "stream_end" for slot in range(16))
+    assert len(ended) > 16 and sum(waits) <= 5 * len(ended), (
+        "%d waits for %d turns" % (sum(waits), len(ended)))
+
+
+def test_a_send_waits_for_one_turn_at_most(h):
+    """The turn it waited for may be spent when it comes to run, by requests
+    that arrived meanwhile. Made to wait again it goes to the back of the
+    line, and under a steady arrival of those it is never served."""
+    waits, _ = _counting_waits(h)
+    for slot in range(4):
+        h.job(slot, "tiny")
+    for n in range(20):
+        for slot in range(10 + 3 * n, 13 + 3 * n):
+            h.job(slot, "bytes65536")
+        h.settle(passes=1)
+    h.settle(passes=400)
+    assert max(waits) == 1, "a send waited for %d turns" % max(waits)
+
+
+def test_a_wait_that_was_cancelled_does_not_end_the_turns(h):
+    """A client that leaves can have its stream's task cancelled in the line.
+    Passing the turn to it raised out of the callback that ends turns, and
+    everyone behind it waited for good."""
+    for slot in range(8):
+        h.job(slot, "tiny")
+    waiting = h.ns["_turn_waiters"]
+    for _ in range(50):
+        h.settle(passes=1)
+        if len(waiting) > 4:
+            break
+    assert len(waiting) > 4, "no line formed"
+    gone = [s for s in range(8) if h.ns["_exec_slot_task"][s]._fut_waiter
+            is waiting[0][0]]
+    assert len(gone) == 1, "whose turn is next is not known"
+    h.ns["_exec_slot_task"][gone[0]].cancel()
+    h.settle(passes=400)
+    for slot in set(range(8)) - set(gone):
+        assert h.kinds(slot)[-1] == "stream_end", (
+            "stream %d never ended after another was cancelled" % slot)
+
+
+def test_a_stream_alone_on_its_loop_gives_way_to_nobody(h):
+    """To give way is to let go of the GIL, and that cost a lone 50 KB body
+    in 1,000 byte pieces a fifth of its rate. What it may send ahead of a
+    request that arrives is its own window, as ever."""
+    waits, ended = _counting_waits(h)
+    h.job(0, "tiny")
+    h.settle()
+    assert h.kinds(0)[-1] == "stream_end", h.kinds(0)[-1]
+    assert len(waits) == Harness.TINY_PIECES and not ended, (
+        "it gave way %d times in %d sends" % (sum(waits), len(waits)))
+
+
+def test_an_ack_begins_a_turn(h):
+    """A stream that waits for its client at every window has given up its
+    turn already. Counted on across those waits, its sends came to a turn's
+    worth every other window, and it gave up one more for nobody, here
+    beside a socket that says nothing: a lone download of 64 KB pieces ran
+    at 0.90 of its speed."""
+    h.job(1, "wskeep")
+    h.settle()
+    window, ended = h.ns["_ASGI_CREDIT_WINDOW"], []
+    over = h.ns["_turn_over"]
+    h.ns["_turn_over"] = lambda: (ended.append(1), over())
+    h.job(0, "bytes%d" % (8 * window))
+    h.settle(passes=5)
+    for _ in range(7):
+        h.ack(0, window)
+        h.settle(passes=5)
+    sent = sum(len(e[-1]) for e in h.events if e[0] == "stream_chunk")
+    assert sent == 8 * window, "%d bytes of %d went" % (sent, 8 * window)
+    assert not ended, (
+        "a stream nobody waited behind was made to give up %d turns"
+        % len(ended))
+
+
+def test_two_sends_are_not_charged_for_the_same_room(h):
+    """Two tasks sending to one socket, as every handler of a chat room
+    does, both found credit, waited for the channel together, and were each
+    charged for the same room. The loop's outbox holds one window, refuses
+    the frame past it and ends the socket."""
+    window = h.ns["_ASGI_CREDIT_WINDOW"]
+    h.job(0, "wskeep")
+    h.settle()
+    _fill_channel(h, 1)
+    sends = [h.loop.create_task(h.foreign(
+        h.ws_sends[0], {"type": "websocket.send", "bytes": b"z" * 40000}))
+        for _ in range(2)]
+    h.settle()
+    assert not any(t.done() for t in sends), "the sends never had to wait"
+    h.read()
+    h.settle()
+    left = h.ns["_exec_credits"][0]
+    assert left >= 0 and h.kinds(0).count("ws_send") == 1, (
+        "two 40,000 byte messages went out on a window of %d, leaving %d"
+        % (window, left))
+    h.ack(0, 40004)
+    h.settle()
+    assert h.kinds(0).count("ws_send") == 2, "the second never followed"
 
 
 def test_a_stale_stream_send_is_a_no_op_after_the_next_owner_cleans_the_slot(h):
-    """`_emit` asks whether its stream has gone BEFORE it reads the slot.
+    """`_spend` asks whether its stream has gone BEFORE it reads the slot.
 
-    Three checks drop a send to a gone stream, and this is the case only
-    the first in `_emit` covers. `send`'s asks whether the stream's task
-    has FINISHED, and one whose finally is still awaiting cleanup has not.
-    `_emit`'s later checks come after `_exec_credit_evts[slot]` is read,
-    and that read fails once the slot's next request has been answered and
-    its task, the owner by then, has cleaned the slot. Unchecked, a hub's
+    Two checks drop a send to a gone stream, and this is the case only
+    this one covers. `send`'s asks whether the stream's task has FINISHED,
+    and one whose finally is still awaiting cleanup has not. Reading the
+    slot first fails once its next request has been answered and that
+    request's task, the owner by then, has cleaned it. Unchecked, a hub's
     push to a stream whose client had gone raised `KeyError: 0` into the
     hub, where ASGI 2.3, and uvicorn, make it a quiet no-op; sent from the
     stream's own finally, the same KeyError was logged as an application
@@ -1623,7 +1874,6 @@ def test_a_stale_stream_send_is_a_no_op_after_the_next_owner_cleans_the_slot(h):
     h.release.set()
     h.settle()
     assert first.done(), "the first stream's cleanup never finished"
-    _assert_global_window_whole(h)
 
 
 def test_a_finished_background_task_leaves_the_next_stream_alone(h):
@@ -1682,7 +1932,6 @@ def test_a_head_is_answered_at_its_first_streamed_body_and_never_streams(h):
         "a HEAD streamed: %r" % (kinds,))
     assert h.head_receive == ["http.disconnect"], h.head_receive
     assert h.head_finished, "the application's later sends did not return"
-    _assert_global_window_whole(h)
 
 
 def test_a_bodiless_status_is_answered_at_its_first_streamed_body(h):
@@ -1700,7 +1949,6 @@ def test_a_bodiless_status_is_answered_at_its_first_streamed_body(h):
     assert not [k for k in kinds if k.startswith("stream")], (
         "a 204 streamed: %r" % (kinds,))
     assert h.head_finished, "the application's later sends did not return"
-    _assert_global_window_whole(h)
 
 
 def test_a_head_tells_a_listening_application_its_response_is_over(h):
@@ -1723,7 +1971,6 @@ def test_a_head_tells_a_listening_application_its_response_is_over(h):
     assert not h.head_task.cancelled(), (
         "the listening application was cancelled, not told: its background "
         "work would not run")
-    _assert_global_window_whole(h)
 
 
 def test_a_head_stops_an_application_that_never_listens(h):
@@ -1738,7 +1985,6 @@ def test_a_head_stops_an_application_that_never_listens(h):
     assert len(done) == 1 and done[0][4] == b"", h.kinds(0)
     assert h.head_task is not None and h.head_task.done(), (
         "an application that never listens is still producing its HEAD's body")
-    _assert_global_window_whole(h)
 
 
 def test_a_body_after_the_final_body_answers_nothing(h):
@@ -2058,7 +2304,6 @@ def test_an_eager_long_poll_still_hears_its_disconnect(h):
         "a request parked in receive() in its first step never heard its "
         "own client leave: %r" % (heard,))
     assert task.done(), "the long poll outlived its disconnect"
-    _assert_global_window_whole(h)
 
 
 def test_an_eager_stream_does_not_take_the_previous_connections_task(h):
@@ -2121,7 +2366,6 @@ def test_an_eager_stream_does_not_take_the_previous_connections_task(h):
     assert not wrong, (
         "a stream begun in an eager first step on a recycled slot: "
         + "; ".join(wrong))
-    _assert_global_window_whole(h)
 
 
 def test_an_application_error_is_described_once(h):
@@ -2631,8 +2875,19 @@ TESTS = [
     test_a_receive_after_the_apps_own_close_is_a_disconnect,
     test_a_leftover_task_never_answers_the_slots_next_request,
     test_receive_after_the_response_is_a_disconnect,
-    test_a_gone_socket_is_not_charged_for_the_credit_it_woke_to,
-    test_a_gone_stream_is_not_charged_for_the_credit_it_woke_to,
+    test_a_gone_socket_is_not_charged_for_the_room_it_woke_to,
+    test_a_gone_stream_is_not_charged_for_the_room_it_woke_to,
+    test_streams_nobody_reads_hold_up_no_other,
+    test_the_channel_holds_what_fits_and_no_more,
+    test_room_in_the_channel_is_noticed_without_an_ack,
+    test_an_ack_ends_the_wait_for_the_channel_at_once,
+    test_one_turn_sends_so_much_and_no_more,
+    test_a_turn_wakes_no_more_than_can_use_it,
+    test_a_send_waits_for_one_turn_at_most,
+    test_a_wait_that_was_cancelled_does_not_end_the_turns,
+    test_a_stream_alone_on_its_loop_gives_way_to_nobody,
+    test_an_ack_begins_a_turn,
+    test_two_sends_are_not_charged_for_the_same_room,
     test_a_stale_stream_send_is_a_no_op_after_the_next_owner_cleans_the_slot,
     test_a_finished_background_task_leaves_the_next_stream_alone,
     test_a_gone_streams_final_body_does_not_end_the_next_stream,
@@ -2903,20 +3158,101 @@ SABOTAGES = [
         ("test_a_gone_requests_receive_says_so_at_once",),
     ),
     (
-        "a socket is charged for credit after it has gone",
+        "a connection is charged for room after it has gone",
+        "    while not _task_gone(owner):\n"
+        "        if _exec_credits[slot] < nbytes:\n",
         "    if _task_gone(owner):\n"
-        "        raise ClientDisconnected()\n"
-        "    _exec_credits[slot] -= nbytes",
-        "    _exec_credits[slot] -= nbytes",
-        ("test_a_gone_socket_is_not_charged_for_the_credit_it_woke_to",),
+        "        return False\n"
+        "    while True:\n"
+        "        if _exec_credits[slot] < nbytes:\n",
+        ("test_a_gone_socket_is_not_charged_for_the_room_it_woke_to",
+         "test_a_gone_stream_is_not_charged_for_the_room_it_woke_to"),
     ),
     (
-        "a stream is charged for credit after it has gone",
-        "            if _task_gone(owner):\n"
-        "                # Woken by an ack and a disconnect in the same pass",
-        "            if False:\n"
-        "                # Woken by an ack and a disconnect in the same pass",
-        ("test_a_gone_stream_is_not_charged_for_the_credit_it_woke_to",),
+        # What shipped through 1.20.0: the count every stream waits on came
+        # back as the clients took the bytes, not as the loop did.
+        "bytes a client has not read hold the channel's room",
+        "        elif _port.queued() + nbytes > _ASGI_CHANNEL_WINDOW:\n",
+        "        elif sum(_ASGI_CREDIT_WINDOW - c for c in\n"
+        "                 _exec_credits.values()) + nbytes > 128 * 1024:\n",
+        ("test_streams_nobody_reads_hold_up_no_other",),
+    ),
+    (
+        "nothing waits for room in the chunk channel",
+        "        elif _port.queued() + nbytes > _ASGI_CHANNEL_WINDOW:\n",
+        "        elif False:\n",
+        ("test_the_channel_holds_what_fits_and_no_more",),
+    ),
+    (
+        "only an ack ends the wait for the channel",
+        "        _loop.call_later(_ROOM_RETRY, _room_retry)\n",
+        "        pass\n",
+        ("test_room_in_the_channel_is_noticed_without_an_ack",),
+    ),
+    (
+        "only the timer ends the wait for the channel",
+        "                if evt is not None:\n"
+        "                    evt.set()\n"
+        "            _exec_room_evt.set()\n",
+        "                if evt is not None:\n"
+        "                    evt.set()\n",
+        ("test_an_ack_ends_the_wait_for_the_channel_at_once",),
+    ),
+    (
+        "a send waits for its window, then the channel, and asks neither again",
+        "            await _channel_drained()\n"
+        "        elif (\n",
+        "            while _port.queued() + nbytes > _ASGI_CHANNEL_WINDOW:\n"
+        "                await _channel_drained()\n"
+        "            _exec_credits[slot] -= nbytes\n"
+        "            return not _task_gone(owner)\n"
+        "        elif (\n",
+        ("test_two_sends_are_not_charged_for_the_same_room",),
+    ),
+    (
+        "a turn sends whatever its tasks have",
+        "            _turn[0] > _ASGI_TURN and not waited and len(_exec_slot_task) > 1\n",
+        "            False\n",
+        ("test_one_turn_sends_so_much_and_no_more",),
+    ),
+    (
+        "a small send costs a turn its bytes alone",
+        "            _turn[0] += nbytes + _ASGI_SEND_COST\n",
+        "            _turn[0] += nbytes\n",
+        ("test_one_turn_sends_so_much_and_no_more",),
+    ),
+    (
+        "the end of a turn wakes everyone who waits",
+        "    while _turn_waiters and given < _ASGI_TURN:\n",
+        "    while _turn_waiters:\n",
+        ("test_a_turn_wakes_no_more_than_can_use_it",),
+    ),
+    (
+        "who has waited for a turn may have to wait again",
+        "            _turn[0] > _ASGI_TURN and not waited and len(_exec_slot_task) > 1\n",
+        "            _turn[0] > _ASGI_TURN and len(_exec_slot_task) > 1\n",
+        ("test_a_send_waits_for_one_turn_at_most",),
+    ),
+    (
+        "a connection alone on its loop gives way",
+        "            _turn[0] > _ASGI_TURN and not waited and len(_exec_slot_task) > 1\n",
+        "            _turn[0] > _ASGI_TURN and not waited\n",
+        ("test_a_stream_alone_on_its_loop_gives_way_to_nobody",),
+    ),
+    (
+        "the turn is passed to a wait that was cancelled",
+        "        if not turn.done():\n"
+        "            turn.set_result(None)\n",
+        "        if True:\n"
+        "            turn.set_result(None)\n",
+        ("test_a_wait_that_was_cancelled_does_not_end_the_turns",),
+    ),
+    (
+        "a turn that has begun is still charged for the last",
+        "        _turn[0] = 0\n"
+        "        while True:\n",
+        "        while True:\n",
+        ("test_an_ack_begins_a_turn",),
     ),
     (
         "a finished background task cleans whatever the slot holds",
@@ -3211,10 +3547,9 @@ SABOTAGES = [
         ("test_a_websocket_recycle_forgets_the_predecessors_accept",),
     ),
     # Two lines whose removal failed no test until 2026-09-29. The second is
-    # the first of three checks that drop a send to a gone stream; the other
-    # two are "a send after the response is over still answers" and "a
-    # stream is charged for credit after it has gone", and its test passes
-    # with either of those reverted.
+    # one of two checks that drop a send to a gone stream; the other is "a
+    # send after the response is over still answers", and its test passes
+    # with that one reverted.
     (
         "an HTTP spawn keeps the previous connection's disconnect",
         "    _exec_disconnects.pop(slot, None)\n"
@@ -3226,10 +3561,10 @@ SABOTAGES = [
     ),
     (
         "a send to a gone stream reads the slot before it asks",
-        "            if _task_gone(owner):\n"
-        "                return await _dropped()\n"
-        "            evt = _exec_credit_evts[slot]\n",
-        "            evt = _exec_credit_evts[slot]\n",
+        "    while not _task_gone(owner):\n"
+        "        if _exec_credits[slot] < nbytes:\n",
+        "    while True:\n"
+        "        if _exec_credits[slot] < nbytes:\n",
         ("test_a_stale_stream_send_is_a_no_op_after_the_next_owner_cleans_the_slot",),
     ),
     # Three more rules no test failed without, found beside those two: the
@@ -3320,17 +3655,15 @@ SABOTAGES += [
         ("test_a_websocket_successor_does_not_inherit_its_predecessors_disconnect",),
     ),
     # A stale `send` to a stream whose slot has a new response is dropped
-    # by three checks, each with a rule and a test of its own above: the
-    # send asks `_task_gone` before it reads the slot, a response that is
-    # over answers nothing, and a gone stream is charged no credit. The
-    # test written for the whole -- the push hub that wrote another
-    # client's private message into yara's stream -- fails only when all
-    # three are reverted: each alone and each pair pass it (2026-09-29).
+    # by two checks, each with a rule and a test of its own above: the send
+    # asks `_task_gone` before it reads the slot, and a response that is
+    # over answers nothing. The test written for the whole -- the push hub
+    # that wrote another client's private message into yara's stream --
+    # fails only when both are reverted.
     _combined(
-        "a stale stream send is stopped by none of its three checks",
+        "a stale stream send is stopped by neither of its two checks",
         ("a send to a gone stream reads the slot before it asks",
-         "a send after the response is over still answers",
-         "a stream is charged for credit after it has gone"),
+         "a send after the response is over still answers"),
         ("test_a_stale_stream_send_never_reaches_the_slots_next_response",),
     ),
 ]

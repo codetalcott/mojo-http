@@ -392,6 +392,8 @@ def _ensure_port_type() raises -> PythonObject:
         ]("flush_round").def_method[ExecutorPort.flush_behind](
             "flush_behind"
         ).def_method[ExecutorPort.marks]("marks").def_method[
+            ExecutorPort.queued
+        ]("queued").def_method[
             ExecutorPort.drain_step
         ]("drain_step").def_method[ExecutorPort.drain_finish]("drain_finish").def_method[
             ExecutorPort.pass_
@@ -862,6 +864,18 @@ struct ExecutorPort(Movable, Writable):
         return PythonObject(2 if self.inverted != 0 and self._turn_owed() else 0)
 
     @staticmethod
+    def queued(py_self: PythonObject) raises -> PythonObject:
+        """`_port.queued()`: the bytes sent on the chunk channel that the
+        loop has not read, which the shim keeps under
+        `_ASGI_CHANNEL_WINDOW`."""
+        var port = py_self.downcast_value_ptr[ExecutorPort]()
+        return PythonObject(
+            Pointer[OffloadPool, MutUntrackedOrigin](
+                unsafe_from_address=port[].pool_addr
+            )[].chunk_bytes_queued()
+        )
+
+    @staticmethod
     def marks(py_self: PythonObject) raises -> PythonObject:
         """`_port.marks()`: whether this executor stamps accept sharing's
         page, so the shim counts the first steps it hands its loop. False
@@ -1012,8 +1026,7 @@ struct ExecutorPort(Movable, Writable):
                 # is read as a stream that ended before it began: an empty
                 # 200 under a clean terminator, while the application goes
                 # on producing into a channel nobody is listening to until
-                # its credit runs out and it awaits forever, holding its
-                # share of the global window for the life of the process.
+                # its credit runs out and it awaits forever.
                 # So the head does NOT go out as a stream. 500 and close,
                 # and the task is told the connection is gone through the
                 # same disconnect tag the loop would send -- which the loop
@@ -1590,7 +1603,7 @@ def _send_chunk_frame(mut pool: OffloadPool, frame: Span[Byte, _]) -> Bool:
     back before returning. The same discipline `DetachingBackend` applies to
     the loop, in the other direction.
 
-    The shim's global window (`_ASGI_TOTAL_WINDOW`) is what makes this rare;
+    The shim's wait for room (`_ASGI_CHANNEL_WINDOW`) is what makes this rare;
     what makes it *correct* is that being wrong about that budget on some
     platform now costs a few hundred microseconds of backpressure rather
     than a truncated response. CI found exactly that: a budget that never

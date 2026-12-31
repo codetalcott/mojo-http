@@ -89,10 +89,11 @@ comptime WS_MESSAGE_PATH = "/ws/message"
 comptime STREAM_PIECE = 16 * 1024
 """Largest `s` frame a pool thread sends, and its whole credit window:
 stop-and-wait, one piece in flight per stream. Small on purpose — the chunk
-channel is ONE 256 KB pair shared by every executor (128 KB global window)
-and every pool thread, and on Linux the kernel charges each datagram's whole
-skb against the receiver's buffer (`rmem_max`, ~212 KB). N threads at one
-piece each is what keeps that sum bounded; the never-drop wait in
+channel is ONE 256 KB pair shared by every executor (which waits for room
+in it, `_ASGI_CHANNEL_WINDOW`) and every pool thread, and on Linux the
+kernel charges each datagram's whole skb against the receiver's buffer
+(`rmem_max`, ~212 KB). N threads at one piece each is what keeps that sum
+bounded; the never-drop wait in
 `_place_stream_frame` is the backstop when it is not."""
 
 comptime STREAM_GEN_HELD = -2
@@ -1185,14 +1186,16 @@ struct WSGIHandler(ThreadHandler):
             and self.apps[self.stream_app]._bridge.stream_pending
         )
 
-    def stream_begin(mut self, slot: Int, gen: Int, ack_fd: Int) -> Bool:
+    def stream_begin(
+        mut self, slot: Int, gen: Int, ack_fd: Int, mut pool: OffloadPool
+    ) -> Bool:
         if self.stream_fd < 0 or not self.stream_pending():
             return False
         var empty = List[UInt8]()
         var frame = encode_bus_frame(
             pool_stream_url(slot, self.lane, ack_fd), gen, Span(empty)
         )
-        if send_bounded(self.stream_fd, Span(frame)):
+        if pool.send_stream_chunk(Span(frame)):
             return True
         # The channel would not take ~60 bytes after 64 tries: the loop is
         # not draining it. Nothing will feed this stream; close the iterable
@@ -1257,9 +1260,7 @@ struct WSGIHandler(ThreadHandler):
                     asgi_stream_url(String("s"), slot, self.lane), gen,
                     Span(chunk)[offset : offset + n],
                 )
-                var placed = _place_stream_frame(
-                    self.stream_fd, frame, ack_read_fd, slot
-                )
+                var placed = _place_stream_frame(pool, frame, ack_read_fd, slot)
                 if placed == 0:
                     gone = True
                     break
@@ -1290,7 +1291,7 @@ struct WSGIHandler(ThreadHandler):
         var end = encode_bus_frame(
             asgi_stream_url(String("e"), slot, self.lane), gen, Span(empty)
         )
-        if _place_stream_frame(self.stream_fd, end, ack_read_fd, slot) < 0:
+        if _place_stream_frame(pool, end, ack_read_fd, slot) < 0:
             _ = pool.abort_stream(slot, gen)
 
     # --- Held connections. Inert at capacity 0, so no `realtime` branch. ---
@@ -2222,7 +2223,9 @@ def _wait_ack(fd: Int, slot: Int) -> Int:
         return credit
 
 
-def _place_stream_frame(fd: Int, frame: List[UInt8], ack_fd: Int, slot: Int) -> Int:
+def _place_stream_frame(
+    pool: OffloadPool, frame: List[UInt8], ack_fd: Int, slot: Int
+) -> Int:
     """Place one chunk datagram: 1 placed, 0 the client is gone, -1 gave up.
 
     A dropped chunk is a corrupt body, so a full channel is waited out —
@@ -2232,7 +2235,7 @@ def _place_stream_frame(fd: Int, frame: List[UInt8], ack_fd: Int, slot: Int) -> 
     client's stream does not sit against a full channel until shutdown.
     Bounded at ~5 s, matching the drain: past that the loop is not
     draining at all and nothing this thread does will help."""
-    if send_bounded(fd, Span(frame)):
+    if pool.send_stream_chunk(Span(frame)):
         return 1
     ref cpy = Python().cpython()
     var ts = cpy.PyEval_SaveThread()
@@ -2245,7 +2248,7 @@ def _place_stream_frame(fd: Int, frame: List[UInt8], ack_fd: Int, slot: Int) -> 
         if rc == 1 and got_slot == slot and credit < 0:
             result = 0
             break
-        if send_bounded(fd, Span(frame)):
+        if pool.send_stream_chunk(Span(frame)):
             result = 1
             break
     cpy.PyEval_RestoreThread(ts)

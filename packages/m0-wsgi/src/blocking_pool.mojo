@@ -419,7 +419,7 @@ def _pool_serve[T: ThreadHandler](block: ThreadBlock) raises:
             drain_ack_fd(ack_read)
             pool.set_slot_ack_fd(slot, ack_write)
             response.stream_gen = gen
-            if handler.stream_begin(slot, gen, ack_write):
+            if handler.stream_begin(slot, gen, ack_write, pool):
                 if debug:
                     _hist_add(h_service, perf_counter_ns() - t_held)
                 pool.put_response(slot, response^, raised)

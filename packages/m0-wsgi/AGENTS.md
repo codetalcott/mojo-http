@@ -330,12 +330,30 @@ M20). Three rules the pinned interop imposes and that the code depends on:
     names (leading 0x01 byte), and three rules there are load-bearing: a
     stream's **begin frame goes out before its head completion** (one
     FIFO channel is what makes a recycled slot safe -- never reorder
-    them); chunks are **credit-gated twice** -- 64 KB per stream AND
-    `_ASGI_TOTAL_WINDOW` across every stream on the executor, because the
-    chunk channel is ONE shared socket pair and N per-stream windows
-    over-commit it (12 concurrent Django `FileResponse`s were enough:
-    dropped datagrams, short bodies under clean terminators, a wedged
-    executor). Both waits live in the shim, where waiting is an `await`.
+    them); a chunk **waits twice** -- for its stream's 64 KB window, which
+    the CLIENT refills by reading, and for room in the chunk channel, which
+    the LOOP makes -- because the channel is ONE shared socket pair and N
+    per-stream windows over-commit it (12 concurrent Django
+    `FileResponse`s were enough: dropped datagrams, short bodies under
+    clean terminators, a wedged executor). The second is a count of bytes,
+    `OffloadPool.chunk_queued`: `send_stream_chunk` adds, whichever
+    producer calls it, and the loop takes off what it reads
+    (`_deliver_bus_frames`). **Never make it wait for a client**: refilled
+    by the clients' acks, as it was through 1.20.0, two that stopped
+    reading held all of it and no other stream or socket in the process
+    was sent a byte (SPEC L45,
+    docs/notes/a-client-that-stops-reading.md). A send also gives way once
+    its turn of the asyncio loop has sent `_ASGI_TURN`, which the old limit
+    did by accident: a send with room suspends nobody, so without it every
+    body an application yields without awaiting goes out whole ahead of the
+    request that has just arrived. The next turn is handed to as many
+    waiters as can fill it (`_turn_over`), never to all of them: 64 streams
+    lost a third of their rate to waking for a turn already spent.
+    `_ASGI_TURN` stays above 80 KB, one whole window of 4 KB pieces at what
+    a send is charged, or each stream gives way inside every window. A
+    connection alone on its loop never does: letting go of the GIL for
+    nobody cost a lone 50 KB body a fifth of its rate. All three waits are
+    `_spend` in the shim, where waiting is an `await`.
     The Mojo side may wait too but **only detached** --
     `_send_chunk_frame` releases the thread state first, because the
     executor is attached there and would otherwise hold the GIL against
@@ -478,9 +496,8 @@ M20). Three rules the pinned interop imposes and that the code depends on:
     stream and skip its end signal — a subscribed stream with no producer,
     which the client sees as a 30 s stall with a clean server log. Rules:
     cleanup runs only if the finishing task is the owner; a disconnect is
-    stamped on the owning task (`_m0_disconnected`) and the old
-    connection's in-flight bytes are refunded to the global window right
-    there; a socket's accept and its own close are ITS OWN (closure state
+    stamped on the owning task (`_m0_disconnected`); a socket's accept and
+    its own close are ITS OWN (closure state
     in `_serve_one_ws`, never keyed by slot — read by slot they were the
     next client's), and after its own close it may send nothing and
     `receive()` answers the disconnect; the loop tags EVERY connection an
@@ -572,8 +589,9 @@ M20). Three rules the pinned interop imposes and that the code depends on:
     is clamped to the window, never merely added** — an ack names a slot
     and carries no generation, so one for the stream that just ended can
     land after the next stream on that slot has seeded its window whole,
-    and `credit + in flight == the window` is the invariant that keeps N
-    streams from over-committing the one chunk channel they share.
+    and a stream with more than one window out overruns the loop's outbox
+    for it, which holds one: the frame past it is refused and the
+    connection ended.
     **`websocket.send` is credit-gated too**, on the same window, seeded
     at `websocket.accept` and awaited in the shim's `send` — without it an
     app faster than its client filled the loop's 64 KB outbox and the

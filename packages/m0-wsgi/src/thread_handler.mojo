@@ -97,7 +97,9 @@ trait ThreadHandler(HTTPService, Movable, Deinitable):
         """
         ...
 
-    def stream_begin(mut self, slot: Int, gen: Int, ack_fd: Int) -> Bool:
+    def stream_begin(
+        mut self, slot: Int, gen: Int, ack_fd: Int, mut pool: OffloadPool
+    ) -> Bool:
         """Send the stream's begin frame on the chunk channel, BEFORE the
         head completes: `\x01P/<slot>/<lane>/<ack_fd>` with `gen` as the
         frame's id. `ack_fd` is the calling thread's own ack write end,

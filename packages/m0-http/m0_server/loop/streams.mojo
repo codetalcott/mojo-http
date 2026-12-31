@@ -44,8 +44,15 @@ def _deliver_bus_frames[T: HTTPService](
     """Drain one bus channel to EAGAIN through the loop's reader and hand
     each frame to the handler (`sse_peer_frame`), which queues it for its
     own subscribers; the pass's outbox drain sends it. What the reader
-    refused is counted where `/__metrics` reads it."""
+    refused is counted where `/__metrics` reads it.
+
+    What it takes off the chunk channel is room there again, and the
+    producers are told so here, whatever becomes of the frames: a client
+    that has stopped reading holds its own outbox, never the channel two
+    of them once held for good (SPEC L45)."""
     var frames = st.bus_reader.drain(fd)
+    if st.offload.enabled() and fd == st.offload.pool()[].stream_chunk_read:
+        st.offload.pool()[].chunk_bytes_read(st.bus_reader.taken)
     st.metrics.bus_frames_refused = st.bus_reader.refused
     for f in range(len(frames)):
         handler.sse_peer_frame(frames[f].url, frames[f].event_id, frames[f].frame)

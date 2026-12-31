@@ -778,6 +778,15 @@ struct OffloadPool(Movable):
     a pool thread's is its own, registered per slot in `slot_ack_fd`.
     `executor_active` marks an executor; `chunk_active` marks the channel."""
 
+    var chunk_queued: Int
+    """The address of one atomic word: the bytes of frames sent on the chunk
+    channel that the loop has not read. 0 until `enable_stream_channel`.
+    Every producer adds what it sends (`send_stream_chunk`) and the loop
+    takes off what it reads (`chunk_bytes_read`), whoever sent it and
+    whether or not its stream is still there. In a block of its own, as the
+    wake words are, because threads write it: this struct is not where one
+    may."""
+
     var hold_notify_fd: Int
     """This loop's own BroadcastBus write end, or -1: where a pool thread
     sends an `M0-Hold` it took, so the subscription lands in the LOOP's
@@ -1017,6 +1026,7 @@ struct OffloadPool(Movable):
 
         self.stream_chunk_read = -1
         self.stream_chunk_write = -1
+        self.chunk_queued = 0
         self.stream_ack_read = -1
         self.stream_ack_write = -1
         self.hold_notify_fd = -1
@@ -1139,6 +1149,8 @@ struct OffloadPool(Movable):
         for fd in [self.stream_chunk_read, self.stream_chunk_write]:
             _size_socket(fd)
             _set_nonblocking_fd(fd)
+        self.chunk_queued = external_call["malloc", Int, Int](128)
+        atomic_at(self.chunk_queued)[] = Atomic[Int64](0)
 
     def enable_base_stream_ack(mut self) raises:
         """The unmounted executor's drain-ack pair. Executor wiring only,
@@ -1161,23 +1173,38 @@ struct OffloadPool(Movable):
         return self.stream_chunk_write >= 0
 
     def send_stream_chunk(self, frame: Span[Byte, _]) -> Bool:
-        """One bus-shaped chunk datagram, executor side. Returns whether it went.
+        """One bus-shaped chunk datagram, whichever producer's. Returns
+        whether it went.
 
-        Bounded retry, never a wait: this runs on the executor thread, which
-        is ATTACHED to the interpreter here, so blocking would hold the GIL
-        against the very loop thread that has to drain this channel — the
-        deadlock is worse than the drop, measured.
+        Bounded retry, never a wait: the caller is ATTACHED to the
+        interpreter here, so blocking would hold the GIL against the very
+        loop thread that has to drain this channel — the deadlock is worse
+        than the drop, measured. A caller told False waits detached and
+        tries again (`_send_chunk_frame`, `_place_stream_frame`): a frame
+        dropped is a short body under a clean terminator.
 
-        A drop IS corruption (a short body under a clean terminator), so the
-        real defence is upstream: the shim's global in-flight budget
-        (`_ASGI_TOTAL_WINDOW`) keeps the sum of every stream's outstanding
-        bytes under this channel's capacity, where per-stream credit alone
-        did not — 12 concurrent WhiteNoise static files under Django were
-        enough to overflow it (docs/notes/the-soak-record.md, 2026-08-26).
-        The False return is the last resort, and `_pump_events` says so on
-        stderr rather than letting a truncated body look like a good one.
+        Counted before it is sent, so the loop cannot take off a frame not
+        yet added. The count is what an asyncio executor's streams wait on
+        (`_ASGI_CHANNEL_WINDOW` in the shim), which keeps a full channel
+        rare: twelve WhiteNoise static files at once under Django filled it
+        when each stream had only its own window
+        (docs/notes/the-soak-record.md, 2026-08-26).
         """
-        return send_bounded(self.stream_chunk_write, frame)
+        _ = atomic_at(self.chunk_queued)[].fetch_add(Int64(len(frame)))
+        if send_bounded(self.stream_chunk_write, frame):
+            return True
+        _ = atomic_at(self.chunk_queued)[].fetch_sub(Int64(len(frame)))
+        return False
+
+    def chunk_bytes_queued(self) -> Int:
+        """What `chunk_queued` holds, 0 without a chunk channel."""
+        if self.chunk_queued == 0:
+            return 0
+        return Int(atomic_at(self.chunk_queued)[].load())
+
+    def chunk_bytes_read(self, n: Int):
+        """The loop's half: it has read `n` bytes of frames."""
+        _ = atomic_at(self.chunk_queued)[].fetch_sub(Int64(n))
 
     def enable_stream_ack(mut self, lane: Int) raises:
         """A private drain-ack pair for `lane`'s executor.
