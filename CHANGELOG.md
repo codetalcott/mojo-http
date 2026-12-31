@@ -13,6 +13,19 @@ default is listed under **Behaviour changes**
 
 ## [Unreleased]
 
+### Added
+
+- **`m0serve --http2` (`M0_HTTP2=1`) serves HTTP/2 beside HTTP/1.1**, on the
+  same port and off unless asked for (SPEC A18, C7, H15). Over TLS a client
+  that offers `h2` is given it; in cleartext, one that opens with HTTP/2's
+  own preface. It is for browsers first: six HTTP/1.1 streams to one host
+  leave a browser nothing to load the next page with, and over HTTP/2 they
+  share a connection. The application sees the request it would have seen
+  over HTTP/1.1. Not served over it: WebSockets, for which browsers open an
+  HTTP/1.1 connection, `h2c` by `Upgrade`, and applications on the Mojo
+  host ([Running](docs/RUNNING.md#http2),
+  [the note](docs/notes/http2-in-the-loop.md)).
+
 ## [1.21.0] — 2026-12-31
 
 The fifth release on the two-weekly train ([Releases](docs/RELEASES.md)),
