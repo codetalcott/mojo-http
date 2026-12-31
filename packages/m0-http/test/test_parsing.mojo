@@ -476,7 +476,7 @@ def _te_headers(value: List[UInt8]) -> ParsedRequestHeaders:
     h.set_bytes(HeaderKey.TRANSFER_ENCODING.as_bytes(), Span(value))
     return ParsedRequestHeaders(
         method="POST", path="/", protocol="HTTP/1.1", headers=h^,
-        cookies=List[String](), bytes_consumed=0,
+        cookie=String(), bytes_consumed=0,
     )
 
 

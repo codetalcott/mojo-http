@@ -531,7 +531,7 @@ def test_set_cookie_on_a_request_is_an_ordinary_header() raises:
 
     assert_equal(value_of(parsed.headers, "set-cookie"), "injected=1")
     assert_false("cookie" in parsed.headers)
-    assert_equal(len(parsed.cookies), 0)
+    assert_equal(parsed.cookie, "")
 
 
 def test_no_cookie_header_leaves_none_behind() raises:

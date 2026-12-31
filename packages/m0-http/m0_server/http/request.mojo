@@ -11,7 +11,7 @@ from m0_server.strings import (
     strHttp11,
     whitespace,
 )
-from m0_server.uri import URI, QueryMap
+from m0_server.uri import URI
 from std.utils import Variant
 
 from m0_server.cookie import RequestCookieJar
@@ -165,37 +165,22 @@ struct HTTPRequest(Copyable, Encodable, Writable):
             raise RequestBuildError(URITooLongError())
 
         var cookies = RequestCookieJar()
-        for cookie_ref in parsed.cookies:
-            cookies.add_pairs(cookie_ref)
+        if parsed.cookie.byte_length() > 0:
+            cookies.add_pairs(parsed.cookie)
 
-        # Fast path: an origin-form path with no percent-escapes and no query
-        # string needs no URI parsing at all — every derived field is the
-        # path itself. This is the overwhelmingly common case for API
-        # traffic; anything else falls back to the full parser.
+        # A path, with or without a query, needs no search for a scheme or
+        # an authority; a target of any other shape gets the whole parser.
         #
         # The asterisk-form target of a server-wide OPTIONS (RFC 9112
-        # §3.2.4; the header parse admits `*` for OPTIONS alone) takes the
-        # same path, so the application reads `*`: the parser below, handed
+        # §3.2.4; the header parse admits `*` for OPTIONS alone) goes with
+        # the paths, so the application reads `*`: the parser below, handed
         # the address and `*`, answered `/`, and `OPTIONS *` reached the
         # application as `OPTIONS /` (review record LF41).
-        var needs_full_parse = parsed.path != "*" and (
-            parsed.path.byte_length() == 0
-            or parsed.path.as_bytes()[0] != 0x2F  # '/'
-            or ("%" in parsed.path)
-            or ("?" in parsed.path)
-        )
-
         var parsed_uri: URI
-        if not needs_full_parse:
-            parsed_uri = URI(
-                scheme="http",
-                path=parsed.path,
-                query_string="",
-                queries=QueryMap(),
-                host=server_host,
-                port=server_port,
-                request_uri=parsed.path,
-            )
+        if parsed.path == "*" or (
+            parsed.path.byte_length() > 0 and parsed.path.as_bytes()[0] == 0x2F  # '/'
+        ):
+            parsed_uri = URI.of_target(parsed.path, server_host, server_port)
         else:
             # The target alone: a path has no authority for the parse to
             # find, and the server's comes from the caller (LF54).

@@ -215,7 +215,9 @@ struct ParsedRequestHeaders(Movable):
     var path: String
     var protocol: String
     var headers: Headers
-    var cookies: List[String]
+    var cookie: String
+    """The `Cookie` lines as one field value, joined with `; `; `headers`
+    holds the same."""
     var bytes_consumed: Int
     """Number of bytes consumed from the input buffer (includes the final \\r\\n\\r\\n)."""
 
@@ -1245,7 +1247,8 @@ def parse_request_headers(
     # Every name and value is a slice of the bytes consumed, so that is the
     # blob's bound; the index needs exactly the count.
     headers.reserve(ret, num_headers)
-    var cookies = List[String]()
+    var cookie = String()
+    var has_cookie = False
     var seen_content_length = False
     var seen_transfer_encoding = False
     # -1 while no Host field has been seen; its length after. A second Host
@@ -1279,11 +1282,22 @@ def parse_request_headers(
 
         var kid = known_header_id(name_bytes)
         if kid == KH_COOKIE:
-            # Collected for the jar *and* left in `headers` below, because a
+            # Kept for the jar *and* left in `headers` below, because a
             # WSGI application is handed the raw header and parses cookies
             # itself. Diverting it out of `headers` is what kept `HTTP_COOKIE`
             # out of the environ, and with it every session and CSRF token.
-            cookies.append(String(unsafe_from_utf8=value))
+            #
+            # RFC 6265 §5.4 sends a single line, but HTTP/2 downgrades and
+            # some proxies split it across several, and the pieces are one
+            # "; "-joined list — so joining is what a second line means, not
+            # a fallback. Set after the loop because `Headers` is a
+            # unique-key map: set per line it would keep only the last.
+            if has_cookie:
+                cookie += "; "
+                cookie += StringSpan(unsafe_from_utf8=value)
+            else:
+                cookie = String(unsafe_from_utf8=value)
+                has_cookie = True
         elif kid == KH_CONTENT_LENGTH:
             if seen_content_length:
                 raise RequestParseError(InvalidHTTPRequestError())
@@ -1363,14 +1377,8 @@ def parse_request_headers(
             HeaderKey.CONNECTION.as_bytes(), Span(connection), KH_CONNECTION
         )
 
-    # Put the cookies back as one `Cookie` field. RFC 6265 §5.4 sends a single
-    # header, but HTTP/2 downgrades and some proxies split it across several,
-    # and the pieces are one "; "-joined list — so joining is what a second
-    # header means, not a fallback. Done after the loop because `Headers` is a
-    # unique-key map: setting it per header line would keep only the last.
-    if len(cookies) > 0:
-        var joined = StaticString("; ").join(cookies)
-        headers._set_bytes(HeaderKey.COOKIE.as_bytes(), joined.as_bytes(), KH_COOKIE)
+    if has_cookie:
+        headers._set_bytes(HeaderKey.COOKIE.as_bytes(), cookie.as_bytes(), KH_COOKIE)
 
     # RFC 9112 §6.3: reject requests with both Transfer-Encoding and Content-Length
     if seen_transfer_encoding and seen_content_length:
@@ -1490,7 +1498,7 @@ def parse_request_headers(
         path=path^,
         protocol=protocol^,
         headers=headers^,
-        cookies=cookies^,
+        cookie=cookie^,
         bytes_consumed=ret,
     )
 
