@@ -162,6 +162,19 @@ struct HTTPRequest(Copyable, Encodable, Writable):
             RequestBuildError: If the target is longer than `max_uri_length`,
                 or `URI.parse` refuses it.
         """
+        return HTTPRequest._from_head(server_host, server_port, parsed, body^, max_uri_length)
+
+    @staticmethod
+    @always_inline
+    def _from_head(
+        server_host: String,
+        server_port: Optional[UInt16],
+        mut parsed: ParsedRequestHeaders,
+        var body: Bytes,
+        max_uri_length: Int,
+    ) raises RequestBuildError -> HTTPRequest:
+        """`from_parsed`, from a head that stays where it is and is left with
+        no headers."""
         if parsed.path.byte_length() > max_uri_length:
             raise RequestBuildError(URITooLongError())
 
@@ -178,9 +191,9 @@ struct HTTPRequest(Copyable, Encodable, Writable):
         # the address and `*`, answered `/`, and `OPTIONS *` reached the
         # application as `OPTIONS /` (review record LF41).
         var parsed_uri: URI
-        if parsed.path == "*" or (
+        if (
             parsed.path.byte_length() > 0 and parsed.path.as_bytes()[0] == 0x2F  # '/'
-        ):
+        ) or parsed.path == "*":
             parsed_uri = URI.of_target(parsed.path, server_host, server_port)
         else:
             # The target alone: a path has no authority for the parse to
@@ -198,9 +211,8 @@ struct HTTPRequest(Copyable, Encodable, Writable):
         # Asked before the headers move into the request below.
         var dechunked = parsed.is_chunked_body()
 
-        # Take the parsed headers by swap rather than copying them —
-        # `parsed` is owned here, but Mojo cannot destroy a struct with one
-        # field moved out, so swap an empty collection into its place.
+        # Take the parsed headers by swap rather than copying them: an
+        # empty collection goes into their place.
         var taken_headers = Headers()
         swap(taken_headers, parsed.headers)
 

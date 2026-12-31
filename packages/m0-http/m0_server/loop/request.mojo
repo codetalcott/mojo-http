@@ -22,7 +22,7 @@ from m0_server.framing import (
     REFUSED_MALFORMED, REFUSED_NOT_IMPLEMENTED, REFUSED_URI_TOO_LONG,
     frame_request_head,
 )
-from m0_server.header import HeaderKey
+from m0_server.header import HeaderKey, ParsedRequestHeaders
 from m0_server.http import HTTPRequest, HTTPResponse
 from m0_server.http.common_response import (
     BadRequest, InternalError, URITooLong, RequestTimeout, HeadersTooLarge,
@@ -814,7 +814,10 @@ def _process_request[T: HTTPService, B: EventLoopBackend](
     `after_response` runs on every answer made here, and `_finish_response`
     encodes and sends it.
     """
-    var parsed = st.provision_pool.provisions[slot].parsed_headers.take()
+    # Swapped out, not `take`n: that copies the head four times on its way.
+    var head = Optional[ParsedRequestHeaders](None)
+    swap(head, st.provision_pool.provisions[slot].parsed_headers)
+    ref parsed = head.value()
     # Asked of the head before `from_parsed` consumes it: the request it
     # builds no longer carries the `chunked` it de-chunked.
     var faulty_framing = parsed.faulty_framing()
@@ -835,10 +838,10 @@ def _process_request[T: HTTPService, B: EventLoopBackend](
 
     var request: HTTPRequest
     try:
-        request = HTTPRequest.from_parsed(
+        request = HTTPRequest._from_head(
             st.server_host,
             st.server_port,
-            parsed^,
+            parsed,
             body^,
             st.config.max_request_uri_length,
         )
@@ -859,7 +862,7 @@ def _process_request[T: HTTPService, B: EventLoopBackend](
     # Recorded before the handler runs, because under `--blocking-threads` the
     # request itself is about to belong to another thread and neither of these
     # can be read back at completion time.
-    st.offload.is_head[slot] = request_method == "HEAD"
+    st.offload.is_head[slot] = request_method.byte_length() == 4 and request_method == "HEAD"
     st.offload.http11[slot] = request.protocol == strHttp11
     if st.config.access_log:
         st.provision_pool.provisions[slot].log_method = request_method
