@@ -26,6 +26,19 @@ default is listed under **Behaviour changes**
   host ([Running](docs/RUNNING.md#http2),
   [the note](docs/notes/http2-in-the-loop.md)).
 
+### Fixed
+
+- **A client that leaves early is no longer logged as an application
+  error** (SPEC L46). An ASGI application told `http.disconnect` may end
+  without a response, and Django's handler does. m0serve logged that as
+  `ASGI application completed without sending http.response.start`, with a
+  traceback, wrote a 500 to the access log and counted it in
+  `http_responses_total{status="5xx"}`. Now it closes the connection and
+  reports nothing, as uvicorn does. A client that had only half-closed
+  reads the end of the connection where it read that 500. An application
+  that answers nothing and was never told its client left is still logged
+  and still a 500. 1.19.0 and 1.21.0 both had it.
+
 ## [1.21.0] — 2026-12-31
 
 The fifth release on the two-weekly train ([Releases](docs/RELEASES.md)),

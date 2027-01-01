@@ -1001,6 +1001,15 @@ struct ExecutorPort(Movable, Writable):
                 st.pending_101[e] = None
             pool.put_response(slot, response^, True)
             _queue_completion(pool, st.pending_done, slot)
+        elif kind == "unanswered":
+            # The application was told its client had left and ended without
+            # a response (SPEC L46). Completed with none parked, the loop
+            # closes the connection (`_complete_one`): nothing is sent, so
+            # nothing is logged as sent or counted, as under uvicorn.
+            var e = pool.job_entry(slot)
+            if e >= 0:
+                st.pending_101[e] = None
+            _queue_completion(pool, st.pending_done, slot)
         elif kind == "stream_start":
             # ORDER IS THE CORRECTNESS HERE. The begin frame goes out on
             # the chunk channel BEFORE the head completion: its send

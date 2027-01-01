@@ -1,0 +1,24 @@
+soak: transcripts at http://127.0.0.1:8511 for 20s
+  baseline: /tmp/soak/transcripts-gunicorn.json (http://127.0.0.1:8411)
+  populations: burst(4) stream(2) bulk(1) abandon(1) ws(1)
+  [  5.1s] rss=115152kB fds=86 threads=13 conns=9 verified=903 failures=0
+  [ 10.2s] rss=117424kB fds=90 threads=13 conns=8 verified=1797 failures=0
+  [ 15.2s] rss=118272kB fds=83 threads=13 conns=9 verified=2757 failures=0
+  [ 20.1s] rss=119056kB fds=79 threads=13 conns=8 verified=3740 failures=0
+
+--- transcripts ---
+  abandon_fin            42
+  abandon_rst            42
+  burst_reconnects       28
+  burst_requests         3402
+  recycle_requests       84
+  slow_requests          409
+  status_only            409
+  stream_reads           260
+  verified               3746
+  rss 115152kB -> 119056kB (grew 3904kB)
+  fds 86 -> 79 (max 90)
+  threads 13 -> 13 (max 13)
+  active connections 9 -> 8 (max 9)
+  free slots 1015 -> 1016 (min 1015)
+soak ok: transcripts

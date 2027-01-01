@@ -1,0 +1,25 @@
+  1 sessions logged in concurrently
+soak: textshelf at http://127.0.0.1:8515 for 20s
+  baseline: /tmp/soak/textshelf-daphne.json (http://127.0.0.1:8401)
+  populations: burst(4) stream(2) bulk(1) abandon(1) ws(1)
+  [  5.1s] rss=285824kB fds=95 threads=19 conns=9 verified=1549 failures=0
+  [ 10.1s] rss=286240kB fds=88 threads=17 conns=9 verified=3095 failures=0
+  [ 15.2s] rss=286400kB fds=78 threads=17 conns=9 verified=4573 failures=0
+  [ 20.1s] rss=287456kB fds=116 threads=18 conns=9 verified=6066 failures=0
+
+--- textshelf ---
+  abandon_fin            35
+  abandon_rst            35
+  burst_reconnects       12
+  burst_requests         1768
+  logins                 1
+  recycle_requests       69
+  slow_requests          295
+  stream_reads           3940
+  verified               6073
+  rss 285824kB -> 287456kB (grew 1632kB)
+  fds 95 -> 116 (max 116)
+  threads 19 -> 18 (max 19)
+  active connections 9 -> 9 (max 9)
+  free slots 1015 -> 1015 (min 1015)
+soak ok: textshelf

@@ -8644,9 +8644,6 @@ M0_PORT=$port python3 scripts/asgi_stream_head_probe.py || fail 'the head of a s
 # framed every stream chunked, and FileResponse lost the length of any
 # file larger than one chunk.
 M0_PORT=$port python3 scripts/asgi_sized_stream_probe.py || fail 'a streamed body lost the Content-Length its head declared'
-# The client of a request not yet answered leaves, and an application
-# listening for it hears (L42); one that half-closes is still answered.
-M0_PORT=$port python3 scripts/asgi_gone_probe.py || fail 'a departed client went unheard, or a half-closed one unanswered'
 # Clients that have stopped reading, and clients that read slowly, hold up
 # no other (L45): two unread streams took every other stream's room.
 M0_PORT=$port python3 scripts/asgi_unread_probe.py || fail 'a client that does not read held up the others'
@@ -8659,10 +8656,26 @@ wait_ready $B/ $pid
 M0_PORT=$port python3 scripts/asgi_stream_head_probe.py withheld || fail 'M0_ASGI_HEAD_AT_START=0 did not withhold a silent stream head'
 kill -TERM $pid; wait_exit 'the head phase with the switch off'
 
+# --- the client of a request not yet answered leaves (L42, L46) ----------
+# An application listening for it hears, and one that half-closes is still
+# answered. An application that hears and then ends without a response was
+# logged as failed, answered 500 and counted: of the probe's four silent
+# endings one is an error, the one whose client was waiting.
+log=$SMOKE_DIR/asgi-gone.log
+spawn asgi-gone.log "$srv" $SPEC --metrics --access-log
+wait_ready $B/ $pid
+M0_PORT=$port python3 scripts/asgi_gone_probe.py || fail 'a departed client went unheard, a half-closed one unanswered, or silence towards one counted as an error'
+n=$(grep -c 'completed without sending http.response.start' "$log" || true)
+[ "$n" = 1 ] || fail "an application that answered nothing was reported $n times, not once: a departed client's is no error, a waiting one's is"
+! grep -q '"path":"/end-unanswered"' "$log" || fail 'the access log says a response was sent to a client that had left'
+grep '"path":"/no-answer"' "$log" | grep -q '"status":500' || fail 'the access log has no 500 for an application that answered nothing'
+kill -TERM $pid; wait_exit 'the departed-client phase'
+
 echo "smoke-asgi OK"
 python3 scripts/emit.py --covers L40 --task smoke-asgi
 python3 scripts/emit.py --covers L41 --task smoke-asgi
 python3 scripts/emit.py --covers L42 --task smoke-asgi
+python3 scripts/emit.py --covers L46 --task smoke-asgi
 python3 scripts/emit.py --covers L45 --task smoke-asgi
 python3 scripts/emit.py --covers L39 --task smoke-asgi
 python3 scripts/emit.py --covers L43 --task smoke-asgi

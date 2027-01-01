@@ -423,7 +423,10 @@ async def application(scope, receive, send):
         await send({"type": "http.response.body", "body": b""})
     elif path == "/overrun-heard":
         await _text(send, 200, json.dumps(_OVERRUN).encode())
-    elif path == "/await-disconnect":
+    elif path == "/no-answer":
+        # Broken: it ends without a response while its client waits.
+        return
+    elif path in ("/await-disconnect", "/end-unanswered"):
         # A request not yet answered whose handler listens for its client:
         # a long poll. The client's leaving must reach here (SPEC L42).
         _HEARD["waiting"] += 1
@@ -433,6 +436,10 @@ async def application(scope, receive, send):
             _HEARD["heard"] += 1
         finally:
             _HEARD["waiting"] -= 1
+        if path == "/end-unanswered":
+            # Nobody to answer, so it answers nothing, as Django's
+            # ASGIHandler does (SPEC L46).
+            return
         await _text(send, 200, b"nobody is listening")
     elif path == "/heard":
         await _text(send, 200, json.dumps(_HEARD).encode())
