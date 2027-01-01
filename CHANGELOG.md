@@ -48,6 +48,11 @@ default is listed under **Behaviour changes**
   reads the end of the connection where it read that 500. An application
   that answers nothing and was never told its client left is still logged
   and still a 500. 1.19.0 and 1.21.0 both had it.
+- **The quickstart's process check counts only the server it started** (SPEC
+  M16). `docs/QUICKSTART_NEXT.md` counted every `m0serve` on the machine, so
+  the step failed, and printed nothing, for a reader with another one
+  running. It now lists this server and every process it started, and prints
+  what it found.
 
 ## [1.21.0] — 2026-12-31
 

@@ -37,10 +37,16 @@ SECOND_ID=$(grep -oE "^id: [0-9]+" stream2.txt | head -1 | cut -d' ' -f2)
 test -n "$SECOND_ID"
 echo "publish reached 2 workers; delivered (event id $SECOND_ID)"
 
-# "No second process" is a checkable claim, so check it: the whole server is
-# a supervisor and its two workers, every one of them the m0serve binary.
+# "No second process" is a checkable claim, so check it: list this server and
+# every process it started. That is a supervisor and its two workers, each the
+# m0serve binary. (The server is found by its command line, so another m0serve
+# on the machine is not counted.)
+SERVER=$(pgrep -d, -xf ".*m0serve realtime:application .*--port 8000")
+TREE=$(ps -o comm= -p "$SERVER,$(pgrep -d, -P "$SERVER")" | sed 's|.*/||' | sort | uniq -c | xargs)
+echo "this server's processes: $TREE"
+test "$TREE" = "3 m0serve"
+
 # And the wheel required nothing else to be installed beside it.
-test "$(pgrep -x m0serve | wc -l | tr -d ' ')" -eq 3
 pip show m0serve | grep -E '^Requires:\s*$'
 echo "one process tree, no dependencies"
 ```
