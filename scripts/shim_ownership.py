@@ -415,6 +415,17 @@ class Harness:
             msg = await receive()
             self.heard.append((asyncio.current_task(), msg["type"]))
             return
+        if behaviour == "noanswer":
+            # Broken: it ends without a response, and asked nobody why.
+            return
+        if behaviour == "lateask":
+            # Busy when its client left, it asks afterwards, and then ends
+            # without a response.
+            await receive()
+            await self.gate.wait()
+            msg = await receive()
+            self.heard.append((asyncio.current_task(), msg["type"]))
+            return
         if behaviour == "listen":
             # Starlette's StreamingResponse under ASGI 2.3, the version this
             # server advertises: a stream, and a listener parked in
@@ -2756,6 +2767,44 @@ def test_a_peer_that_finished_sending_is_heard_and_still_answered(h):
         % (h.kinds(1),))
 
 
+def test_an_application_told_its_client_left_owes_no_response(h):
+    """L46: Django's ASGIHandler ends without a response when receive() says
+    http.disconnect. That was logged as an application error, answered 500
+    and counted as one. It is neither, and its job still completes, once."""
+    # The client closed, which the loop first reads as a peer that has
+    # finished sending; then one the loop has closed.
+    for slot, code in ((0, h.ns["_PEER_FINISHED"]), (1, 0)):
+        h.job(slot, "longpoll")
+        h.settle()
+        h.disconnect(slot, code)
+        h.settle()
+        assert h.kinds(slot) == ["unanswered"], (
+            "told its client had left (code %d), the application's silence "
+            "became %r" % (code, h.kinds(slot)))
+    # One that asks only after the loop has closed its client.
+    h.job(2, "lateask")
+    h.settle()
+    h.disconnect(2)
+    h.settle()
+    assert h.kinds(2) == [], "it ended before it asked: %r" % (h.kinds(2),)
+    h.gate.set()
+    h.settle()
+    assert h.kinds(2) == ["unanswered"], (
+        "told at a later receive(), the application's silence became %r"
+        % (h.kinds(2),))
+
+
+def test_an_application_that_answers_nobody_untold_is_an_error(h):
+    """L46's other side: an application that ends without a response and was
+    never told its client had left is broken, and the log says so."""
+    h.job(0, "noanswer")
+    h.settle()
+    errs = [e[2] for e in h.events if e[0] == "err" and e[1] == 0]
+    assert h.kinds(0) == ["err"] and "http.response.start" in errs[0], (
+        "an application that answered nothing was not reported: %r"
+        % (h.kinds(0),))
+
+
 def test_the_publisher_keeps_what_the_fasthtml_page_says(h):
     """L38's page states three facts about `scope["state"]["m0"]` no served
     phase reaches: a frame over 64 KB raises, a subscriber more than its
@@ -2916,6 +2965,8 @@ TESTS = [
     test_the_serving_run_keeps_a_thread_pools_threads,
     test_the_publisher_keeps_what_the_fasthtml_page_says,
     test_a_peer_that_finished_sending_is_heard_and_still_answered,
+    test_an_application_told_its_client_left_owes_no_response,
+    test_an_application_that_answers_nobody_untold_is_an_error,
     test_a_head_leaves_when_it_is_sent_not_at_the_first_body,
     test_a_head_that_cannot_be_read_fails_its_own_request_alone,
     test_a_body_longer_than_its_declared_length_is_refused_at_its_send,
@@ -2951,6 +3002,36 @@ TESTS = [
 # some entry's catcher.
 
 SABOTAGES = [
+    (
+        "an application told its client left is reported for not answering",
+        "            if self.told:\n",
+        "            if False:\n",
+        ("test_an_application_told_its_client_left_owes_no_response",),
+    ),
+    (
+        "a parked receive() does not record that it said http.disconnect",
+        "        await asyncio.shield(fut)\n        self.told = True\n",
+        "        await asyncio.shield(fut)\n",
+        ("test_an_application_told_its_client_left_owes_no_response",),
+    ),
+    (
+        "a receive() after the departure does not record what it said",
+        "            self.told = True\n            return {'type': 'http.disconnect'}\n",
+        "            return {'type': 'http.disconnect'}\n",
+        ("test_an_application_told_its_client_left_owes_no_response",),
+    ),
+    (
+        "only a task the loop marked gone may end without a response",
+        "            if self.told:\n",
+        "            if _task_gone(self.task):\n",
+        ("test_an_application_told_its_client_left_owes_no_response",),
+    ),
+    (
+        "any application may end without a response",
+        "            if self.told:\n",
+        "            if True:\n",
+        ("test_an_application_that_answers_nobody_untold_is_an_error",),
+    ),
     (
         "a peer that finished sending is treated as a client that left",
         "    if code == _PEER_FINISHED:\n",

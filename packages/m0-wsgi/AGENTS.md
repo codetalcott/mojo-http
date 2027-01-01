@@ -854,6 +854,15 @@ M20). Three rules the pinned interop imposes and that the code depends on:
       future and nothing else. Never route it through
       `sse_slot_disconnected`, which marks the task gone and would drop
       the answer a half-closed client is waiting for.
+    - **An application told its client left may answer nothing** (SPEC
+      L46). `_Cycle.told` records that `receive()` said
+      `http.disconnect`; `run` then returns None for a response never
+      begun, and the shim's `unanswered` event completes the job with
+      nothing parked, which `_complete_one` turns into a closed
+      connection. Do not ask `_task_gone` there: a client's `close()`
+      arrives as the L42 notice, which marks no task gone. And do not
+      widen it to applications that were never told: those are broken, and
+      stay a logged 500.
     - **Past the bound an executor's request WAITS; it is never run on the
       loop** (SPEC L39). `OffloadLoopState.must_wait` is asked before
       `accepting()` in `_process_request`: a request for an executor lane

@@ -243,9 +243,12 @@ def _complete_one[T: HTTPService, B: EventLoopBackend](
     st.offload.offloaded[slot] = False
     st.offload.inflight -= 1
     if not pool.has_response(slot):
-        # A pool thread completed without parking a response. Nothing can
-        # produce this today; if it ever does, the slot is freed rather
-        # than leaked and the connection is closed rather than hung.
+        # Finished with no response: an ASGI application told its client
+        # had left owes none (SPEC L46). The slot is freed, and a
+        # connection still open -- a client that only finished sending, or
+        # one whose close has not been read -- is closed with nothing
+        # sent. Any other producer that parks nothing ends here too,
+        # rather than leaking the slot or hanging the connection.
         pool.discard(slot)
         if st.slot_fds[slot] == UNUSED:
             st.provision_pool.release(slot)

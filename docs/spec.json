@@ -2773,7 +2773,7 @@
       "id": "L42",
       "section": "L",
       "category": "L. ASGI 3.0",
-      "capability": "An ASGI application hears the client of a request not yet answered finish sending: `receive()` answers `http.disconnect`, as under uvicorn. Nothing is cancelled and the connection is not closed, so a client that half-closes and waits is still answered; a request that arrived with its FIN is not reported, and neither is one still waiting for the executor (L39)",
+      "capability": "An ASGI application hears the client of a request not yet answered finish sending: `receive()` answers `http.disconnect`, as under uvicorn. Nothing is cancelled and the connection is not closed, so a client that half-closes and waits is still answered by an application that answers (one that does not: L46); a request that arrived with its FIN is not reported, and neither is one still waiting for the executor (L39)",
       "status": "verified",
       "evidence": "`Conformance test the ASGI bridge` (every PR) \u2014 `scripts/asgi_gone_probe.py`: a handler parked in `receive()` before answering must have heard `http.disconnect` within 3 s of its client closing; a client that half-closes 0.3 s into a 0.7 s request must read its answer, and so must one that sends its FIN with its request. Before the change the handler waited for the life of the process. Run again under the loop inversion; `poe test-shim` holds the notice in the shim, sabotage-proven"
     },
@@ -2800,6 +2800,14 @@
       "capability": "An ASGI client that stops reading, or reads slowly, holds up its own stream and no other: every stream and WebSocket of a loop waits for its own client, and all of them together only for the loop to read the channel they share. Each unread one costs what has been sent and not taken, its 64 KB window and what the kernel holds. Nor do many bodies, yielded without awaiting, hold up a request that arrives behind them: a turn of the asyncio loop sends 96 KB, a small send counting for more than its bytes, and then gives way",
       "status": "verified",
       "evidence": "`Conformance test the ASGI bridge` (every PR) \u2014 `scripts/asgi_unread_probe.py`: beside one unread download and one unread socket, then beside fifteen of each, two 5 MB downloads and a 1.6 MB socket must arrive whole, none waiting 10 s for a byte; the unread ones, read at last, must be whole too; and beside four clients that read about 1 MB a second, fifty 300-byte streams must each arrive. Before the change the first of these was sent nothing: the bytes in flight to every client were held to 128 KB together, counted until the client took them, so two clients that stopped held all of it for as long as they stayed connected. Run again under the loop inversion. `test_slot_lifecycle.mojo:test_a_frame_leaves_the_chunk_channels_count_when_the_loop_reads_it` and `test_offload.mojo:test_the_chunk_channel_counts_what_the_loop_has_not_read` hold the loop's count, and `poe test-shim` the waits and the turn, sabotage-proven. The measurements: [a-client-that-stops-reading](notes/a-client-that-stops-reading.md)"
+    },
+    {
+      "id": "L46",
+      "section": "L",
+      "category": "L. ASGI 3.0",
+      "capability": "An ASGI application told that its client has left may end without a response, as Django's does, and nothing reports an error: no log line, no access-log entry, no 5xx counted. The connection is closed with nothing sent, a half-closed one included, as under uvicorn. An application that ends without a response and was never told is still logged with its traceback and answered 500",
+      "status": "verified",
+      "evidence": "`Conformance test the ASGI bridge` (every PR) \u2014 `scripts/asgi_gone_probe.py` ends a request unanswered after its client closes, resets and half-closes: the half-closed one reads no byte, every connection comes back within 3 s, and the 5xx count does not move; a fourth, whose client waits, reads a 500. The server's log must report one of the four and its access log must name none of the other three. Before the change all four were reported, and the half-closed client read a 500. Run again under the loop inversion; `poe test-shim` holds both sides in the shim, sabotage-proven"
     },
     {
       "id": "M1",
