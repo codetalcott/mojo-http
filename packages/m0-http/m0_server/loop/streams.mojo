@@ -1,7 +1,9 @@
 """SSE and WebSocket: what a streaming slot does after its head.
 
-A WebSocket's frames are read and handed to the handler
-(`_read_websocket`); what the handler queued for any stream goes out every
+What an SSE slot's client does meanwhile -- leaves, finishes sending, sends
+its next request -- is `_on_stream_read`'s. A WebSocket's frames are read
+and handed to the handler (`_read_websocket`); what the handler queued for
+any stream goes out every
 pass (`_drain_outboxes`); a comment follows an SSE event, so a reader that
 holds an event's last piece is given another (`_flush_streams`); a
 heartbeat keeps an idle stream alive and finds a dead one (`_heartbeat`);
@@ -17,8 +19,9 @@ before its slot closes: the shutdown farewell (`_farewell_streams`,
 """
 
 from m0_server.event_loop_backend import EventLoopBackend
+from m0_server.c.fd import Fd
 from m0_server.h2.conn import is_h2_stream, h2_stream_fd
-from m0_server.c.socket import spare_capacity
+from m0_server.c.socket import spare_capacity, take_socket_error
 from m0_server.loop.tls import conn_recv, conn_send
 from m0_server.connection import ConnectionState
 from m0_server.http.chunked import chunked_terminator, encode_chunk
@@ -31,7 +34,7 @@ from m0_server.loop.state import (
     TIMER_SSE_HEARTBEAT, TIMER_STREAM_HEARTBEAT, UNUSED, _arm_reads,
     _arm_ws_linger, _await_write,
     _chunked_stream_ends, _close_slot, _owe_flush, _rearm_reads, _slot_of,
-    _stop_reads, _takes_an_out_of_band_frame, _ws_linger,
+    _stop_reads, _takes_an_out_of_band_frame, _watch_reads, _ws_linger,
 )
 from m0_server.loop.request import _drain_pipelined
 from m0_server.loop.response import _after_send
@@ -58,6 +61,48 @@ def _deliver_bus_frames[T: HTTPService](
     st.metrics.bus_frames_refused = st.bus_reader.refused
     for f in range(len(frames)):
         handler.sse_peer_frame(frames[f].url, frames[f].event_id, frames[f].frame)
+
+
+def _on_stream_read[T: HTTPService, B: EventLoopBackend](
+    mut handler: T, mut backend: B, mut st: LoopState, slot: Int, fd_val: Int,
+    eof: Bool,
+):
+    """An SSE slot's socket is readable: its client has left, or finished
+    sending (`eof`; the two look alike), or sent its next request behind
+    the stream.
+
+    An event stream, or a hold, closes: it is a subscription with no end
+    its client is owed, and this is how the client is heard to leave.
+    `_close_slot` tells the handler.
+
+    A stream its application finishes goes on (`slot_outlasts_eof`, SPEC
+    A45, A46): a half-close says "that is the whole request" to it as to
+    any other answer, and a pipelined request waits its turn. Both closed
+    it, and the client read a body cut short, under a reset when it had
+    sent a request. Nothing is read until the stream ends; the slot is only
+    watched (`_watch_reads`). An asyncio application is told, once, as it is
+    before its head (`peer_finished`, SPEC L42), and may stop. A client that
+    has really gone answers what is sent to it next with a reset, which
+    this hears, and a silent stream's is the keepalive's to find
+    (`_keep_stream_alive`).
+    """
+    if not st.slot_outlasts_eof[slot]:
+        _close_slot(handler, backend, st, slot, fd_val)
+        return
+    if not st.slot_watched[slot] and not _watch_reads(backend, st, slot, fd_val):
+        _close_slot(handler, backend, st, slot, fd_val)
+        return
+    if not eof:
+        return
+    if take_socket_error(Fd(c_int(fd_val))) != 0:
+        _close_slot(handler, backend, st, slot, fd_val)
+        return
+    if st.provision_pool.provisions[slot].peer_eof:
+        return
+    st.provision_pool.provisions[slot].peer_eof = True
+    ref pool = st.offload.pool()[]
+    if pool.slot_is_executor(slot):
+        handler.peer_finished(slot, pool.lane_of(slot))
 
 
 def _send_frame[T: HTTPService, B: EventLoopBackend](

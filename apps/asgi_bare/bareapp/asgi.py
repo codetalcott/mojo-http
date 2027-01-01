@@ -19,6 +19,9 @@ Routes:
     /slow?ms=N      awaits N milliseconds before answering
     /block?ms=N     blocks the serving thread for N milliseconds, then
                     answers: what arrives meanwhile is one batch
+    /held?port=P    blocks the serving thread until the caller lets go: it
+                    connects to the caller's listener on 127.0.0.1:P, which
+                    says the thread is held, and waits there for one byte
     /lifespan       reports whether lifespan startup ran (state flag)
     /task-factory   ``eager`` when lifespan startup installed asyncio's
                     eager task factory, ``default`` otherwise
@@ -36,6 +39,12 @@ Routes:
     /raise-sigterm  raises SIGTERM on the serving thread in its first step,
                     then answers: the server must still drain and exit
                     (SPEC L8)
+    /pieces?n=N&delay=S
+                    N labelled lines of plain text, S seconds apart, and
+                    never a receive(); with ``&listen`` it waits for
+                    ``http.disconnect`` beside them and stops when told, as
+                    Starlette's StreamingResponse does. /pieces-open counts
+                    those still being produced and those told (SPEC A45)
     /stream-forever an infinite SSE-shaped stream: pins the buffered
                     bridge's watchdog error, and later a streaming
                     server's actual streaming
@@ -73,6 +82,7 @@ _WS_CLOSES = []
 _QUIET = {"open": 0, "closed": 0}
 _SILENT = {"open": 0, "closed": 0}
 _HEARD = {"waiting": 0, "heard": 0}
+_PIECES = {"open": 0, "told": 0}
 _OVERRUN = {"raised": ""}
 SIZED_PIECE = 100_000
 _WS_TEXTS = []
@@ -311,7 +321,7 @@ async def application(scope, receive, send):
         # sleep in the application's own step, as a CPU-bound or blocking
         # call in an async view does. Whatever arrives meanwhile --
         # requests, new connections -- is read by the loop's next pass as
-        # one batch, in the order it arrived (scripts/nested_pass_probe.py).
+        # one batch, in the order it arrived.
         import time
 
         ms = 0
@@ -320,6 +330,21 @@ async def application(scope, receive, send):
                 ms = int(pair[3:] or 0)
         time.sleep(ms / 1000.0)
         await _text(send, 200, b"blocked %d" % ms)
+    elif path == "/held":
+        # /block with its end in the caller's hands, for a probe that builds
+        # one batch and cannot guess how long that takes it
+        # (scripts/nested_pass_probe.py). Nobody letting go is an error here,
+        # and so a 500 there: never a batch that was not held.
+        import socket
+
+        port = 0
+        for pair in scope["query_string"].decode("latin-1").split("&"):
+            if pair.startswith("port="):
+                port = int(pair[5:] or 0)
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as caller:
+            if caller.recv(1) != b"x":
+                raise RuntimeError("/held: the caller left without letting go")
+        await _text(send, 200, b"let go")
     elif path == "/validate/canary":
         # The engagement canary, mirroring /pep3333/canary on the WSGI
         # row: a message type the spec does not define. This server
@@ -445,6 +470,36 @@ async def application(scope, receive, send):
         await _text(send, 200, json.dumps(_HEARD).encode())
     elif path == "/quiet-streams":
         await _text(send, 200, json.dumps(_QUIET).encode())
+    elif path == "/pieces":
+        query = dict(pair.partition("=")[::2] for pair in
+                     scope["query_string"].decode("latin-1").split("&"))
+        n, delay = int(query["n"]), float(query["delay"])
+        await _send_start(send, 200, [(b"content-type", b"text/plain")])
+
+        async def produce():
+            for i in range(n):
+                await send({"type": "http.response.body",
+                            "body": b"piece %d\n" % i, "more_body": i + 1 < n})
+                if i + 1 < n:
+                    await asyncio.sleep(delay)
+
+        _PIECES["open"] += 1
+        try:
+            if "listen" not in query:
+                await produce()
+                return
+            pieces = asyncio.ensure_future(produce())
+            await receive()  # the request's own body
+            heard = asyncio.ensure_future(receive())
+            await asyncio.wait({pieces, heard}, return_when=asyncio.FIRST_COMPLETED)
+            if not pieces.done():
+                _PIECES["told"] += 1
+            pieces.cancel()
+            heard.cancel()
+        finally:
+            _PIECES["open"] -= 1
+    elif path == "/pieces-open":
+        await _text(send, 200, json.dumps(_PIECES).encode())
     elif path == "/stream-forever":
         await _send_start(send, 200, [(b"content-type", b"text/event-stream")])
         n = 0

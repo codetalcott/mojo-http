@@ -14,8 +14,9 @@ review record R4). epoll is edge triggered and its write one-shot replaces
 the read interest, so Linux never spun: this fails without the fix on macOS
 only and passes either way on Linux.
 
-Four shapes -- a slot waiting to write and a slot whose request is out,
-each with an EOF and with unread bytes -- built so the loop has armed its
+Six shapes -- a slot waiting to write, a slot whose request is out and a
+slot holding a stream the application is still producing, each with an EOF
+and with unread bytes -- built so the loop has armed its
 read interest BEFORE the request arrives (a request that lands with the
 accept is read eagerly and never arms one, which hides the spin), and each
 measured while the client reads nothing:
@@ -26,6 +27,10 @@ measured while the client reads nothing:
     behind it, unread
   - a request out on the executor (/slow) whose client half-closed
   - the same with the next request pipelined behind it, unread
+  - a stream between two of its pieces (/pieces) whose client half-closed,
+    and another with the next request sent behind it, metered together. This
+    slot keeps its registration, edge triggered (`_watch_reads`, SPEC A45,
+    A46): level triggered, the pair took 2.01 CPU seconds in 2
 
 Controls measured on the broken build: a request out on the executor with
 nothing pending costs 0.00 s, and each shape above a full core -- so the
@@ -243,8 +248,36 @@ def shape_slow(pid, pipelined):
     sock.close()
 
 
+def shape_streams(pid):
+    """A stream goes on past its client's FIN, and past a request sent
+    behind it, and stays registered so a reset is heard."""
+    request = b"GET /pieces?n=2&delay=%.1f HTTP/1.1\r\nHost: x\r\n\r\n" % (SLOW_MS / 1000)
+    half, more = connect_armed(), connect_armed()
+    half.sendall(request)
+    more.sendall(request)
+    time.sleep(0.3)
+    half.shutdown(socket.SHUT_WR)
+    more.sendall(b"GET /sized HTTP/1.1\r\nHost: x\r\n\r\n")
+    meter_shape(pid, "two streams are between pieces, one client half-closed "
+                     "and one with its next request unread")
+    for who, sock in (("half-closed", half), ("pipelining", more)):
+        try:
+            body, rest = read_chunked_to_end(sock)
+        except (OSError, RuntimeError) as exc:
+            fail("the %s client's stream was cut short: %r" % (who, exc))
+            continue
+        if body != b"piece 0\npiece 1\n":
+            fail("the %s client's stream arrived as %r" % (who, body))
+        elif sock is more:
+            status, _, _ = read_response(sock, rest)
+            if b" 200 " not in status:
+                fail("the request sent behind a stream was answered %r" % status)
+    half.close()
+    more.close()
+
+
 def read_chunked_to_end(sock):
-    """The body of a chunked response, read after the client has stalled."""
+    """The body of a chunked response, and what was read past its end."""
     head, rest = read_head(sock, b"")
     if b"transfer-encoding: chunked" not in head.lower():
         raise RuntimeError("the stream is not chunked: %r" % head[:200])
@@ -264,7 +297,7 @@ def read_chunked_to_end(sock):
                 raise RuntimeError("closed inside a chunk")
             buf += part
         if size == 0:
-            return body
+            return body, buf[2:]
         body += buf[:size]
         buf = buf[size + 2:]
 
@@ -304,7 +337,7 @@ def one_record_each(log_path):
     sock = connect_armed()
     sock.sendall(b"GET /stream?size=%d HTTP/1.1\r\nHost: x\r\n\r\n" % size)
     time.sleep(1.5)  # stall, so its frames cannot land in one send
-    got = read_chunked_to_end(sock)
+    got, _ = read_chunked_to_end(sock)
     if len(got) != size:
         fail("the stream arrived with %d of %d bytes" % (len(got), size))
     sock.close()
@@ -361,6 +394,8 @@ def main():
             shape_slow(srv.pid, pipelined=False)
             phase("a request on the executor, the next request pipelined behind it")
             shape_slow(srv.pid, pipelined=True)
+            phase("streams between pieces, a client half-closed and one pipelining")
+            shape_streams(srv.pid)
 
             one_record_each(log_path)
     finally:

@@ -96,6 +96,18 @@ hears `http.disconnect` when its client finishes sending. The connection
 stays open and the answer, if one comes, is sent: a client that
 half-closes and waits is still answered. Over HTTP/2 it also hears a
 client that cancels the request.
+
+The same holds for an answer that streams, WSGI or ASGI: a client that has
+half-closed reads it to the end, and a request sent while it streams is
+answered after it. An application that waits in `receive()` beside its
+stream is told and may stop. Starlette, FastAPI and Django (under ASGI)
+do, so their half-closed client gets part of the body and no chunked
+terminator, as under uvicorn. Two kinds of stream end when the client half-closes: a
+`text/event-stream` and an `M0-Hold`. For any other, closing looks the same
+as half-closing at first, so a client that has left is noticed when the
+next piece is sent to it, or, if the stream is silent, by TCP keepalive:
+61 s after the close on macOS and 62 s on Linux at the default
+`M0_STREAM_KEEPALIVE_S` (2027-01-01, Mac mini M4; Linux in a VM on it).
 `M0_ASGI_HEAD_AT_START=0` holds every head for its first body instead, as
 through 1.17.0.
 

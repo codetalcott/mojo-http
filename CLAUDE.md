@@ -227,8 +227,10 @@ history for both.
   rest is `loop/`, a module per job (`state`, `timers`, `accept`, `request`,
   `response`, `streams`, `offload`, `shutdown`). **Each per-slot reset has
   one owner** in `loop/state.mojo` (review C4): read interest belongs to
-  `_arm_reads`, `_rearm_reads`, `_stop_reads`, `_await_write` and
-  `_spend_read_edge` (a read that filled its buffer); the idle
+  `_arm_reads`, `_rearm_reads`, `_stop_reads`, `_await_write`,
+  `_spend_read_edge` (a read that filled its buffer) and `_watch_reads`
+  (edge triggered on both backends: a stream that hears its client and
+  reads nothing); the idle
   deadline to `_begin_request`, `_end_request`, `_arm_send_deadline` and
   `_arm_ws_linger`; a phase to `_stream_idle`, `_ws_linger`,
   `_record_response` and `_farewell_streams`; the header clock's stamp,
@@ -558,10 +560,10 @@ declares just the hooks it uses.
 - `direct_job` lets the inverted executor take a parked request on the
   loop's thread; the default declines.
 - `peer_finished` says a peer shut down its sending side while its
-  request is out on an executor lane (SPEC L42): the connection stays and
-  the answer is still owed; the default does nothing. Over HTTP/2 it is
-  also how a client that reset its stream or closed is told of, as the
-  pass ends (`_tell_departed`).
+  request is out on an executor lane, or its answer is streaming from one
+  (SPEC L42, A45): the connection stays and the answer is still owed; the
+  default does nothing. Over HTTP/2 it is also how a client that reset its
+  stream or closed is told of, as the pass ends (`_tell_departed`).
 
 Adding a method **with** a default is non-breaking; one **without** breaks
 every implementer (every app under `apps/`, `ViewService`, `WSGIHandler`, the
@@ -972,7 +974,8 @@ Properties of the design, not defects to fix in passing. Each names its note.
   re-arm Linux requires (`poe smoke-large-request`).
 - **`EV_EOF` on a read event means "no more request bytes", not
   "connection over"**: after a half-close the loop finishes the buffered
-  request and turns off keep-alive, an SSE stream closes, a WebSocket reads
+  request and turns off keep-alive, a stream its application ends is
+  finished (SPEC A45), an event stream or a hold closes, a WebSocket reads
   what its peer left and then closes, and an INCOMPLETE request closes at
   once. A real EOF travels as `recv_eof`/`peer_eof`, never as a zero byte
   count, the header path's EAGAIN-with-buffered-data sentinel.

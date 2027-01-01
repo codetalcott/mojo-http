@@ -49,7 +49,7 @@ from m0_server.loop.response import (
 from m0_server.loop.h2 import (
     PREFACE_NO, PREFACE_WHOLE, _begin_h2, _opens_h2, _read_h2, _refuse_opening,
 )
-from m0_server.loop.streams import _read_websocket
+from m0_server.loop.streams import _on_stream_read, _read_websocket
 from m0_server.loop.tls import conn_recv
 from m0_server.loop.offload import _hold_unsent
 
@@ -70,8 +70,9 @@ def _on_read[T: HTTPService, B: EventLoopBackend](
 ):
     """A connection socket is readable, or its peer has shut down its
     write side (`eof`): dispatch on what the slot is doing -- a request's
-    headers or body, a WebSocket's frames, a refused upload's linger, an
-    SSE client leaving -- then answer what is pipelined behind."""
+    headers or body, a WebSocket's frames, a refused upload's linger, a
+    stream whose client has left or sent more -- then answer what is
+    pipelined behind."""
     var slot = _slot_of(st, fd_val)
     if slot == UNUSED:
         return
@@ -142,8 +143,8 @@ def _on_read[T: HTTPService, B: EventLoopBackend](
         # INCOMPLETE request promptly on both platforms, where
         # Linux used to hold it until the header timeout's 408.
         #
-        # A stream has no request left to answer, so those still
-        # close here. Everything else falls through to the read
+        # A stream asks what its client is owed (`_on_stream_read`).
+        # Everything else falls through to the read
         # path, which finishes the buffered request, and the answer
         # to the last one the peer sent closes the connection
         # (`_answers_the_last_request`). Not `should_close` here:
@@ -155,7 +156,7 @@ def _on_read[T: HTTPService, B: EventLoopBackend](
         # to the last of them closes.
         var _eof_state = st.provision_pool.provisions[slot].state.kind
         if _eof_state == ConnectionState.STREAMING_SSE:
-            _close_slot(handler, backend, st, slot, fd_val)
+            _on_stream_read(handler, backend, st, slot, fd_val, True)
             return
         if _eof_state == ConnectionState.STREAMING_WS:
             # A socket is not an SSE stream: its peer may have sent
@@ -180,9 +181,7 @@ def _on_read[T: HTTPService, B: EventLoopBackend](
         return
 
     if st.provision_pool.provisions[slot].state.kind == ConnectionState.STREAMING_SSE:
-        # SSE client disconnect: recv→0 means client closed
-        # connection. _close_slot notifies the handler.
-        _close_slot(handler, backend, st, slot, fd_val)
+        _on_stream_read(handler, backend, st, slot, fd_val, False)
         return
 
     elif st.provision_pool.provisions[slot].state.kind == ConnectionState.READING_HEADERS:

@@ -193,14 +193,16 @@ trait HTTPService:
 
     def peer_finished(mut self, slot: Int, lane: Int):
         """`slot`'s peer shut down its sending side while its request is
-        out on `lane`, an asyncio executor's (SPEC L42).
+        out on `lane`, an asyncio executor's (SPEC L42), or while that
+        executor is streaming the answer (A45).
 
         The connection stays as it is: the request is still owed its answer
-        and the completion sends it, since a half-close says "that is the
-        whole request", not "I have gone". This only lets a handler tell
-        an application that asked, as an ASGI `receive()` does. Called
-        once a request, on the loop, and not for a peer that had already
-        finished when its request was handed over. The default does
+        and the completion, or the rest of the stream, goes out, since a
+        half-close says "that is the whole request", not "I have gone".
+        This only lets a handler tell an application that asked, as an ASGI
+        `receive()` does. Called once a request, on the loop, and not for a
+        peer that had already finished when its request was handed over,
+        nor for an event stream, which closes instead. The default does
         nothing.
 
         Over HTTP/2 it is also how a peer that has gone is told of: one

@@ -979,12 +979,12 @@ def _exec_on_disconnect(slot, code=0):
         # request" -- so nothing is cancelled, the task is not marked gone
         # and what it sends is still delivered. Only receive() changes: it
         # answers http.disconnect, as uvicorn's does, which is how a long
-        # poll learns nobody is waiting. A stream or a socket has its own
+        # poll learns nobody is waiting, and how a framework that listens
+        # beside its stream stops one (SPEC A45). A socket has its own
         # disconnect, and a slot with no task has nobody to tell.
         if (
             owner is None
             or owner.done()
-            or getattr(owner, '_m0_streaming', False)
             or getattr(owner, '_m0_ws', False)
         ):
             return
@@ -1935,8 +1935,12 @@ class _Cycle:
                 # application error after the head -- or a cancellation that
                 # was not a disconnect -- aborts instead, and the loop closes
                 # WITHOUT the terminator, so the client sees a truncated body
-                # rather than a short one under a clean ending.
-                _exec_put(('stream_abort' if self.aborted else 'stream_end', slot))
+                # rather than a short one under a clean ending. So does an
+                # application that stopped because receive() said its client
+                # had left: Starlette cancels its stream and returns, and a
+                # client that only half-closed is still reading.
+                short = self.aborted or self.told
+                _exec_put(('stream_abort' if short else 'stream_end', slot))
 
         if self.streaming or self.completed:
             return None

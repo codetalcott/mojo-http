@@ -20,7 +20,8 @@ Fence tags (invisible in rendered markdown — they ride the info string):
 
 Every executed block runs in ONE bash process, so `cd`, an activated venv,
 and variables (`FIRST_ID`) carry across blocks exactly as they do for a
-human in one terminal.
+human in one terminal. The run stops at the first command that fails and
+names it: a page's own assertion is often a bare `test`, which says nothing.
 
 Each port a page serves on (a `--port N` in an executed block) is moved to a
 free one of the run's own wherever a block spells it as a port (`--port N`,
@@ -77,6 +78,7 @@ kill_server() {
   fi
 }
 trap kill_server EXIT
+trap 'echo "run-quickstart: failed at: $BASH_COMMAND" >&2' ERR
 """
 
 

@@ -25,9 +25,31 @@ default is listed under **Behaviour changes**
   HTTP/1.1 connection, `h2c` by `Upgrade`, and applications on the Mojo
   host ([Running](docs/RUNNING.md#http2),
   [the note](docs/notes/http2-in-the-loop.md)).
+### Behaviour changes
+
+- **A stream that is not an event stream outlasts its client's FIN** (SPEC
+  A45). That is the fix below, seen from the application. A client that
+  closes sends the same FIN as one that half-closes, so a WSGI generator, or
+  an ASGI application that is not waiting in `receive()`, learns that its
+  client has left when it next sends; the connection used to close at once. A
+  stream that sends nothing is stopped by TCP keepalive, about a minute after
+  the close; with `M0_STREAM_KEEPALIVE_S=0` it is not stopped until it sends.
+  A `text/event-stream` response and an `M0-Hold` close at once, as before.
 
 ### Fixed
 
+- **A streamed response is no longer cut short for a client that has
+  finished sending** (SPEC A45). A client may half-close its connection
+  after its request and go on reading. m0serve then closed any chunked
+  response at once: the client read the first piece of the body and no
+  terminator. It now gets the whole body, from WSGI and ASGI applications
+  alike. Starlette, FastAPI and Django (under ASGI) stop a streaming
+  response themselves when they hear that the client has finished, so there
+  it is still cut short, as it is under uvicorn. 1.0.0 and 1.21.0 both had the defect.
+- **A request sent while a streamed response is going out is answered after
+  it** (SPEC A46). The connection was reset instead, and both responses
+  lost: a client read 3 of 10 pieces and then the reset. HTTP/1.1 lets a
+  client send its next request early. 1.0.0 and 1.21.0 both had it.
 - **A client that leaves early is no longer logged as an application
   error** (SPEC L46). An ASGI application told `http.disconnect` may end
   without a response, and Django's handler does. m0serve logged that as
@@ -38,6 +60,11 @@ default is listed under **Behaviour changes**
   reads the end of the connection where it read that 500. An application
   that answers nothing and was never told its client left is still logged
   and still a 500. 1.19.0 and 1.21.0 both had it.
+- **The quickstart's process check counts only the server it started** (SPEC
+  M16). `docs/QUICKSTART_NEXT.md` counted every `m0serve` on the machine, so
+  the step failed, and printed nothing, for a reader with another one
+  running. It now lists this server and every process it started, and prints
+  what it found.
 
 ## [1.21.0] — 2026-12-31
 

@@ -111,6 +111,9 @@ struct WaitKinds(EventLoopBackend, Movable):
     def add_read(mut self, fd: Int) raises:
         pass
 
+    def watch_read(mut self, fd: Int) raises:
+        pass
+
     def try_add_read(mut self, fd: Int):
         pass
 

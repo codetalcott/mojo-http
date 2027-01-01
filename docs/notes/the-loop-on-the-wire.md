@@ -34,8 +34,8 @@ extended to headers. `poe smoke-large-request` pins it.
 `EV_EOF` on a read event means "no more request bytes", not "connection
 over". A client may half-close (`shutdown(SHUT_WR)`) to say it has sent the
 whole request and still be waiting to read the answer, so the loop finishes
-the buffered request and only turns off keep-alive; an SSE stream still
-closes, having no request left to answer; a WebSocket first reads what its
+the buffered request and only turns off keep-alive; a stream is finished or
+closed by what it is (below); a WebSocket first reads what its
 peer left buffered — a last message, its Close with the code the application
 is told (SPEC L28) — and closes once nothing is left; and a request that is
 still INCOMPLETE closes at once (`peer_eof`) rather than waiting out the
@@ -56,6 +56,46 @@ Linux held it the full 10 s to the header timeout's 408. Registering
 it is one more bit in the existing registration, delivering events only when
 a peer actually half-closes — and both platforms now behave identically.
 `poe smoke-half-close` pins the answered response AND the prompt release.
+
+**A stream asks what its client is owed** (SPEC A45, A46; `_on_stream_read`).
+Any readable event on a streaming slot closed it, until 2027-01-01. That is
+right for a subscription: an event stream or a hold has no end its client is
+owed, and the FIN is how it is heard to leave. But every response an
+application streams is such a slot, and a chunked download is an answer like
+any other. Its half-closed client read one piece of five; a client that sent
+its next request while a stream was going out read 3 of 10 pieces and a
+reset, since the request lay unread when the socket closed. 1.0.0 and 1.21.0
+both did it, WSGI and ASGI alike. gunicorn 27.0.1 and hypercorn 0.19.2
+finish the stream for a half-closed client; uvicorn 0.58.0 and Granian 3.0.0
+cut it, as we did; all four answer the request sent behind it.
+
+Now only a `text/event-stream` and a hold close there. Any other stream goes
+on, and three things follow:
+
+- **The slot hears and does not read.** The FIN, or the next request, stays
+  in the socket until the stream ends. A level-triggered registration reports
+  it on every wait, and one that was deleted never reports the reset of a
+  client that has gone. So the slot takes an edge-triggered one on both
+  backends (`watch_read`, `_watch_reads`), and the ordinary one back when the
+  stream ends. kqueue keeps a filter's trigger through a re-add, so the
+  change is a delete and an add. `watch_read` has no default: m0-wsgi's
+  `DetachingBackend` wraps the real backend, and while it did not forward the
+  call the loop ran at a full core.
+- **A close is not told from a half-close.** Both are a FIN. A client that
+  has left answers the next piece with a reset, and the slot closes then; a
+  stream with nothing to send waits for TCP keepalive (I32), about a minute.
+  The reset is read from `SO_ERROR`, because a read does not always say so:
+  bytes that came before it are returned first on macOS, and on Linux a reset
+  behind a FIN reads as the FIN alone.
+- **An ASGI application is told, once, and not cancelled.** Starlette,
+  FastAPI (0.162.5) and Django (5.2.20) stop their stream when they are
+  told, so their half-closed client still gets a part, as under uvicorn
+  (under hypercorn Starlette's gets the whole). The shim ends
+  such a stream without the chunked terminator, so the client can see that it
+  is a part.
+
+`scripts/stream_half_close_probe.py` holds each on the wire, in
+`smoke-wsgi-stream` and, plain and inverted, `smoke-asgi`.
 
 One consumer of the flag is subtle: `_handle_read_headers` reuses
 `bytes_read = 0` as its EAGAIN-with-buffered-data sentinel, so "the peer
