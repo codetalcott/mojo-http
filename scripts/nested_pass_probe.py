@@ -9,8 +9,10 @@ request's first step runs INSIDE the pass that read it.
 
 Each case puts two events in one batch, a stream's request first:
 
-- `/block?ms=N` holds the serving thread (a synchronous sleep in its first
-  step), so what arrives meanwhile is read by the next pass together;
+- `/held?port=P` holds the serving thread in its first step: it connects to
+  this probe's own listener, which says the thread is held, and waits there
+  until the probe lets go. What arrives meanwhile is read by the next pass
+  together;
 - meanwhile a keep-alive connection sends `/stream?size=N&piece=1`, whose
   first step sends N one-byte frames with no await -- many times what the
   executor's chunk channel holds, since the kernel charges each datagram's
@@ -18,7 +20,7 @@ Each case puts two events in one batch, a stream's request first:
 - then the case's own event: a NEW connection (the accept case), or the
   next request on another keep-alive connection (the read case).
 
-After the block, one pass reads both, the stream's request first. The
+Once let go, one pass reads both, the stream's request first. The
 executor used to place a frame the full channel refused by running a pass
 of its own -- INSIDE that pass -- and the wait in it overwrote the event
 buffer the outer pass was still walking. The second event was never acted
@@ -27,16 +29,23 @@ platforms), and on epoll, which reports a keep-alive request once, the
 request was never read at all. kqueue reports a readable socket again, so
 the read case can fail on Linux only; the accept case fails on both.
 
-Each case checks its own premise -- the case's event was sent while the
-blocker still held the thread -- and a round that missed it on a slow
-runner is run again, so the probe cannot pass without having built the
-batch it is about.
+The batch is built by asking, never by waiting a while: the probe lets go
+only once the kernel has acknowledged the stream's request and then the
+case's event, and the held request is answered `let go` only if the probe
+did. So the probe cannot pass without the batch it is about, and a slow
+runner takes longer over it and misses nothing. (Until 2027-01-01 the
+thread was held for 0.8 s and the events were sent on a timer; a runner
+late by 0.25 s three times running failed the gate.)
 
 Stdlib only; exits 0 when every case holds.
 """
 
 import argparse
+import fcntl
 import socket
+import struct
+import sys
+import termios
 import time
 
 from probelib import fail, phase, stamp
@@ -44,14 +53,7 @@ from probelib import fail, phase, stamp
 stamp("nested_pass_probe FAIL", fail="nested_pass_probe FAIL: {phase}: {msg}")
 
 PORT = 8088
-BLOCK_MS = 800
-# When the stream's request and the case's event are sent, after the blocker.
-STREAM_AT = 0.2
-EVENT_AT = 0.3
-# The case's event must have gone out this long before the block could end.
-MARGIN = 0.25
 BURST = 32768
-ROUNDS = 3
 HELLO = b"hello from asgi_bare"
 
 
@@ -139,35 +141,61 @@ def answered_once(sock):
         fail("a warm-up request was answered %r" % (got,))
 
 
-def one_round(case):
-    """Build the batch once. Returns whether the premise held; fails on a
-    wrong answer whether it held or not (a correct server answers every
-    request, however the batch fell)."""
+def unacknowledged(sock):
+    """How many bytes sent on `sock` its peer's kernel has not acknowledged."""
+    if sys.platform == "darwin":
+        so_nwrite = 0x1024  # <sys/socket.h>; Python does not name it
+        return sock.getsockopt(socket.SOL_SOCKET, so_nwrite)
+    return struct.unpack("i", fcntl.ioctl(sock, termios.TIOCOUTQ, b"\0" * 4))[0]
+
+
+def deliver(sock, data):
+    """Send `data`, and return once it is in the server's socket: an event
+    the loop's next wait will report."""
+    sock.sendall(data)
+    deadline = time.monotonic() + 10
+    while unacknowledged(sock):
+        if time.monotonic() > deadline:
+            fail("the kernel did not deliver %d bytes in 10 s: the batch was "
+                 "not built" % len(data))
+        time.sleep(0.001)
+
+
+def hold(sock):
+    """Ask for `/held` on `sock`. Returns the connection its first step made
+    to this probe: the serving thread is held until a byte goes back on it."""
+    with socket.create_server(("127.0.0.1", 0)) as listener:
+        listener.settimeout(10)
+        sock.sendall(request("/held?port=%d" % listener.getsockname()[1]))
+        try:
+            return listener.accept()[0]
+        except socket.timeout:
+            fail("/held did not connect back in 10 s: the thread is not held, "
+                 "and the batch was not built")
+
+
+def run_case(case):
+    """Build the batch, let go, and ask for all three answers."""
     blocker, streamer, other = connect(), connect(), connect()
-    newcomer = None
+    newcomer = held = None
     try:
         for sock in (blocker, streamer, other):
             answered_once(sock)
-        t0 = time.monotonic()
-        blocker.sendall(request("/block?ms=%d" % BLOCK_MS))
-        time.sleep(STREAM_AT)
-        streamer.sendall(request("/stream?size=%d&piece=1" % BURST))
-        time.sleep(EVENT_AT - STREAM_AT)
+        held = hold(blocker)
+        deliver(streamer, request("/stream?size=%d&piece=1" % BURST))
         if case == "accept":
             # connect() completes in the listener's backlog: the event is the
             # listener's, and the request is already there when it is taken.
             newcomer = connect()
-            newcomer.sendall(request("/"))
             victim = newcomer
         else:
-            other.sendall(request("/"))
             victim = other
-        sent_at = time.monotonic() - t0
-        premise = sent_at < BLOCK_MS / 1000.0 - MARGIN
+        deliver(victim, request("/"))
+        held.sendall(b"x")
 
-        got = read_response(blocker, time.monotonic() + BLOCK_MS / 1000.0 + 10)
-        if got != (200, b"blocked %d" % BLOCK_MS):
-            fail("the blocker was answered %r" % (got,))
+        got = read_response(blocker, time.monotonic() + 10)
+        if got != (200, b"let go"):
+            fail("the held request was answered %r" % (got,))
         got = read_response(streamer, time.monotonic() + 10)
         if got is None or got[0] != 200 or got[1] != b"\x00" * BURST:
             fail("the stream begun inside the pass was answered %s, want %d zero bytes"
@@ -190,9 +218,8 @@ def one_round(case):
             fail("the %s in the stream's batch was %s: a pass ran inside the "
                  "pass that read it and overwrote its events"
                  % ("new connection" if case == "accept" else "keep-alive request", what))
-        return premise
     finally:
-        for sock in (blocker, streamer, other, newcomer):
+        for sock in (blocker, streamer, other, newcomer, held):
             if sock is not None:
                 sock.close()
 
@@ -219,15 +246,8 @@ def main():
 
     for case in cases:
         phase("the %s case" % case)
-        for n in range(1, ROUNDS + 1):
-            if one_round(case):
-                print("nested_pass_probe: %s case OK (round %d)" % (case, n))
-                break
-            print("nested_pass_probe: %s case round %d sent its event too late "
-                  "to share the batch; again" % (case, n))
-        else:
-            fail("in %d rounds the event was never sent while the blocker "
-                 "held the thread" % ROUNDS)
+        run_case(case)
+        print("nested_pass_probe: %s case OK" % case)
     print("nested_pass_probe OK")
 
 
