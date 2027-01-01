@@ -7,6 +7,100 @@ of both packages together. The rules these runs taught are in Releasing
 itself; a release before `m0` 0.1.0 is recorded in the
 [changelog](../CHANGELOG.md) alone.
 
+## m0 0.18.0 and m0serve 1.21.0 — 2026-12-31
+
+The fifth train ([Releases](RELEASES.md)), on its Thursday: its gates ran
+from 13:42 to 16:31 local and its tags went out at 21:01 and 21:08 local.
+`m0 0.18.0`: tag `m0-v0.18.0` at `fcca50b0`, cut beside m0serve 1.21.0. A
+minor release: the server it bundles changed throughout, and one change
+breaks an application, `req.uri.queries` being a `Dict` no longer. The
+Mojo pin is unchanged at 1.3.0. m0serve 1.21.0 carries a security fix: in
+every release since 0.12.0 two ASGI clients that stopped reading could
+stop every other stream in a process (SPEC L45). It also sheds load on
+request (E49), and an idle connection holds no buffer (C29).
+
+- Step 1: `sabotage-m0-wheel` 30 of 30 (1071 s). `sabotage-scaffold` 83 of
+  83: the 71 rules outside `image:` (1861 s), then the twelve `image:`
+  rules in one `--only image:` run (1712 s), not each alone as Releasing
+  asks, the VM's docker disk at 38 % before and after. Before the run,
+  every anchor of the harnesses on `sabotage_lib` was applied to the tree
+  in memory: 491 rules, none stale.
+- Step 3: the local wheel, built on the merge commit, was
+  `m0-0.18.0-py3-none-any.whl`, 850,826 bytes (`c15fe6a7…`), its
+  `_build_info.json` naming framework 1.21.0, `fcca50b0`, a clean tree,
+  mojo 1.3.0 and max-core 26.8.0.
+- Step 4: the release pull request (#783) was merged by hand at 16:32
+  local, its 20 checks green at its head, and `Tests` passed on the merge
+  commit at 17:06. `m0-v0.18.0` went out first, on the owner's word. `build`
+  printed `m0 0.18.0, cut from fcca50b0…` and `Tests passed on fcca50b0…`.
+  The owner approved `pypi-m0`, and the wheel reached the index at 21:05
+  local. The wheel the job uploaded, the local wheel and the file on the
+  index share one SHA-256 (`c15fe6a7…`). Steps 5 and 6 ran against it
+  before `v1.21.0` was pushed.
+- Step 5 on macOS arm64: `uvx --refresh-package m0 m0 new probe` pinned
+  `m0==0.18.0` and `mojo==1.3.0`, and `uv.lock` named the wheel from
+  pypi.org with its SHA-256. `uv sync` took 1 s, the toolchain cached, the
+  first build 13 s and `smoke.sh` 3 s, with no warning. `m0 test` (6 of 6)
+  passed, and every `m0 doctor` check passed, reading framework 1.21.0 and
+  `fcca50b0`. `m0 image` built in 33 s, colima started for it: 108.1 MB,
+  7.42 MB of it the app, `libsqlite3-0` installed and no interpreter.
+- Step 6: 8 blocks passed against the published package (37 s, beside step
+  5's build). `uvx m0 --version` read `m0 0.18.0`, and `uvx --from
+  m0serve==1.21.0 m0serve --version` read `m0serve 1.21.0`.
+- m0serve 1.21.0: `v1.21.0` at `fcca50b0`. The Release run built the
+  three wheels, inspected them, consumed each on a machine that did not
+  build it, published the GitHub release, and uploaded after the owner's
+  approval, at 21:13 local. The floors did not move (`macosx_13_0_arm64`,
+  `manylinux_2_35` on both Linux arches). Each file on the index has the
+  SHA-256 the release's `SHA256SUMS.txt` names, and the macOS one, run from
+  the index, served a WSGI application. The site deployed from `fcca50b0`
+  after it (`deploy`, `deploy-demo` and `deploy-blobs` green). The 1.21.0
+  milestone closed after #668 (m0 1.0.0's contract) moved to 1.22.0, and
+  1.23.0 opened for Thursday 2027-01-28.
+- The pre-release run, for the record: the quiet stage first and alone
+  (13:42–14:26), then the rest in three worktrees of the release branch at
+  once, then the container gates, all at nice 0. The times after the quiet
+  stage are therefore longer than a gate's own, and not comparable with
+  1.20.0's. `probe-pool-fairness` (35 s) kept job order, and both arms with
+  a rule off showed the fault; `probe-pool` (893 s) held the pooled p99 at
+  0.2 ms at slow 0, 1 and 2, where the loop alone read 0.1, 406.0 and
+  410.7 ms; both pool A/Bs read "no difference" (113 s each); the benches
+  (`layer-split` 433 s, `asgi-wrk` 147 s, `asgi` 34 s, Linux 654 s) left
+  their artifacts in 1065a2b2; `stress-asgi` 30 of 30 in both modes
+  (196 s). `test-all` passed 2,076 tests (1279 s). `stress-pool` held 20 of
+  20 rounds and 40 of 40 holds in all three wake modes (201 s), `autobahn`
+  held its baseline (199 s), `testssl` graded A+ with every finding in its
+  baseline (107 s), `probe-mojo-image` read 12,000 kB idle and 12,008 kB
+  with 100 connections held, its drain taking 0.7 s, `sabotage-mojo-image`
+  caught 12 of 12 (531 s), `sabotage-host` 77 of 77 (`--skip parallel`
+  2352 s, `--only parallel` 24 s), and the other sabotages every rule
+  (`notes-login` 15, `blobs` 31, `outbox-cap` 4, `differential` 9).
+  `test-postgres-server`, `fuzz-request-long` and `soak-apps` passed. The
+  soaks were not re-run: `poe milestones` counts 1.19.0's as current for
+  this release and stale at 1.22.0, so both run before the next train.
+- **`sabotage-tls` first caught 69 of 70.** The rule "the owed read" makes
+  the loop forget what OpenSSL read ahead, and `smoke-tls` passed anyway:
+  its 4 MiB upload stalled 6 times in 15 on the broken build. The smoke now
+  also sends a 12,000-byte body in one TLS record, which stalled 15 of 15
+  there and 0 of 60 on the real one (f980a2f4). A second fault was the
+  harness's: a rule that broke `m0-wsgi` left the package broken for the
+  rule after it (e31b0b0e). Run again whole, in three parts, it caught 70
+  of 70.
+- **All five of `bench-linux-conclusions`' rows hold**, the two that
+  printed INVERTS at 1.20.0 among them: WSGI against Granian 2.8 in
+  requests per second, 1.09 on macOS and 1.36 on Linux, and the ASGI
+  default against uvloop per core, 1.06 and 1.00.
+- **`check-docs` refused the `layer-split` artifact as two minors old** on
+  the bump alone, so it was recorded again. It was rendered with
+  `--accept-drift`: m0serve's rows had risen 12 to 25 % since 1.19.0 while
+  Granian's moved less than 2 %.
+- **`browser-svg-sandbox` failed twice, and why is not known.** Both times
+  Chromium and Firefox passed, and WebKit 27.2 then drew no frame of a
+  blank page in half a second, before any server was involved. The nine
+  runs since have passed. A busy machine, a sleeping display, a first
+  launch and a pause of 37 minutes were each tried, and none brought it
+  back. The other four browser gates passed (5–8 s).
+
 ## m0 0.17.0 and m0serve 1.20.0 — 2026-12-18
 
 The fourth train ([Releases](RELEASES.md)), due Thursday 2026-12-17 and
