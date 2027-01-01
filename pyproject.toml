@@ -832,7 +832,7 @@ python3 scripts/emit.py --covers H11 --task smoke-tls
 python3 scripts/emit.py --covers H12 --task smoke-tls
 """
 
-# HTTP/2 under --http2 (SPEC A18, A43, A44, C20, C30, H15; docs/notes/
+# HTTP/2 under --http2 (SPEC A18, A43, A44, C20, C30, H15, L42, L46; docs/notes/
 # http2-in-the-loop.md): one application behind each of the ways m0serve runs
 # one -- handler threads, the loop's own thread, an ASGI executor and the
 # loop inside asyncio -- and over TLS, asked by a client whose framing is
@@ -862,6 +862,8 @@ python3 scripts/emit.py --covers A44 --task smoke-http2
 python3 scripts/emit.py --covers C20 --task smoke-http2
 python3 scripts/emit.py --covers C30 --task smoke-http2
 python3 scripts/emit.py --covers H15 --task smoke-http2
+python3 scripts/emit.py --covers L42 --task smoke-http2
+python3 scripts/emit.py --covers L46 --task smoke-http2
 """
 
 # HTTP/2's floods (SPEC C7): thirteen of them, three seconds each, beside a

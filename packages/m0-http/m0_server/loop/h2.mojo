@@ -219,17 +219,29 @@ def _hear_no_more[
     T: HTTPService, B: EventLoopBackend
 ](mut handler: T, mut backend: B, mut st: LoopState, slot: Int, fd_val: Int, i: Int,):
     """The peer has shut down its sending side with answers still owed to it.
-    Whole requests get theirs, as over HTTP/1.1 (SPEC A12); a held stream
-    closes, and so does a request that can no longer end.
+    Whole requests get theirs, as over HTTP/1.1 (SPEC A12), and one out on
+    the executor is told (L42); a held stream closes, and so does a request
+    that can no longer end.
     """
     st.tls.h2.conns[i].deaf = True
     st.tls.h2.conns[i].leaving = True
+    _drop_unheard(handler, backend, st, i)
+    for s in st.tls.h2.conns[i].live:
+        if st.offload.offloaded[s]:
+            st.offload.departed.append(s)
+    _stop_reads(backend, st, slot, fd_val)
+    st.tls.h2.mark(i)
+
+
+def _drop_unheard[
+    T: HTTPService, B: EventLoopBackend
+](mut handler: T, mut backend: B, mut st: LoopState, i: Int,):
+    """Close what a connection that hears nothing more cannot finish: a stream
+    held open, and a request still arriving."""
     var live = st.tls.h2.conns[i].live.copy()
     for s in live:
         if st.slot_sse[s] or not st.tls.h2.streams[s].remote_done:
             _drop_stream(handler, backend, st, s)
-    _stop_reads(backend, st, slot, fd_val)
-    st.tls.h2.mark(i)
 
 
 @always_inline
@@ -751,6 +763,9 @@ def _flush_one[
     T: HTTPService, B: EventLoopBackend
 ](mut handler: T, mut backend: B, mut st: LoopState, slot: Int, i: Int,):
     var fd_val = st.slot_fds[slot]
+    if st.tls.h2.conns[i].deaf:
+        # A stream whose head came after its client had left.
+        _drop_unheard(handler, backend, st, i)
     while True:
         var owed = st.tls.h2.unsent(i)
         var went = st.tls.flush(i)

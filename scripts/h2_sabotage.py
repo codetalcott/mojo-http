@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Break each rule behind the HTTP/2 rows (SPEC A18, A43, A44, C7, C20, C30)
+"""Break each rule behind the HTTP/2 rows (SPEC A18, A43, A44, C7, C20, C30, L42)
 and insist the check that claims it fails.
 
 HTTP/2 hides its faults well: a server that forgets a window, a goodbye or a
 declared length answers every plain GET. So each rule here is broken on
-purpose, and must be caught by the check named beside it: `test_h2_hpack`,
-or one check of one arm of `h2_probe.py` or `h2_flood_probe.py`.
+purpose, and must be caught by the check named beside it: a unit test, or
+one check of one arm of `h2_probe.py` or `h2_flood_probe.py`.
 
 A probe's arm rebuilds `bin/m0serve` first, so this takes tens of minutes and
 is a pre-release check, beside the other rebuilding harnesses. The tree and
@@ -31,6 +31,7 @@ HPACK = FORK / "h2/hpack.mojo"
 CONN = FORK / "h2/conn.mojo"
 REQUEST = FORK / "h2/request.mojo"
 LOOP = FORK / "loop/h2.mojo"
+OFFLOAD = FORK / "loop/offload.mojo"
 RESPONSE = FORK / "loop/response.mojo"
 STATE = FORK / "loop/state.mojo"
 TIMERS = FORK / "loop/timers.mojo"
@@ -38,6 +39,7 @@ SHUTDOWN = FORK / "loop/shutdown.mojo"
 
 UNIT = "test_h2_hpack"
 HEADS = "test_h2_request"
+DEPARTURES = "test_h2_departures"
 
 
 def build() -> Outcome | None:
@@ -68,6 +70,7 @@ class Probe(Gate):
 GATES = {
     UNIT: MojoRun("packages/m0-http/test/test_h2_hpack.mojo"),
     HEADS: MojoRun("packages/m0-http/test/test_h2_request.mojo"),
+    DEPARTURES: MojoRun("packages/m0-http/test/test_h2_departures.mojo"),
 }
 
 
@@ -94,6 +97,9 @@ def unit(test: str) -> dict:
 
 REFUSES = unit("test_what_the_rfc_refuses")
 LOWERED = unit("test_a_lowered_limit_wants_an_update_first")
+TOLD = {"gate": DEPARTURES, "expect": "test_only_a_request_still_out_is_told_of_its_client"}
+ENDED = {"gate": DEPARTURES, "expect":
+         "test_what_a_departed_client_s_request_began_is_ended_when_it_comes_back"}
 VECTORS = unit("test_every_block_of_appendix_c_both_ways")
 
 RULES = [
@@ -201,6 +207,28 @@ RULES = [
          "    var want = PREFACE.as_bytes()\n    for k in",
          "    var want = PREFACE.as_bytes()\n    if n < 3:\n        return PREFACE_NO\n    for k in",
          **arm("tls", "the preface an octet at a time")),
+    # --- a client that leaves with its request out (A44, L42) ---
+    rule("an application is told its client has left", OFFLOAD,
+         "            handler.peer_finished(s, pool.lane_of(s))", "            pass",
+         **arm("asgi", "an application hears its client leave")),
+    rule("and that it will send no more", LOOP,
+         "        if st.offload.offloaded[s]:", "        if False:",
+         **arm("asgi", "an application hears its client leave")),
+    rule("when its job has been submitted", STATE,
+         "        st.offload.departed.append(slot)",
+         "        handler.peer_finished(slot, st.offload.pool()[].lane_of(slot))", **TOLD),
+    rule("if it is still out", OFFLOAD,
+         "            st.offload.offloaded[s]\n            and (", "            (", **TOLD),
+    rule("and the slot is still its own", OFFLOAD,
+         "(fd_val == UNUSED or is_h2_stream(fd_val) and st.tls.h2.is_deaf(s))", "True", **TOLD),
+    rule("a stream begun for nobody ends", OFFLOAD,
+         "        if streams:\n            handler.sse_slot_disconnected(slot)\n", "",
+         **arm("wsgi", "a stream that begins when its client has left")),
+    rule("a file opened for nobody is closed", OFFLOAD,
+         "        if response.body_fd >= 0:\n            close_fd(response.body_fd)\n", "", **ENDED),
+    rule("a stream begun for a client that hears no more ends", LOOP,
+         "    if st.tls.h2.conns[i].deaf:\n        # A stream", "    if False:\n        # A stream",
+         **arm("wsgi", "a stream that begins when its client has left")),
     # --- the streams' share (C20) ---
     rule("a connection that holds a stream counts with it", STATE,
          "    if is_h2_stream(fd_val) and st.tls.h2.held_by(slot) == 0:\n        more = 2\n"

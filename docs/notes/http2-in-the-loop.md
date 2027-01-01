@@ -50,6 +50,7 @@ does.**
 | `_finish_response` | the head goes to HPACK and the connection's buffer, the body stays the slot's |
 | `_after_send`, `_chunked_stream_ends` | END_STREAM, and the slot is free |
 | `_close_slot` | RST_STREAM unless the stream had ended |
+| `_complete_one` | its client has left: what the request began is ended, and the slot is free |
 | `_close_slot` of a connection | its streams first |
 
 "Would block" is what makes backpressure work unchanged. A response whose
@@ -152,6 +153,14 @@ Each of these was found by a probe and is held by `Smoke test HTTP/2`.
   lingers, as one refused over HTTP/1.1 does.
 - **`Conn.waiting` kept the streams that had been reset** while the
   connection's window was shut, 86 MB of them in one flood.
+- **Four cancelled requests stopped the server.** Over HTTP/1.1 nothing
+  closes a slot whose request is out on a thread, because its connection is
+  what the answer goes out on. A stream is reset, and what its view then
+  began was a stream with no slot: its producer was never told, and kept
+  its thread. Four of those and `--blocking-threads 4` answered nobody. An
+  ASGI application waiting in `receive()` was not told either (SPEC L42).
+  Both found on 2027-01-01, when `main`'s L46 was merged in and asked what
+  an HTTP/2 client that leaves looks like.
 - **Two unread ASGI streams held up every other**, over HTTP/1.1 as well.
   That was fixed first and by itself (SPEC L45;
   [a client that stops reading](a-client-that-stops-reading.md)).

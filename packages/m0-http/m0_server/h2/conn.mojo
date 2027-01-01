@@ -440,6 +440,10 @@ struct H2Loop(Movable):
         c.live.append(slot)
         c.idles.earn()
 
+    def is_deaf(self, slot: Int) -> Bool:
+        """Whether the connection of the stream in `slot` hears nothing more."""
+        return self.conns[self.conn_at[self.streams[slot].conn]].deaf
+
     @always_inline
     def is_full(self, i: Int) -> Bool:
         return len(self.conns[i].live) + self.conns[i].away >= MAX_STREAMS

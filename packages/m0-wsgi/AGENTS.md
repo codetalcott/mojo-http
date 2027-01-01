@@ -853,7 +853,10 @@ M20). Three rules the pinned interop imposes and that the code depends on:
       which the shim reads as a NOTICE: it resolves the slot's disconnect
       future and nothing else. Never route it through
       `sse_slot_disconnected`, which marks the task gone and would drop
-      the answer a half-closed client is waiting for.
+      the answer a half-closed client is waiting for. Over HTTP/2 a client
+      that resets its stream or closes sends the same notice, from
+      `_tell_departed` at the pass's end: sent where the stream closes, it
+      would pass the job's own submit batch.
     - **An application told its client left may answer nothing** (SPEC
       L46). `_Cycle.told` records that `receive()` said
       `http.disconnect`; `run` then returns None for a response never

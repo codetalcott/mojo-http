@@ -2964,6 +2964,13 @@ struct OffloadLoopState(Movable):
     """`_service_completions`' list of finished slots, reused across
     passes instead of allocated per drain."""
 
+    var departed: List[Int]
+    """Slots whose HTTP/2 client left while the request was out: its stream
+    reset, its connection closed, or its sending side shut. Told to the
+    executor as the pass ends (`_tell_departed`), when every job of the pass
+    has been submitted: a request opened and reset in one read is a notice
+    that would otherwise arrive ahead of the job it is about (SPEC L42)."""
+
     var waiting_slots: List[Int]
     """Slots whose request is for an executor lane and found no room
     (`accepting()` False), oldest first from `waiting_head`.
@@ -3030,6 +3037,7 @@ struct OffloadLoopState(Movable):
             self.wait_over.append(0)
             self.pass_over.append(0)
         self.done_scratch = List[Int](capacity=64)
+        self.departed = List[Int]()
         self.waiting_slots = List[Int]()
         self.waiting_requests = List[Optional[HTTPRequest]]()
         self.waiting_head = 0

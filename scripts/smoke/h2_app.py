@@ -16,6 +16,9 @@
   /wrote         how many of those chunks the server has let it write
   /hold, /ws     (WSGI) an SSE stream and a WebSocket, approved
   /events?n=N    (ASGI) an SSE stream of N events (10), 50 ms apart
+  /listen        (ASGI) waits for its client to leave, and answers nothing
+  /late          0.3 s, then a stream that ends only when it is told to
+  /left          `waiting heard begun ended`, counted over those two
 """
 
 import asyncio
@@ -26,6 +29,7 @@ CHUNK = bytes(range(256)) * 256
 CHUNKS = 800
 PATTERN = bytes(range(251))
 wrote = [0]
+left = {"waiting": 0, "heard": 0, "begun": 0, "ended": 0}
 
 
 def answer(path, query, body, headers, seen):
@@ -57,6 +61,8 @@ def answer(path, query, body, headers, seen):
         return 101, [("Upgrade", "websocket"), ("Connection", "Upgrade")], b""
     if path == "/wrote":
         return 200, plain, b"%d" % wrote[0]
+    if path == "/left":
+        return 200, plain, b"%d %d %d %d" % tuple(left.values())
     return 200, plain, b"hello from m0"
 
 
@@ -69,6 +75,10 @@ def application(environ, start_response):
     if path == "/firehose":
         start_response("200 OK", [("Content-Type", "application/octet-stream")])
         return _firehose()
+    if path == "/late":
+        time.sleep(0.3)
+        start_response("200 OK", [("Content-Type", "text/event-stream")])
+        return _endless()
     if path in ("/hold", "/ws"):
         start_response("200 OK", [
             ("Content-Type", "text/event-stream" if path == "/hold" else "text/plain"),
@@ -97,6 +107,16 @@ def _firehose():
         wrote[0] += 1
 
 
+def _endless():
+    left["begun"] += 1
+    try:
+        while True:
+            yield b"data: on\n\n"
+            time.sleep(0.02)
+    finally:
+        left["ended"] += 1
+
+
 async def asgi(scope, receive, send):
     if scope["type"] != "http":
         raise RuntimeError(scope["type"])
@@ -118,6 +138,23 @@ async def asgi(scope, receive, send):
             await part(CHUNK)
             wrote[0] += 1
         return await part(b"", False)
+    if path == "/listen":
+        left["waiting"] += 1
+        while (await receive())["type"] != "http.disconnect":
+            pass
+        left["waiting"] -= 1
+        left["heard"] += 1
+        return
+    if path == "/late":
+        await asyncio.sleep(0.3)
+        left["begun"] += 1
+        try:
+            await start(200, [("content-type", "text/event-stream")])
+            while True:
+                await part(b"data: on\n\n")
+                await asyncio.sleep(0.02)
+        finally:
+            left["ended"] += 1
     if path == "/events":
         await start(200, [("content-type", "text/event-stream")])
         for i in range(int(parse_qs(query).get("n", ["10"])[0])):

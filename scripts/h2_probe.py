@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What HTTP/2 owes a client that h2spec does not ask (SPEC A18, A43, A44, C30, H15).
+"""What HTTP/2 owes a client that h2spec does not ask (SPEC A18, A43, A44, C30, H15, L42).
 
     python3 scripts/h2_probe.py SERVER CERT KEY ARM [CHECK...]
 
@@ -50,11 +50,20 @@ PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 port = 0
 cert = None
 asgi = False
+log = None
+
+
+def only(*arms):
+    """A check of these arms and no other."""
+    def mark(check):
+        check.arms = arms
+        return check
+    return mark
 
 
 def serving(*flags, app="h2_app", tls=False, **env):
     """A server for one phase, on a port of its own."""
-    global port, cert, asgi
+    global port, cert, asgi, log
     port, cert, asgi = free_port(), CERT if tls else None, app.endswith(":asgi")
     if tls:
         flags += ("--tls-cert", CERT, "--tls-key", KEY)
@@ -260,6 +269,75 @@ def x_a_client_that_cancels():
     # be refused for as long as they run, as SPEC C7 and C30 have it.
     r = in_the_end(c, "/")
     same((r.reset, bytes(r.body)), (None, HELLO))
+
+
+def leave(c, ids, how):
+    """The client of requests not yet answered goes."""
+    if how == "reset":
+        for i in ids:
+            c.cancel(i)
+    elif how == "half-close":
+        c.shut()
+    else:
+        # With everything it was sent read, or the close is a reset.
+        c.s.close()
+
+
+def told(want, within=5):
+    """`/left`'s counts once they read `want`, whoever else is asking."""
+    until = time.time() + within
+    while (got := bytes(client().one("/left").body).split()) != [b"%d" % n for n in want]:
+        if time.time() > until:
+            raise AssertionError("waiting, heard, begun, ended: %s, want %s" % (got, want))
+        time.sleep(0.05)
+
+
+def counted():
+    return [int(n) for n in bytes(client().one("/left").body).split()]
+
+
+@only("asgi", "inverted")
+def x_an_application_hears_its_client_leave():
+    """SPEC L42, and that it may then answer nothing (L46)."""
+    for how in ("reset", "close", "half-close"):
+        _, heard, *rest = counted()
+        c = client()
+        same(bytes(c.one("/").body), HELLO)
+        ids = [c.ask("/listen") for _ in range(3)]
+        told([3, heard, *rest])
+        leave(c, ids, how)
+        told([0, heard + 3, *rest])
+        if how == "reset":
+            same(bytes(c.one("/").body), HELLO, "its connection after")
+        elif how == "half-close":
+            until_closed(c, 2)
+            same([(c.got[i].head, c.got[i].reset) for i in ids], [(None, 8)] * 3)
+    # Asked and reset in one write: the notice may not overtake the request.
+    _, heard, *rest = counted()
+    c = client()
+    for _ in range(20):
+        i = c.c.get_next_available_stream_id()
+        c.c.send_headers(i, [(":method", "GET"), (":scheme", c.scheme),
+                             (":authority", "t"), (":path", "/listen")], end_stream=True)
+        c.c.reset_stream(i, 8)
+    c.push()
+    told([0, heard + 20, *rest])
+    with open(log) as f:
+        assert "without sending" not in f.read(), "a departed client was logged as an error"
+
+
+@only("wsgi", "tls", "asgi", "inverted")
+def x_a_stream_that_begins_when_its_client_has_left():
+    """It ends at once. Five at a time, on four threads: one that went on
+    would keep its thread, and the four would have answered nobody again."""
+    for how in ("reset", "close", "half-close"):
+        *rest, begun, ended = counted()
+        c = client()
+        same(bytes(c.one("/").body), HELLO)
+        ids = [c.ask("/late") for _ in range(5)]
+        time.sleep(0.1)
+        leave(c, ids, how)
+        told([*rest, begun + 5, ended + 5])
 
 
 def x_http_1_beside_it():
@@ -574,7 +652,8 @@ def o_h2_is_not_chosen():
 
 def checks(prefix):
     found = [(n[2:].replace("_", " "), f) for n, f in globals().items() if n.startswith(prefix)]
-    return [(n, f) for n, f in found if not WANT or any(w in n for w in WANT)]
+    return [(n, f) for n, f in found if ARM in getattr(f, "arms", (ARM,))
+            and (not WANT or any(w in n for w in WANT))]
 
 
 def run(prefix):

@@ -1190,13 +1190,12 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
     still writing into it. A completion that finds `slot_fds[slot] ==
     UNUSED` releases it then.
 
-    As of the half-close fix NOTHING passes it. The read path used to
-    detach a half-closed offloaded slot this way, which dropped the
-    response the pool thread was about to complete; it now marks
-    `peer_eof` and keeps the fd attached for the completion to answer
-    through. The parameter and the UNUSED-completion handling stay,
-    because the borrow rule they encode is what any future path that must
-    close an offloaded slot's fd has to obey.
+    An HTTP/2 stream is what closes so: reset by its client, or gone with
+    its connection, which the executor is told as the pass ends
+    (`_tell_departed`). Nothing closes an HTTP/1.1 connection this way. The
+    read path once did for a half-closed one, which dropped the response
+    the pool thread was about to complete; it now marks `peer_eof` and
+    keeps the fd attached for the completion to answer through.
     """
     # An HTTP/2 stream has a slot and no descriptor: what follows is the same
     # but for the registrations and the socket, which are its connection's.
@@ -1261,6 +1260,8 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
     _settle_recv(st, slot)
     if release_provision:
         st.provision_pool.release(slot)
+    else:
+        st.offload.departed.append(slot)
     if over_h2:
         return
     st.active_count -= 1

@@ -559,7 +559,9 @@ declares just the hooks it uses.
   loop's thread; the default declines.
 - `peer_finished` says a peer shut down its sending side while its
   request is out on an executor lane (SPEC L42): the connection stays and
-  the answer is still owed; the default does nothing.
+  the answer is still owed; the default does nothing. Over HTTP/2 it is
+  also how a client that reset its stream or closed is told of, as the
+  pass ends (`_tell_departed`).
 
 Adding a method **with** a default is non-breaking; one **without** breaks
 every implementer (every app under `apps/`, `ViewService`, `WSGIHandler`, the

@@ -94,7 +94,8 @@ a streamed body that declares one is sent under it, unchunked.
 An application waiting in `receive()` on a request it has not answered
 hears `http.disconnect` when its client finishes sending. The connection
 stays open and the answer, if one comes, is sent: a client that
-half-closes and waits is still answered.
+half-closes and waits is still answered. Over HTTP/2 it also hears a
+client that cancels the request.
 `M0_ASGI_HEAD_AT_START=0` holds every head for its first body instead, as
 through 1.17.0.
 
