@@ -77,12 +77,15 @@ The pre-release gates, in the run's order:
 | [Blobs demo in a browser](#blobs-demo-in-a-browser) | `uv run poe browser-blobs`, `uv run poe sabotage-blobs` | Chromium | the blobs demo's signals, clicks and reconnect | N16 |
 | [Table notes live in a browser](#table-notes-live-in-a-browser) | `uv run poe browser-table-notes` | Chromium | what htmx 4 makes of the table notes feed's events | N50 |
 | [SVG sandbox in three browsers](#svg-sandbox-in-three-browsers) | `uv run poe browser-svg-sandbox` | Chromium, Firefox and WebKit | SVGs draw, and their scripts do not run | J14 |
+| [HTTP/2 in three browsers](#http2-in-three-browsers) | `uv run poe browser-http2` | Chromium, Firefox and WebKit | ten live streams and a page on one connection, and HTTP/1.1 failing it | A43 |
+| [h2spec](#h2spec) | `uv run poe h2spec` | h2spec 2.6.0, on PATH or `$H2SPEC` | h2spec against HTTP/2 in cleartext and TLS and the pinned baseline | B8 |
 | [Host sabotage](#host-sabotage) | `uv run --group max poe sabotage-host` | the `max` group; two runs on the reference Mac | each rule of the Mojo host | E21–E32, N18, N19 |
 | [m0 wheel sabotage](#m0-wheel-sabotage) | `uv run poe sabotage-m0-wheel` | — | each rule of the `m0` wheel's recipe and CLI | N23–N26 |
 | [Scaffold sabotage](#scaffold-sabotage) | `uv run poe sabotage-scaffold` | docker idle and 9 GiB free for the `image:` rules | each rule of `m0 new` and its templates | N27, N29 |
 | [Outbox-cap sabotage](#outbox-cap-sabotage) | `uv run poe sabotage-outbox-cap` | — | each outbox-cap rule against the I17 probe | I17 |
 | [TLS sabotage](#tls-sabotage) | `uv run poe sabotage-tls` | OpenSSL 3 and its `openssl` command | each TLS rule against the gate its row cites | H1, H3–H8, H11, E31 |
 | [TLS scan](#tls-scan) | `uv run poe testssl` | an OpenSSL 3 `openssl` command; the network on its first run | testssl.sh against m0serve's TLS port and the pinned baseline | H14 |
+| [HTTP/2 sabotage](#http2-sabotage) | `uv run poe sabotage-http2` | OpenSSL 3 and its `openssl` command | each HTTP/2 rule against the check that claims it | A18, A43, A44, C7, C30 |
 | [Parser differential sabotage](#parser-differential-sabotage) | `uv run poe sabotage-differential` | — | each request rule of the fork's parser and loop | B26 |
 | [Pool lost-wake stress](#pool-lost-wake-stress) | `uv run poe stress-pool` | docker idle and the `m0lin` container | the pool's lost-wake reproducers, in three wake modes | E18 |
 | [Autobahn](#autobahn) | `uv run poe autobahn` | docker idle, and a gap after the gate before it | Autobahn\|Testsuite against the pinned baseline | I13 |
@@ -356,6 +359,27 @@ the probe then sees the script run, so the first arm's silence is evidence.
 Pre-release because it needs three browsers; `smoke-serve` holds the header
 on every pull request. About twenty seconds.
 
+### HTTP/2 in three browsers
+
+`uv run poe browser-http2` (SPEC A43) asks Chromium, Firefox and WebKit for
+a page and ten event streams over TLS. With `--http2` all ten must be live,
+the page must load, and the server must hold one connection. Without it
+fewer than ten are live and the page never comes, which is what the run is
+about: a browser that held them all over HTTP/1.1 fails it. Pre-release
+because it needs three browsers; `smoke-http2` holds the same row with a
+client of its own on every pull request.
+
+### h2spec
+
+`uv run poe h2spec` runs h2spec 2.6.0's 147 cases, `--strict`, in cleartext
+and over TLS, against four servers: WSGI on handler threads and on the
+loop's own, and ASGI on the executor and inverted (SPEC B8). Pre-release
+because it needs a third party's binary: `brew install h2spec`, or
+`go install github.com/summerwind/h2spec/cmd/h2spec@v2.6.0`, found on PATH
+or named by `$H2SPEC`. A run fails on a case `ACCEPTED` in
+`scripts/h2spec_runner.py` does not name for that transport, on an accepted
+one that passes, and on another number of cases than the baseline's.
+
 ### Host sabotage
 
 `uv run --group max poe sabotage-host` (SPEC E21–E32, N18, N19)
@@ -473,6 +497,16 @@ server's until it is shown to be somebody else's: read the transcript
 before adding it to `ACCEPTED`, and give the reason there. Moving the pin
 means reading the new release's output whole, since a renamed check fails
 only if `REQUIRED` names it.
+
+### HTTP/2 sabotage
+
+`uv run poe sabotage-http2` breaks one HTTP/2 rule at a time and insists
+the check that claims it fails: `test_h2_hpack.mojo` and
+`test_h2_request.mojo` for the codec and for which fields a request may
+carry, and one check of one arm of `h2_probe.py` or `h2_flood_probe.py` for
+the windows, the endings, the slots, the application's request and the
+floods. HTTP/2 hides its faults from a plain GET, so an arm is what a rule
+is worth. Pre-release because each probe's arm rebuilds `bin/m0serve`.
 
 ### Parser differential sabotage
 

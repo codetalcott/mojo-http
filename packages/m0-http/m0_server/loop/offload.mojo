@@ -12,6 +12,7 @@ completion channel, or directly under the loop inversion
 credit the ack channel refused is retried every pass (`_retry_owed_acks`).
 """
 
+from m0_server.c.pipe import close_fd
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.loop.tls import conn_send
 from m0_server.http import HTTPRequest, HTTPResponse
@@ -22,8 +23,11 @@ from m0_server.service import HTTPService
 from m0_server.websocket import is_ws_upgrade_response
 
 from m0_server.loop.state import (
-    LoopState, QUEUE_SHED_RETRY_S, UNUSED, _close_slot, _notice_once,
+    LoopState, QUEUE_SHED_RETRY_S, UNUSED, _close_slot, _notice_once, _release_late,
 )
+from m0_server.h2.conn import is_h2_stream
+from m0_server.h2.frame import INTERNAL_ERROR
+from m0_server.loop.h2 import _flush_h2
 from m0_server.loop.request import _drain_pipelined
 from m0_server.loop.response import _finish_response
 from m0_server.loop.streams import _deliver_bus_frames
@@ -99,7 +103,7 @@ def _admit_waiting[T: HTTPService, B: EventLoopBackend](
         var request = st.offload.take_waiting()
         if st.slot_fds[slot] == UNUSED:
             st.offload.offloaded[slot] = False
-            st.provision_pool.release(slot)
+            _release_late(st, slot)
             continue
         var lane = pool.lane_for(request.uri.path)
         pool.park_request(slot, request^)
@@ -223,6 +227,8 @@ def _service_completions[T: HTTPService, B: EventLoopBackend](
             except:
                 pass
         st.offload.clear_stream(abort_slot)
+        if is_h2_stream(st.slot_fds[abort_slot]):
+            st.tls.h2.streams[abort_slot].code = INTERNAL_ERROR
         _close_slot(handler, backend, st, abort_slot, st.slot_fds[abort_slot])
 
 
@@ -247,11 +253,12 @@ def _complete_one[T: HTTPService, B: EventLoopBackend](
         # had left owes none (SPEC L46). The slot is freed, and a
         # connection still open -- a client that only finished sending, or
         # one whose close has not been read -- is closed with nothing
-        # sent. Any other producer that parks nothing ends here too,
-        # rather than leaking the slot or hanging the connection.
+        # sent; over HTTP/2 the stream is reset and its connection ends
+        # with the last of them. Any other producer that parks nothing ends
+        # here too, rather than leaking the slot or hanging the connection.
         pool.discard(slot)
         if st.slot_fds[slot] == UNUSED:
-            st.provision_pool.release(slot)
+            _release_late(st, slot)
         else:
             _close_slot(handler, backend, st, slot, st.slot_fds[slot])
         return
@@ -260,13 +267,8 @@ def _complete_one[T: HTTPService, B: EventLoopBackend](
     # cannot reach the provision, so it reports and the loop applies it.
     if pool.raised(slot):
         st.provision_pool.provisions[slot].should_close = True
-    if st.slot_fds[slot] == UNUSED:
-        # Abandoned mid-flight: the response has nowhere to go, and this
-        # is the point at which the slot is finally safe to reuse.
-        pool.discard(slot)
-        st.provision_pool.release(slot)
-        return
-    if response.sse_streaming or is_ws_upgrade_response(response):
+    var streams = response.sse_streaming or is_ws_upgrade_response(response)
+    if streams:
         # Frame-before-head, made deterministic. The producer sent its
         # frame BEFORE this completion — an executor's or a streaming
         # pool thread's begin frame on the chunk channel (`bus_read_fd`),
@@ -287,10 +289,50 @@ def _complete_one[T: HTTPService, B: EventLoopBackend](
         if st.peer_bus_fd >= 0:
             var peer_fd = st.peer_bus_fd
             _deliver_bus_frames(handler, st, peer_fd)
+    if st.slot_fds[slot] == UNUSED:
+        # Abandoned mid-flight: the response has nowhere to go, and this
+        # is the point at which the slot is finally safe to reuse. A stream
+        # it began is over before it was ever one: its producer is told by
+        # the hook every stream's close calls, now that the handler has
+        # subscribed it. Untold it went on for good, and on a pool thread
+        # took the thread with it: four requests reset before their heads
+        # held all of `--blocking-threads 4` (SPEC A44).
+        if streams:
+            handler.sse_slot_disconnected(slot)
+        if response.body_fd >= 0:
+            close_fd(response.body_fd)
+        pool.discard(slot)
+        _release_late(st, slot)
+        return
     _finish_response(handler, backend, st, slot, st.slot_fds[slot], response^)
     # A request pipelined behind the one this pool thread just answered
     # is already in recv_buffer; nothing else will ever announce it.
     _drain_pipelined(handler, backend, st, slot, st.slot_fds[slot])
+
+
+def _tell_departed[T: HTTPService](mut handler: T, mut st: LoopState):
+    """Tell the executor of each HTTP/2 client that left this pass with a
+    request out (`OffloadLoopState.departed`, SPEC L42), last of all.
+
+    A request that came back meanwhile has nobody to tell, and its slot may
+    be somebody else's by now: what is told of is a slot still out, whose
+    stream is gone or whose connection hears nothing more. One that waits
+    for the executor has no job to tell of (L39); a pool thread's view has
+    no `receive()` to hear it in.
+    """
+    if len(st.offload.departed) == 0:
+        return
+    ref pool = st.offload.pool()[]
+    for s in st.offload.departed:
+        var fd_val = st.slot_fds[s]
+        if (
+            st.offload.offloaded[s]
+            and (fd_val == UNUSED or is_h2_stream(fd_val) and st.tls.h2.is_deaf(s))
+            and pool.has_job(s)
+            and pool.slot_is_executor(s)
+        ):
+            handler.peer_finished(s, pool.lane_of(s))
+    st.offload.departed.clear()
 
 
 def _shed_overdue[T: HTTPService, B: EventLoopBackend](
@@ -341,3 +383,6 @@ def service_direct_completions[T: HTTPService, B: EventLoopBackend](
     if len(slots) > 0:
         st.offload.executor_read()
     _admit_waiting(handler, backend, st)
+    if len(st.tls.h2.dirty):
+        _flush_h2(handler, backend, st)
+    _tell_departed(handler, st)

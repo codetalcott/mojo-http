@@ -45,6 +45,7 @@ from m0_server.c.openssl import (
 )
 from m0_server.c.socket import MSG_PEEK, recv, send
 from m0_server.c.socket_error import SysError
+from m0_server.h2.conn import H2Loop, MAX_FRAME, OUT_LIMIT, is_h2_stream
 from m0_server.tls_context import TlsContext
 from std.ffi import ErrNo, c_int, get_errno
 from std.sys import stderr
@@ -100,9 +101,13 @@ struct LoopTls(Movable):
     var plain_requests: Int
     """Plain HTTP requests answered with `PLAIN_HTTP_ON_TLS_PORT`."""
     var resume: Bool
+    var h2: H2Loop
+    """The HTTP/2 connections. Here because a stream's bytes go where a
+    connection's do, through `conn_send`, and end in its `SSL`."""
 
-    def __init__(out self, max_conns: Int, context: TlsContext):
+    def __init__(out self, max_conns: Int, context: TlsContext, http2: Bool = False):
         """`context` off: no library touched, every call the plain one."""
+        self.h2 = H2Loop(max_conns, http2)
         self.lib = None
         self.ctx = context.ctx
         self.resume = context.resume
@@ -224,6 +229,9 @@ struct LoopTls(Movable):
                 out.append(s)
         return out^
 
+    def chose_h2(self, slot: Int) -> Bool:
+        return self.ssl[slot] != 0 and self.lib.value().alpn_is_h2(self.ssl[slot])
+
     def _note_handshake(mut self, slot: Int):
         if self.handshook[slot]:
             return
@@ -308,6 +316,60 @@ struct LoopTls(Movable):
             raise SysError("SSL_write", e if e != ErrNo(0) else ErrNo.EPIPE)
         return UInt(sent)
 
+    def flush(mut self, i: Int) -> Int:
+        """Send HTTP/2 connection `i` what it is owed: 1 when all of it went, 0
+        when the socket is full, -1 when the connection is gone."""
+        var n = self.h2.unsent(i)
+        if n == 0:
+            return 1
+        var slot = self.h2.conns[i].slot
+        # By address: the bytes are this struct's own, and `write` takes all of it.
+        var at = Int(self.h2.conns[i].out.unsafe_ptr()) + self.h2.conns[i].sent
+        var sent: UInt
+        try:
+            if self.ssl[slot] == 0:
+                sent = send(
+                    Fd(c_int(self.h2.conns[i].fd)),
+                    Span(
+                        unsafe_ptr=Pointer[UInt8, ImmUntrackedOrigin](
+                            unsafe_from_address=at
+                        ),
+                        length=n,
+                    ),
+                    0,
+                )
+            else:
+                sent = self.write(slot, at, n)
+        except e:
+            return 0 if e.would_block() else -1
+        self.h2.took(i, Int(sent))
+        return 1 if Int(sent) == n else 0
+
+    def stream_send[
+        origin: ImmOrigin
+    ](mut self, slot: Int, buffer: Span[UInt8, origin]) raises SysError -> UInt:
+        """`conn_send` for a stream: DATA frames onto its connection's output, as
+        many as both windows and the output's limit let. None is EAGAIN, as a
+        full socket's is, and `_await_write` then waits for room."""
+        var i = self.h2.conn_at[self.h2.streams[slot].conn]
+        var took = 0
+        while took < len(buffer):
+            var n = min(min(self.h2.room(slot, i), len(buffer) - took), MAX_FRAME)
+            if n > 0:
+                self.h2.data(slot, i, buffer[took : took + n])
+                took += n
+                continue
+            if self.h2.unsent(i) < OUT_LIMIT:
+                break  # a window's
+            var r = self.flush(i)
+            if r < 0:
+                raise SysError("send", ErrNo.EPIPE)
+            if r == 0 and self.h2.unsent(i) >= OUT_LIMIT:
+                break
+        if took == 0:
+            raise SysError("send", ErrNo.EAGAIN)
+        return UInt(took)
+
     @always_inline
     def peer_ended(self, slot: Int) -> Bool:
         return self.ended[slot]
@@ -363,8 +425,10 @@ def conn_send[
     origin: ImmOrigin
 ](mut tls: LoopTls, slot: Int, fd_val: Int, buffer: Span[UInt8, origin]) raises SysError -> UInt:
     """The loop's `send(fd, buffer, 0)`, through the slot's `SSL` when TLS
-    is on."""
+    is on, or as a stream's DATA."""
     if tls.ssl[slot] == 0:
+        if is_h2_stream(fd_val):
+            return tls.stream_send(slot, buffer)
         return send(Fd(c_int(fd_val)), buffer, 0)
     return tls.write(slot, Int(buffer.unsafe_ptr()), len(buffer))
 

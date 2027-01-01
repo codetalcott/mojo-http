@@ -92,9 +92,8 @@ The name is m0serve with a zero, like the packages underneath it: `m0-core`,
 
 ## Limits
 
-- No HTTP/2: terminate it at a proxy. TLS needs none:
-  m0serve and a Mojo application's host serve it (`--tls-cert`,
-  `--tls-key`).
+- HTTP/2 is new and off by default: `m0serve --http2` serves it, and a Mojo
+  application's host does not. Both serve TLS (`--tls-cert`, `--tls-key`).
 - **Fan-out is one machine's.** `m0pub.publish()` reaches every worker of
   the server it runs in, and no other. Servers on several machines share
   a bus through Postgres: each runs with `--pg-listen URL`, and a publisher

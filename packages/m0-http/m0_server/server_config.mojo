@@ -108,6 +108,11 @@ struct ServerConfig(Copyable, Movable):
     """What the loop prints, once, when it first refuses a request for
     `queue_timeout_ms`."""
 
+    var http2: Bool
+    """Serve HTTP/2 (SPEC A18) to a client that opens with its preface. Over
+    TLS a client opens with it when the handshake chose `h2`, which takes the
+    same setting where the context is loaded (`load_tls`)."""
+
     var tls: TlsContext
     """TLS on every connection when `tls.on()`: the context the entry point
     built before the bind and the fork (`m0_server.tls_context.load_tls`).
@@ -142,6 +147,7 @@ struct ServerConfig(Copyable, Movable):
         self.slots_full_notice = String("")
         self.queue_timeout_ms = 0
         self.queue_shed_notice = String("")
+        self.http2 = False
         self.tls = TlsContext()
 
     def stream_reserve(self) -> Int:

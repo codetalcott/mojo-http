@@ -458,7 +458,7 @@ application print an `https` address nothing answered on.
   connection on the loop by that much each. Resumption is the remedy for
   returning clients; an ECDSA certificate signs faster.
 - **One certificate**, and a new one takes a restart (D76). No SNI, no
-  mutual TLS, no OCSP stapling, no ALPN (SPEC H2).
+  mutual TLS, no OCSP stapling (SPEC H2). ALPN came with HTTP/2 (SPEC H15).
 - **No kernel TLS** (D78).
 - **`SSL_read` returning `SSL_ERROR_WANT_WRITE`** waits for the next read
   event rather than for the socket to drain. OpenSSL's TLS 1.3 server

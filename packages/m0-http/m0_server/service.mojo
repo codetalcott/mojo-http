@@ -203,7 +203,12 @@ trait HTTPService:
         `receive()` does. Called once a request, on the loop, and not for a
         peer that had already finished when its request was handed over,
         nor for an event stream, which closes instead. The default does
-        nothing."""
+        nothing.
+
+        Over HTTP/2 it is also how a peer that has gone is told of: one
+        that reset its stream, or whose connection closed, and once more
+        where that follows a half-close. Its answer, if there is one, is
+        dropped."""
         pass
 
     def direct_job(mut self, slot: Int) -> Bool:

@@ -41,7 +41,7 @@ This module imports nothing from the fork, as `zstd.mojo` does not.
 
 from std.atomic import Atomic
 from std.collections.string.string_span import _get_kgen_string
-from std.ffi import OwnedDLHandle, c_int
+from std.ffi import OwnedDLHandle, c_int, c_uint
 from std.memory import Pointer
 from std.memory.alloc import unsafe_alloc
 from std.os import getenv
@@ -186,6 +186,15 @@ EVP_CIPHER_CTX *, EVP_MAC_CTX *, int enc)`: what OpenSSL asks for the key
 of a ticket it seals (`enc` 1) or was shown (0)."""
 comptime _CtxSetTicketCbFn = def (Int, TicketKeyFn) thin abi("C") -> c_int
 """`int SSL_CTX_set_tlsext_ticket_key_evp_cb(SSL_CTX *, TicketKeyFn)`"""
+comptime AlpnFn = def (Int, Int, Int, Int, c_uint, Int) thin abi("C") -> c_int
+"""`int cb(SSL *, const unsigned char **out, unsigned char *outlen, const
+unsigned char *in, unsigned int inlen, void *arg)`: which of the client's
+protocols the connection speaks."""
+comptime _CtxSetAlpnFn = def (Int, AlpnFn, Int) thin abi("C") -> None
+"""`void SSL_CTX_set_alpn_select_cb(SSL_CTX *, AlpnFn, void *arg)`"""
+comptime _AlpnSelectedFn = def (Int, Int, Int) thin abi("C") -> None
+"""`void SSL_get0_alpn_selected(const SSL *, const unsigned char **data,
+unsigned int *len)`"""
 comptime _CipherInitFn = def (Int, Int, Int, Int, Int, c_int) thin abi("C") -> c_int
 """`int EVP_CipherInit_ex(EVP_CIPHER_CTX *, const EVP_CIPHER *, ENGINE *,
 const unsigned char *key, const unsigned char *iv, int enc)`"""
@@ -396,6 +405,8 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
     var _ctx_get_ex_data: _CtxGetExDataFn
     var _get_ctx: _SslNewFn
     var _ctx_set_ticket_cb: _CtxSetTicketCbFn
+    var _ctx_set_alpn_cb: _CtxSetAlpnFn
+    var _alpn_selected: _AlpnSelectedFn
     var _aes_256_cbc: _MethodFn
     var _cipher_init: _CipherInitFn
     var _mac_set_params: _MacSetParamsFn
@@ -463,6 +474,12 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
         self._get_ctx = _checked[_SslNewFn](handle, "SSL_get_SSL_CTX", path)
         self._ctx_set_ticket_cb = _checked[_CtxSetTicketCbFn](
             handle, "SSL_CTX_set_tlsext_ticket_key_evp_cb", path
+        )
+        self._ctx_set_alpn_cb = _checked[_CtxSetAlpnFn](
+            handle, "SSL_CTX_set_alpn_select_cb", path
+        )
+        self._alpn_selected = _checked[_AlpnSelectedFn](
+            handle, "SSL_get0_alpn_selected", path
         )
         self._aes_256_cbc = _checked[_MethodFn](handle, "EVP_aes_256_cbc", path)
         self._cipher_init = _checked[_CipherInitFn](handle, "EVP_CipherInit_ex", path)
@@ -727,6 +744,21 @@ struct OpenSslFns(ImplicitlyCopyable, Movable):
             self._ctx_set_ex_data(ctx, c_int(0), state) == 1
             and self._ctx_set_ticket_cb(ctx, callback) == 1
         )
+
+    def set_alpn_callback(self, ctx: Int, callback: AlpnFn):
+        self._ctx_set_alpn_cb(ctx, callback, 0)
+
+    def alpn_is_h2(self, ssl: Int) -> Bool:
+        """The handshake settled on HTTP/2."""
+        var got: List[Int] = [0, 0]
+        var at = Int(got.unsafe_ptr())
+        self._alpn_selected(ssl, at, at + 8)
+        var name = got[0]
+        var n = got[1] & 0xFFFF_FFFF
+        if name == 0 or n != 2:
+            return False
+        var p = Pointer[UInt8, ImmUntrackedOrigin](unsafe_from_address=name)
+        return p[] == 0x68 and p.unsafe_offset(1)[] == 0x32
 
     def ticket_state(self, ssl: Int) -> Int:
         return self._ctx_get_ex_data(self._get_ctx(ssl), c_int(0))

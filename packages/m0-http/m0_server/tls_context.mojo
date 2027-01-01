@@ -20,6 +20,7 @@ Not in `loop/`: `ServerConfig` carries a `TlsContext`, and nothing in
 """
 
 from std.os import getenv
+from std.ffi import c_int, c_uint
 from m0_server.c.openssl import OpenSslFns, openssl_library, openssl_path
 from m0_server.tls_tickets import install_ticket_keys, ticket_epoch_from_env
 
@@ -104,7 +105,7 @@ struct TlsLoad(Copyable, Movable):
         return self.error.byte_length() == 0
 
 
-def load_tls(cert: String, key: String, resume: Bool) -> TlsLoad:
+def load_tls(cert: String, key: String, resume: Bool, http2: Bool = False) -> TlsLoad:
     """Open OpenSSL and build the server's context from `cert` (a PEM chain,
     the server's certificate first) and `key`. Never raises: a refusal is
     `error`, which the caller's refusal list turns into an exit."""
@@ -120,6 +121,8 @@ def load_tls(cert: String, key: String, resume: Bool) -> TlsLoad:
         var ctx = lib.server_context(cert, key, resume)
         if resume:
             install_ticket_keys(lib, ctx, ticket_epoch_from_env())
+        if http2:
+            lib.set_alpn_callback(ctx, _choose_protocol)
         out.context = TlsContext(ctx, resume)
         out.subject = lib.subject(ctx)
         out.not_after = lib.not_after(ctx)
@@ -131,3 +134,46 @@ def load_tls(cert: String, key: String, resume: Bool) -> TlsLoad:
         lib.clear_errors()
         out.error = String(e)
     return out^
+
+
+def _choose_protocol(
+    ssl: Int, answer: Int, answer_len: Int, offered: Int, n: c_uint, arg: Int
+) abi("C") -> c_int:
+    """OpenSSL's ALPN callback: `h2` where the client offers it, else
+    `http/1.1`, else no answer (SSL_TLSEXT_ERR_NOACK, 3), as without one."""
+    if _offers(answer, answer_len, offered, Int(n), "h2"):
+        return 0
+    if _offers(answer, answer_len, offered, Int(n), "http/1.1"):
+        return 0
+    return 3
+
+
+def _offers(
+    answer: Int, answer_len: Int, offered: Int, n: Int, name: StaticString
+) -> Bool:
+    """Find `name` in the client's list and answer with it, where it stands."""
+    var list = Span(
+        unsafe_ptr=Pointer[UInt8, ImmUntrackedOrigin](unsafe_from_address=offered),
+        length=n,
+    )
+    var want = name.as_bytes()
+    var at = 0
+    while at < n:
+        var size = Int(list[at])
+        at += 1
+        if at + size > n:
+            return False
+        if size == len(want):
+            var same = True
+            for k in range(size):
+                same = same and list[at + k] == want[k]
+            if same:
+                Pointer[Int, MutUntrackedOrigin](
+                    unsafe_from_address=answer
+                )[] = offered + at
+                Pointer[UInt8, MutUntrackedOrigin](
+                    unsafe_from_address=answer_len
+                )[] = UInt8(size)
+                return True
+        at += size
+    return False

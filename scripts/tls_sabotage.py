@@ -98,8 +98,8 @@ RULES = [
          gate=SMOKE, expect="sent in one TLS record was not answered"),
     # H1: a static file leaves `sendfile` for the TLS write.
     rule("a static file through the SSL", RESPONSE,
-         "    if tls.ssl[slot] != 0:\n        return _pump_body_fd_tls(tls, slot, provision)\n",
-         "",
+         "    if tls.ssl[slot] != 0 or is_h2_stream(fd_val):\n",
+         "    if is_h2_stream(fd_val):\n",
          gate=SMOKE),
     # H1: a FIN without close_notify reads as the peer's end (A12).
     rule("a bare FIN read as the end", OPENSSL,

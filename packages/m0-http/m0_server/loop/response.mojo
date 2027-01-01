@@ -14,9 +14,10 @@ from m0_server.c.socket import close, set_tcp_keepalive
 from m0_server.connection import ConnectionState
 from m0_server.header import HeaderKey, KH_CONTENT_TYPE, KH_DATE, ascii_lower_byte
 from m0_server.http import (
-    HTTPResponse, ServiceUnavailable, encode, enforce_bodiless_framing,
-    is_bodiless_status,
+    HTTPResponse, InternalError, ServiceUnavailable, encode,
+    enforce_bodiless_framing, is_bodiless_status,
 )
+from m0_server.h2.conn import is_h2_stream, h2_stream_slot
 from m0_server.http.date import http_date_from_unix, unix_now
 from m0_server.c.sendfile import send_file
 from m0_server.loop.tls import LoopTls, conn_send, conn_peek_ended
@@ -29,8 +30,8 @@ from m0_server.websocket import is_ws_upgrade_response
 from m0_server.loop.state import (
     LoopState, STREAM_KEEPALIVE_PROBES, STREAM_REFUSED_RETRY_S, UNUSED,
     _arm_send_deadline, _await_write, _close_slot, _end_request,
-    _keep_stream_close, _lend_response, _notice_once, _owe_flush, _record_response,
-    _slot_of, _stream_idle, _ws_linger,
+    _hold_stream, _keep_stream_close, _lend_response, _notice_once, _owe_flush,
+    _record_response, _slot_of, _stream_idle, _streams_full, _ws_linger,
 )
 from m0_server.loop.request import _drain_pipelined
 from std.ffi import c_int, external_call
@@ -48,6 +49,9 @@ def _on_write[T: HTTPService, B: EventLoopBackend](
         return
 
     if st.provision_pool.provisions[slot].state.kind != ConnectionState.RESPONDING:
+        if st.provision_pool.provisions[slot].state.kind == ConnectionState.HTTP2:
+            # Sent at the end of the pass, with what else the pass adds.
+            st.tls.h2.mark(st.tls.h2.conn_at[slot])
         return
 
     if st.offload.offloaded[slot]:
@@ -148,9 +152,12 @@ def _pread(fd: Int, mut buf: List[UInt8], n: Int, offset: Int) -> Int:
     return r
 
 
-def _pump_body_fd_tls(mut tls: LoopTls, slot: Int, mut provision: ConnectionProvision) -> Int:
-    """`_pump_body_fd` for a TLS connection: `sendfile` would put the file
-    on the wire in the clear, so it is read and written through the `SSL`.
+def _pump_body_fd_tls(
+    mut tls: LoopTls, slot: Int, mut provision: ConnectionProvision, fd_val: Int
+) -> Int:
+    """`_pump_body_fd` for a TLS connection, or an HTTP/2 stream: `sendfile`
+    would put the file on the wire in the clear, or outside any frame, so it
+    is read and written through `conn_send`.
     A chunk the socket takes only part of is read again from its offset
     next time, the same bytes, which a moving-buffer retry accepts."""
     var chunk = List[UInt8](length=min(65536, provision.body_fd_remaining), fill=0)
@@ -162,7 +169,7 @@ def _pump_body_fd_tls(mut tls: LoopTls, slot: Int, mut provision: ConnectionProv
             return BODY_FD_FATAL
         var sent: UInt
         try:
-            sent = conn_send(tls, slot, -1, Span(chunk)[:got])
+            sent = conn_send(tls, slot, fd_val, Span(chunk)[:got])
         except e:
             if e.would_block():
                 return BODY_FD_MORE
@@ -197,8 +204,8 @@ def _pump_body_fd(
     if provision.body_fd < 0 or provision.body_fd_remaining <= 0:
         provision.close_body_fd()
         return BODY_FD_DONE
-    if tls.ssl[slot] != 0:
-        return _pump_body_fd_tls(tls, slot, provision)
+    if tls.ssl[slot] != 0 or is_h2_stream(fd_val):
+        return _pump_body_fd_tls(tls, slot, provision, fd_val)
 
     while provision.body_fd_remaining > 0:
         var r = send_file(
@@ -250,9 +257,12 @@ def _keep_stream_alive(st: LoopState, fd_val: Int):
     """
     if st.stream_keepalive_s <= 0:
         return
+    var socket = fd_val
+    if is_h2_stream(fd_val):
+        socket = st.slot_fds[st.tls.h2.streams[h2_stream_slot(fd_val)].conn]
     try:
         set_tcp_keepalive(
-            Fd(c_int(fd_val)), st.stream_keepalive_s,
+            Fd(c_int(socket)), st.stream_keepalive_s,
             st.stream_keepalive_s, STREAM_KEEPALIVE_PROBES,
         )
     except e:
@@ -325,6 +335,12 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
     HEAD, Date, encode, eager send). Every response the server has ever sent
     went through this code; the pool path did not get a second copy of it.
     """
+    if is_h2_stream(fd_val) and response.status_code < 200:
+        # HTTP/2 has no 101, and no other 1xx is an answer (RFC 9113 8.6, 8.1).
+        # No request here can have asked for one, so its handler made it up.
+        handler.sse_slot_disconnected(slot)
+        response = InternalError()
+
     # A 101 with Upgrade: websocket switches this connection to frame mode
     # once the handshake response is on the wire (see _after_send).
     var upgraded_ws = is_ws_upgrade_response(response)
@@ -342,10 +358,14 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
     if (
         (response.sse_streaming or upgraded_ws)
         and not st.offload.is_head[slot]
-        and st.streams_held >= st.config.stream_limit()
         and not st.offload.slot_channel_stream(slot)
+        and _streams_full(st, slot, fd_val)
     ):
         handler.sse_slot_disconnected(slot)
+        if is_h2_stream(fd_val) and st.tls.h2.held_by(slot) == 0:
+            # `should_close`, below, for the connection: kept, it would hold
+            # one of the slots this refusal is keeping free.
+            st.tls.h2.goaway(st.tls.h2.conn_at[st.tls.h2.streams[slot].conn], 0)
         response = ServiceUnavailable(STREAM_REFUSED_RETRY_S)
         upgraded_ws = False
         st.provision_pool.provisions[slot].should_close = True
@@ -418,7 +438,7 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
         # Counted once per stream, by the flag's edge: `_close_slot` and
         # `_chunked_stream_ends`, the flag's two resets, take it back.
         if not st.slot_sse[slot]:
-            st.streams_held += 1
+            _hold_stream(st, slot, fd_val)
         st.slot_sse[slot] = True
         # The outbox sweep's gate: every site that sets a stream flag
         # raises it, or the sweep skips a stream nothing else drains.
@@ -430,7 +450,7 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
 
     if upgraded_ws:
         if not st.slot_ws[slot]:
-            st.streams_held += 1
+            _hold_stream(st, slot, fd_val)
         st.slot_ws[slot] = True
         st.offload.streaming_hint += 1
         st.slot_ws_state[slot].reset()
@@ -599,10 +619,22 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
     )
     st.provision_pool.provisions[slot].response_file_len = file_body
 
-    # Bound before it is stored: Mojo 1.4 evaluates the target first, and
-    # lending the buffer changes `st`, which ends that reference.
-    var encoded = response^.encode_into(_lend_response(st))
-    st.slot_response[slot] = encoded^
+    if is_h2_stream(fd_val):
+        # The head is a HEADERS frame, on its connection's output now. The body
+        # alone is this slot's to send, and `conn_send` ends the stream with it.
+        st.tls.h2.head(
+            slot, response_status, response.headers, response.cookies,
+            -1 if st.slot_sse[slot]
+            else st.provision_pool.provisions[slot].response_body_len,
+        )
+        var body = Bytes()
+        swap(body, response.body_raw)
+        st.slot_response[slot] = body^
+    else:
+        # Bound before it is stored: Mojo 1.4 evaluates the target first, and
+        # lending the buffer changes `st`, which ends that reference.
+        var encoded = response^.encode_into(_lend_response(st))
+        st.slot_response[slot] = encoded^
     # What the interim `100 Continue` still owes goes first, so the client
     # reads it whole before this (`_send_interim`, review record LF73).
     if len(st.provision_pool.provisions[slot].interim_owed) > 0:
@@ -719,6 +751,11 @@ def _after_send[T: HTTPService, B: EventLoopBackend](
     # when the stream before it had been the cap request.
     if st.slot_ws[slot] or st.slot_sse[slot]:
         _stream_idle(backend, st, slot, fd_val)
+        return
+
+    if is_h2_stream(fd_val):
+        # An HTTP/2 stream is one request. Its connection is what goes on.
+        _close_slot(handler, backend, st, slot, fd_val)
         return
 
     _end_request(backend, st, slot, fd_val)

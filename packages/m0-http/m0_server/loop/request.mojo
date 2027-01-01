@@ -22,6 +22,7 @@ from m0_server.framing import (
     REFUSED_MALFORMED, REFUSED_NOT_IMPLEMENTED, REFUSED_URI_TOO_LONG,
     frame_request_head,
 )
+from m0_server.h2.conn import is_h2_stream
 from m0_server.header import HeaderKey, ParsedRequestHeaders
 from m0_server.http import HTTPRequest, HTTPResponse
 from m0_server.http.common_response import (
@@ -44,6 +45,9 @@ from m0_server.loop.state import (
 )
 from m0_server.loop.response import (
     _finish_response, _send_error_to_fd, _send_interim, _take_owed_interim,
+)
+from m0_server.loop.h2 import (
+    PREFACE_NO, PREFACE_WHOLE, _begin_h2, _opens_h2, _read_h2, _refuse_opening,
 )
 from m0_server.loop.streams import _on_stream_read, _read_websocket
 from m0_server.loop.tls import conn_recv
@@ -186,6 +190,10 @@ def _on_read[T: HTTPService, B: EventLoopBackend](
     elif st.provision_pool.provisions[slot].state.kind == ConnectionState.READING_BODY:
         if not _read_body(handler, backend, st, slot, fd_val):
             return
+
+    elif st.provision_pool.provisions[slot].state.kind == ConnectionState.HTTP2:
+        _read_h2(handler, backend, st, slot, fd_val)
+        return
 
     else:
         # A slot that reads nothing in its state -- RESPONDING, its
@@ -512,6 +520,19 @@ def _handle_read_headers[T: HTTPService, B: EventLoopBackend](
         # More may wait in the socket, which no edge will announce: the
         # drain's last step registers again (`_spend_read_edge`).
         _spend_read_edge(st, slot)
+
+    if st.tls.h2.on and st.provision_pool.provisions[slot].keepalive_count == 0:
+        var preface = _opens_h2(st, slot)
+        if preface == PREFACE_WHOLE:
+            _begin_h2(handler, backend, st, slot, fd_val)
+            return
+        if preface == PREFACE_NO and st.tls.chose_h2(slot):
+            _refuse_opening(handler, backend, st, slot, fd_val)
+            return
+        if preface != PREFACE_NO:
+            if st.provision_pool.provisions[slot].peer_eof:
+                _close_slot(handler, backend, st, slot, fd_val)
+            return
 
     var outcome = _frame_buffered(handler, backend, st, slot, fd_val)
 
@@ -845,6 +866,10 @@ def _process_request[T: HTTPService, B: EventLoopBackend](
             st.config.max_request_uri_length,
         )
     except from_parsed_err:
+        if is_h2_stream(fd_val):
+            st.offload.is_head[slot] = False
+            _finish_response(handler, backend, st, slot, fd_val, BadRequest())
+            return
         _send_error_to_fd(st.tls, slot, fd_val, BadRequest(), _take_owed_interim(st, slot))
         _close_slot(handler, backend, st, slot, fd_val)
         return
@@ -1055,6 +1080,14 @@ def _reject_and_linger[T: HTTPService, B: EventLoopBackend](
     timeouts off the old immediate close is better than a held slot.
     """
     _send_error_to_fd(st.tls, slot, fd_val, response^, _take_owed_interim(st, slot))
+    _linger_close(handler, backend, st, slot, fd_val)
+
+
+def _linger_close[T: HTTPService, B: EventLoopBackend](
+    mut handler: T, mut backend: B, mut st: LoopState, slot: Int, fd_val: Int,
+):
+    """The last bytes for this client are in its socket: half-close behind
+    them, and read what it was still sending (`_reject_and_linger` says why)."""
     var linger = st.config.idle_timeout > 0
     if linger:
         # Under TLS the close_notify goes ahead of the half-close: the

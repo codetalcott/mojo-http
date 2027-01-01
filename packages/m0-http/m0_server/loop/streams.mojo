@@ -20,6 +20,7 @@ before its slot closes: the shutdown farewell (`_farewell_streams`,
 
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.c.fd import Fd
+from m0_server.h2.conn import is_h2_stream, h2_stream_fd
 from m0_server.c.socket import spare_capacity, take_socket_error
 from m0_server.loop.tls import conn_recv, conn_send
 from m0_server.connection import ConnectionState
@@ -30,7 +31,8 @@ from m0_server.websocket import encode_ws_frame, WS_OP_PING
 
 from m0_server.loop.state import (
     FLUSH_AFTER_SEND, LoopState, SSE_FLUSH_COMMENT, TIMER_SSE_FLUSH,
-    TIMER_SSE_HEARTBEAT, UNUSED, _arm_reads, _arm_ws_linger, _await_write,
+    TIMER_SSE_HEARTBEAT, TIMER_STREAM_HEARTBEAT, UNUSED, _arm_reads,
+    _arm_ws_linger, _await_write,
     _chunked_stream_ends, _close_slot, _owe_flush, _rearm_reads, _slot_of,
     _stop_reads, _takes_an_out_of_band_frame, _watch_reads, _ws_linger,
 )
@@ -163,7 +165,11 @@ def _heartbeat[T: HTTPService, B: EventLoopBackend](
 ):
     """A stream's heartbeat: an SSE comment or a WebSocket ping, re-armed
     first; a send that fails closes the stream."""
-    var fd_val = Int(timer_ident - TIMER_SSE_HEARTBEAT)
+    var fd_val: Int
+    if timer_ident >= TIMER_SSE_HEARTBEAT:
+        fd_val = Int(timer_ident - TIMER_SSE_HEARTBEAT)
+    else:
+        fd_val = h2_stream_fd(Int(timer_ident - TIMER_STREAM_HEARTBEAT))
     var hb_slot = _slot_of(st, fd_val)
     if hb_slot == UNUSED or not (st.slot_sse[hb_slot] or st.slot_ws[hb_slot]):
         # The stream this timer belonged to is gone (or the fd
@@ -503,6 +509,11 @@ def _drain_slot[T: HTTPService, B: EventLoopBackend](
             out.shrink(st.offload.sized_left[s])
         st.offload.sized_left[s] -= len(out)
         whole = ended and st.offload.sized_left[s] == 0
+    elif is_h2_stream(st.slot_fds[s]):
+        # An HTTP/2 stream has an end of its own, whatever its length.
+        whole = ended
+    if whole and is_h2_stream(st.slot_fds[s]) and len(out) > 0:
+        st.tls.h2.streams[s].left = len(out)
 
     if len(out) > 0:
         # What the write-ready completion owes the producer if

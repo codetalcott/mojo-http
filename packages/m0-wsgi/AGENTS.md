@@ -853,7 +853,10 @@ M20). Three rules the pinned interop imposes and that the code depends on:
       which the shim reads as a NOTICE: it resolves the slot's disconnect
       future and nothing else. Never route it through
       `sse_slot_disconnected`, which marks the task gone and would drop
-      the answer a half-closed client is waiting for.
+      the answer a half-closed client is waiting for. Over HTTP/2 a client
+      that resets its stream or closes sends the same notice, from
+      `_tell_departed` at the pass's end: sent where the stream closes, it
+      would pass the job's own submit batch.
     - **A stream hears the same notice** (SPEC A45), from
       `_on_stream_read`, which finishes the stream for a half-closed
       client. Starlette's `StreamingResponse` listens beside its body and

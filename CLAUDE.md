@@ -237,7 +237,9 @@ history for both.
   and the reclaim queues a full loop takes a slot back from (SPEC C23),
   to `_start_head`, `_end_request` and `_close_slot`; a buffer lent to the
   slot or given back (SPEC C29: a waiting connection holds none), to
-  `_lend_recv`, `_settle_recv`, `_lend_response` and `_drop_response`. Change a reset there, never
+  `_lend_recv`, `_settle_recv`, `_lend_response` and `_drop_response`; a
+  stream's count against the loop's share (SPEC C20), its HTTP/2
+  connection's with it, to `_hold_stream` and `_let_stream_go`. Change a reset there, never
   beside a call site: each bug of the class (review B1, B2, the arm-once
   bug) was a site that forgot a reset or made one twice.
   `test_slot_lifecycle.mojo` drives the transitions.
@@ -560,7 +562,8 @@ declares just the hooks it uses.
 - `peer_finished` says a peer shut down its sending side while its
   request is out on an executor lane, or its answer is streaming from one
   (SPEC L42, A45): the connection stays and the answer is still owed; the
-  default does nothing.
+  default does nothing. Over HTTP/2 it is also how a client that reset its
+  stream or closed is told of, as the pass ends (`_tell_departed`).
 
 Adding a method **with** a default is non-breaking; one **without** breaks
 every implementer (every app under `apps/`, `ViewService`, `WSGIHandler`, the
@@ -1049,6 +1052,7 @@ request may wait for a handler thread before the LOOP answers it 503, off
 unset; the pool then holds a job per connection, since a request run on
 the loop would stop the clock that times the rest; SPEC E49,
 docs/notes/shedding-load.md),
+`M0_HTTP2` (`1`: m0serve's `--http2`; SPEC A18),
 `M0_INVERTED` (`1`
 runs the loop inside the executor's asyncio loop, where the topology
 allows), `M0_TLS_CERT` and `M0_TLS_KEY` (`--tls-cert` and `--tls-key`, in

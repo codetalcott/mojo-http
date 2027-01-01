@@ -227,9 +227,8 @@ and the tables are in
 ## What this page does not measure
 
 - Every row is plain HTTP. The server's TLS is measured in
-  [its note](notes/tls-in-the-loop.md), against flare and nginx. It has no
-  HTTP/2, so a comparison against servers that have it would be measuring
-  the proxy.
+  [its note](notes/tls-in-the-loop.md), against flare and nginx, and its
+  HTTP/2 in [another](notes/http2-in-the-loop.md), against flare and Granian.
 - Every row above serves a bare handler, because a Django view's own work
   dominates and would hide the server difference entirely. That cuts both
   ways: it makes these gaps visible, and it makes them a smaller fraction

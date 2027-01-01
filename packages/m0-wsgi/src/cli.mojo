@@ -233,6 +233,9 @@ struct ServeOptions(Copyable, Movable):
     `ServerConfig`'s default (1024) alone. Streams take all but the
     loop's reserve (`ServerConfig.stream_limit`), and the handler's
     per-slot tables are sized from it (`loop_connections`)."""
+    var http2: Bool
+    """`--http2` / `M0_HTTP2`: serve HTTP/2 beside HTTP/1.1 (SPEC A18), to a
+    TLS client that offers it and to a cleartext one that opens with it."""
     var backlog: Int
     """`--backlog` / `M0_BACKLOG`: how many connections the kernel may queue
     before a loop accepts them (SPEC C28); -1 asks for the platform's
@@ -403,6 +406,7 @@ struct ServeOptions(Copyable, Movable):
         self.reload_dirs = List[String]()
         self.health_path = String("")
         self.pg_listen = String("")
+        self.http2 = False
         self.tls_cert = String("")
         self.tls_key = String("")
         self.tls = TlsContext()
@@ -434,6 +438,9 @@ struct ServeOptions(Copyable, Movable):
         # stamps no thread on its responses.
         var thread_header = getenv("M0_THREAD_HEADER", "")
         opts.thread_header = thread_header == "1" or thread_header == "true"
+        # m0serve's alone for now: the Mojo host serves HTTP/1.1.
+        var http2 = getenv("M0_HTTP2", "")
+        opts.http2 = http2 == "1" or http2 == "true"
         # Read here rather than through `AppConfig`: this is an m0serve
         # option, not a server one, so it has no ServerConfig field to
         # reach — the same position `M0_GRANT_KEY` is in.
@@ -565,6 +572,7 @@ struct ServeOptions(Copyable, Movable):
         _check_bool_env(opts.env_ignored, "M0_QOS")
         _check_bool_env(opts.env_ignored, "M0_SPAWN_WORKERS")
         _check_bool_env(opts.env_ignored, "M0_THREAD_HEADER")
+        _check_bool_env(opts.env_ignored, "M0_HTTP2")
         return opts^
 
     def executor_inflight_for(self, executor: Bool, max_connections: Int) -> Int:
@@ -670,6 +678,7 @@ struct ServeOptions(Copyable, Movable):
             sc.body_read_timeout = self.body_timeout
         sc.enable_metrics = self.metrics
         sc.tls = self.tls
+        sc.http2 = self.http2
         sc.body_size_notice = String(
             "m0serve: a request body over --max-body (",
             format_size(sc.max_request_body_size),
@@ -1758,6 +1767,7 @@ def _is_bool(name: String) -> Bool:
         name == "--access-log"
         or name == "--qos"
         or name == "--spawn-workers"
+        or name == "--http2"
         or name == "--metrics"
         or name == "--realtime"
         or name == "--reload"
@@ -1969,6 +1979,8 @@ def parse_args(args: List[String], seed: ServeOptions) raises -> ServeOptions:
                 opts.qos = True
             elif name == "--spawn-workers":
                 opts.spawn_workers = True
+            elif name == "--http2":
+                opts.http2 = True
             elif name == "--realtime":
                 opts.realtime = True
             elif name == "--reload":
@@ -2104,6 +2116,11 @@ def usage() -> String:
         "                              LISTEN, so a trigger, a cron job or psql\n"
         "                              can reach a held stream (needs --realtime;\n"
         "                              M0_PG_LISTEN)\n"
+        "  --http2                     serve HTTP/2 beside HTTP/1.1 (M0_HTTP2):\n"
+        "                              over TLS to a client that offers it, as\n"
+        "                              browsers do, and in cleartext to one that\n"
+        "                              opens with it, as a proxy can. Each request\n"
+        "                              in flight counts against --max-connections\n"
         "  --tls-cert PATH             serve TLS 1.2 and 1.3 with this PEM\n"
         "                              certificate chain, the server's first\n"
         "                              (M0_TLS_CERT; needs --tls-key and\n"

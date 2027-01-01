@@ -25,7 +25,7 @@ from m0_server.c.epoll_backend import _timer_slot
 from m0_server.c.kqueue import EVFILT_TIMER
 from m0_server.c.platform import PlatformBackend
 from m0_server.loop.state import (
-    TIMER_APP_TICK, TIMER_BODY, TIMER_IDLE, TIMER_SSE_FLUSH, TIMER_SSE_HEARTBEAT,
+    TIMER_APP_TICK, TIMER_BODY, TIMER_STREAM_HEARTBEAT, TIMER_SSE_FLUSH, TIMER_SSE_HEARTBEAT,
 )
 
 
@@ -36,7 +36,7 @@ def test_every_timer_has_a_slot_of_its_own_at_any_descriptor() raises:
     covers: C11
     """
     var kinds: List[UInt] = [
-        TIMER_SSE_FLUSH, TIMER_BODY, TIMER_IDLE, TIMER_SSE_HEARTBEAT, TIMER_APP_TICK,
+        TIMER_SSE_FLUSH, TIMER_BODY, TIMER_STREAM_HEARTBEAT, TIMER_SSE_HEARTBEAT, TIMER_APP_TICK,
     ]
     var fds: List[Int] = [0, 1, 5, 65535, 65536, 65537, 65541, 131072, 131077, 200000]
     var seen = List[Int]()

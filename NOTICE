@@ -2245,6 +2245,16 @@ lightbug_http, as the package m0_server
         counted (`chunk_queued`), added by the one door its producers send
         through and taken off as the loop reads
         (docs/notes/a-client-that-stops-reading.md).
+      - h2/ (new), loop/h2.mojo (new), and loop/'s request, response,
+        state, streams, timers, offload, shutdown and tls, with
+        event_loop.mojo, connection.mojo, header.mojo, server_config.mojo,
+        tls_context.mojo, c/openssl.mojo and
+        cookie/response_cookie_jar.mojo (2026-12-31): HTTP/2 in the event
+        loop, off unless `ServerConfig.http2` (SPEC A18,
+        docs/notes/http2-in-the-loop.md). A stream takes a slot and has no
+        descriptor; ALPN chooses it under TLS. h2/ is this project's own
+        work and derives from no other implementation; h2/tables.mojo is
+        generated from the tables in RFC 7541's appendices.
 
     For the modification history carried into this repository:
         git log --no-merges -- packages/m0-http/lightbug_http \

@@ -106,6 +106,12 @@ def _close_between_requests[T: HTTPService, B: EventLoopBackend](
         )
         if unstarted or kind == ConnectionState.LINGERING:
             _close_slot(handler, backend, st, s, st.slot_fds[s])
+        elif kind == ConnectionState.HTTP2:
+            # Told once that no stream after the last begins here. It closes
+            # with its last stream, in the pass that sends that one's end.
+            var i = st.tls.h2.conn_at[s]
+            if not st.tls.h2.conns[i].leaving:
+                st.tls.h2.goaway(i, 0)
 
 
 def _unfinished_at_deadline(st: LoopState) -> String:
