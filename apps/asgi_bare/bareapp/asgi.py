@@ -36,6 +36,12 @@ Routes:
     /raise-sigterm  raises SIGTERM on the serving thread in its first step,
                     then answers: the server must still drain and exit
                     (SPEC L8)
+    /pieces?n=N&delay=S
+                    N labelled lines of plain text, S seconds apart, and
+                    never a receive(); with ``&listen`` it waits for
+                    ``http.disconnect`` beside them and stops when told, as
+                    Starlette's StreamingResponse does. /pieces-open counts
+                    those still being produced and those told (SPEC A45)
     /stream-forever an infinite SSE-shaped stream: pins the buffered
                     bridge's watchdog error, and later a streaming
                     server's actual streaming
@@ -73,6 +79,7 @@ _WS_CLOSES = []
 _QUIET = {"open": 0, "closed": 0}
 _SILENT = {"open": 0, "closed": 0}
 _HEARD = {"waiting": 0, "heard": 0}
+_PIECES = {"open": 0, "told": 0}
 _OVERRUN = {"raised": ""}
 SIZED_PIECE = 100_000
 _WS_TEXTS = []
@@ -445,6 +452,36 @@ async def application(scope, receive, send):
         await _text(send, 200, json.dumps(_HEARD).encode())
     elif path == "/quiet-streams":
         await _text(send, 200, json.dumps(_QUIET).encode())
+    elif path == "/pieces":
+        query = dict(pair.partition("=")[::2] for pair in
+                     scope["query_string"].decode("latin-1").split("&"))
+        n, delay = int(query["n"]), float(query["delay"])
+        await _send_start(send, 200, [(b"content-type", b"text/plain")])
+
+        async def produce():
+            for i in range(n):
+                await send({"type": "http.response.body",
+                            "body": b"piece %d\n" % i, "more_body": i + 1 < n})
+                if i + 1 < n:
+                    await asyncio.sleep(delay)
+
+        _PIECES["open"] += 1
+        try:
+            if "listen" not in query:
+                await produce()
+                return
+            pieces = asyncio.ensure_future(produce())
+            await receive()  # the request's own body
+            heard = asyncio.ensure_future(receive())
+            await asyncio.wait({pieces, heard}, return_when=asyncio.FIRST_COMPLETED)
+            if not pieces.done():
+                _PIECES["told"] += 1
+            pieces.cancel()
+            heard.cancel()
+        finally:
+            _PIECES["open"] -= 1
+    elif path == "/pieces-open":
+        await _text(send, 200, json.dumps(_PIECES).encode())
     elif path == "/stream-forever":
         await _send_start(send, 200, [(b"content-type", b"text/event-stream")])
         n = 0

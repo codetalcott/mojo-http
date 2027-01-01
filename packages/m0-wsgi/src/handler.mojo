@@ -724,7 +724,8 @@ struct WSGIHandler(ThreadHandler):
         `receive()` hears `http.disconnect` (SPEC L42). The disconnect
         tag with the reserved code `PEER_FINISHED`, which the shim reads
         as a notice: nothing is cancelled and the task is not marked
-        gone, so an answer it still produces is sent."""
+        gone, so an answer it still produces, or the rest of one it is
+        streaming (SPEC A45), is sent."""
         if self.asgi_notify_fd < 0:
             return
         if self.direct_state_addr != 0:

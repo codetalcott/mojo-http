@@ -496,6 +496,17 @@ class Harness:
             await send({"type": "http.response.body", "body": b"late",
                         "more_body": False})
             return
+        if behaviour == "gatedstream":
+            # A stream that never listens: one piece, and the rest of it
+            # when the test opens the gate.
+            await send({"type": "http.response.start", "status": 200,
+                        "headers": []})
+            await send({"type": "http.response.body", "body": b"first",
+                        "more_body": True})
+            await self.gate.wait()
+            await send({"type": "http.response.body", "body": b"last",
+                        "more_body": False})
+            return
         if behaviour == "bodyfirst":
             # A body before its start, the error caught, then a proper
             # answer: only the proper answer may reach the client.
@@ -2767,6 +2778,43 @@ def test_a_peer_that_finished_sending_is_heard_and_still_answered(h):
         % (h.kinds(1),))
 
 
+def test_a_stream_whose_peer_finished_sending_is_told_and_goes_on(h):
+    """A45: the client of a stream has sent its FIN, which a client that is
+    still reading does too. An application that is not listening streams to
+    the end, its task neither cancelled nor marked gone. One listening
+    beside its stream hears http.disconnect, as under uvicorn; when it
+    stops for that, what it sent is a body cut short, so the stream is
+    aborted: ended, a client still reading would take it for the whole."""
+    h.job(0, "gatedstream")
+    h.settle()
+    assert h.kinds(0) == ["stream_start", "stream_chunk"], h.kinds(0)
+    owner = h.ns["_exec_slot_task"].get(0)
+    h.disconnect(0, h.ns["_PEER_FINISHED"])
+    h.settle()
+    assert not owner.done(), (
+        "a client that finished sending had its stream cancelled")
+    assert not getattr(owner, "_m0_disconnected", False), (
+        "the notice marked a stream gone that is still owed its client")
+    h.gate.set()
+    h.settle()
+    assert h.kinds(0) == [
+        "stream_start", "stream_chunk", "stream_chunk", "stream_end"], (
+        "a stream whose client had finished sending was not finished: %r"
+        % (h.kinds(0),))
+
+    h.job(1, "listen")
+    h.settle()
+    owner = h.ns["_exec_slot_task"].get(1)
+    h.disconnect(1, h.ns["_PEER_FINISHED"])
+    h.settle()
+    assert [kind for task, kind in h.heard if task is owner] == [
+        "http.disconnect"], (
+        "the listener beside a stream did not hear its client finish")
+    assert h.kinds(1)[-1] == "stream_abort", (
+        "a stream stopped because its client had left was ended as whole: %r"
+        % (h.kinds(1),))
+
+
 def test_an_application_told_its_client_left_owes_no_response(h):
     """L46: Django's ASGIHandler ends without a response when receive() says
     http.disconnect. That was logged as an application error, answered 500
@@ -2965,6 +3013,7 @@ TESTS = [
     test_the_serving_run_keeps_a_thread_pools_threads,
     test_the_publisher_keeps_what_the_fasthtml_page_says,
     test_a_peer_that_finished_sending_is_heard_and_still_answered,
+    test_a_stream_whose_peer_finished_sending_is_told_and_goes_on,
     test_an_application_told_its_client_left_owes_no_response,
     test_an_application_that_answers_nobody_untold_is_an_error,
     test_a_head_leaves_when_it_is_sent_not_at_the_first_body,
@@ -3037,6 +3086,19 @@ SABOTAGES = [
         "    if code == _PEER_FINISHED:\n",
         "    if False:\n",
         ("test_a_peer_that_finished_sending_is_heard_and_still_answered",),
+    ),
+    (
+        "a stream is not told that its client has finished sending",
+        "            or owner.done()\n            or getattr(owner, '_m0_ws', False)\n",
+        "            or owner.done()\n            or getattr(owner, '_m0_streaming', False)\n"
+        "            or getattr(owner, '_m0_ws', False)\n",
+        ("test_a_stream_whose_peer_finished_sending_is_told_and_goes_on",),
+    ),
+    (
+        "a stream stopped by its client's leaving ends as though whole",
+        "                short = self.aborted or self.told\n",
+        "                short = self.aborted\n",
+        ("test_a_stream_whose_peer_finished_sending_is_told_and_goes_on",),
     ),
     (
         "a response's head waits for its first body",

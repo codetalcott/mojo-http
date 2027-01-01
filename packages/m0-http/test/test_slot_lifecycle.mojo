@@ -103,9 +103,16 @@ struct FakeBackend(EventLoopBackend):
     and never read by the loop, one that has expired is readable -- level
     triggered -- so every `wait` reports it until it is deleted or re-armed.
     `expire` is the clock running out, and `refuse_write` a write
-    registration the kernel refuses."""
+    registration the kernel refuses.
+
+    `watching` is a read registration that is edge triggered
+    (`watch_read`), kept as kqueue keeps one: a re-add over it leaves the
+    trigger as it was, and only a delete, or the write one-shot that takes
+    its place, ends it."""
 
     var read: Bool
+    var watching: Bool
+    var watches: Int
     var write: Bool
     var refuse_write: Bool
     var read_adds: Int
@@ -115,6 +122,8 @@ struct FakeBackend(EventLoopBackend):
 
     def __init__(out self):
         self.read = False
+        self.watching = False
+        self.watches = 0
         self.write = False
         self.refuse_write = False
         self.read_adds = 0
@@ -151,6 +160,12 @@ struct FakeBackend(EventLoopBackend):
         self.write = False
         self.read_adds += 1
 
+    def watch_read(mut self, fd: Int) raises:
+        self.read = True
+        self.watching = True
+        self.watches += 1
+        self.write = False
+
     def try_add_read(mut self, fd: Int):
         try:
             self.add_read(fd)
@@ -162,6 +177,7 @@ struct FakeBackend(EventLoopBackend):
             raise Error("add_write_oneshot: refused")
         self.write = True
         self.read = False
+        self.watching = False
 
     def try_add_write_oneshot(mut self, fd: Int):
         try:
@@ -171,6 +187,7 @@ struct FakeBackend(EventLoopBackend):
 
     def try_delete_read(mut self, fd: Int):
         self.read = False
+        self.watching = False
         self.write = False
 
     def try_delete_write(mut self, fd: Int):
@@ -2824,6 +2841,232 @@ def test_a_chunked_stream_as_the_cap_request_says_close_and_closes_when_it_ends(
     assert_true("connection: keep-alive" in under[0], under[0])
     assert_true(under[0].endswith("9\r\none-chunk\r\n0\r\n\r\n"), under[0])
     assert_false(under[1], "a stream one request under the cap closed the connection")
+
+
+struct Pieces(HTTPService):
+    """A channel stream's producer whose pieces the test queues one at a
+    time, and which records the slots it was told had finished sending and
+    the slots its streams left from."""
+
+    var queued: String
+    var over: Bool
+    var told: List[Int]
+    var left: List[Int]
+
+    def __init__(out self):
+        self.queued = String("")
+        self.over = False
+        self.told = List[Int]()
+        self.left = List[Int]()
+
+    def func(mut self, req: HTTPRequest) raises -> HTTPResponse:
+        return OK("the next answer", "text/plain")
+
+    def sse_is_streaming(self, slot: Int) -> Bool:
+        return not self.over
+
+    def sse_drain_slot(mut self, slot: Int) -> List[UInt8]:
+        var piece = List[UInt8](self.queued.as_bytes())
+        self.queued = String("")
+        return piece^
+
+    def sse_slot_disconnected(mut self, slot: Int):
+        self.left.append(slot)
+
+    def peer_finished(mut self, slot: Int, lane: Int):
+        self.told.append(slot)
+
+
+def _channel_loop(mut pool: OffloadPool, executor: Bool) raises -> LoopState:
+    """A loop over `pool`, whose streams an asyncio executor writes
+    (`executor`) or a handler thread does."""
+    pool.enable_stream_channel()
+    if executor:
+        pool.enable_base_stream_ack()
+    return LoopState(Fd(-1), _config(), String(""), True, offload_addr=pool.addr())
+
+
+def _begin_stream(
+    mut app: Pieces, mut backend: FakeBackend, mut st: LoopState,
+    fd: Int, ack_fd: Int, media: String,
+) raises -> Int:
+    """A kept-alive connection on `fd` whose answer, of type `media`, has
+    sent its head: written through the chunk channel, `ack_fd` being its
+    handler thread's (-1: none), or held when nothing says who writes it."""
+    var slot = st.provision_pool.borrow()
+    st.slot_fds[slot] = fd
+    st.fd_to_slot[fd] = slot
+    st.active_count += 1
+    st.offload.http11[slot] = True
+    st.offload.is_head[slot] = False
+    st.provision_pool.provisions[slot].state = ConnectionState.processing()
+    st.offload.pool()[].set_slot_ack_fd(slot, ack_fd)
+    var response = OK("", media)
+    response.sse_streaming = True
+    _finish_response(app, backend, st, slot, fd, response^)
+    assert_equal(
+        st.provision_pool.provisions[slot].state.kind, ConnectionState.STREAMING_SSE,
+    )
+    assert_true(backend.read, "the stream does not listen to its client")
+    return slot
+
+
+def test_a_stream_goes_on_past_its_clients_fin() raises:
+    """The client of a stream its application finishes sends its FIN and
+    reads on. The slot stays: what is sent next is delivered, and the
+    stream ends whole, its connection with it. Its registration becomes
+    the edge-triggered one, since the FIN is never read and a level-triggered
+    read would report it on every wait; and becomes that again after a write
+    the socket refused, whose one-shot took its place. An asyncio executor's
+    application is told once, whatever number of events say it; a handler
+    thread has nobody to tell.
+
+    covers: A45
+    """
+    for executor in [True, False]:
+        var pool = OffloadPool(8)
+        var acks = make_stream_ack_pair()
+        var st = _channel_loop(pool, executor)
+        var app = Pieces()
+        var backend = FakeBackend()
+        var pair = _stream_pair()
+        var fd = pair[0]
+        var slot = _begin_stream(
+            app, backend, st, fd, -1 if executor else acks[1], "text/plain",
+        )
+        assert_false(backend.watching)
+        app.queued = String("first")
+        _drain_outboxes(app, backend, st)
+
+        shutdown(Fd(c_int(pair[1])), ShutdownOption.SHUT_WR)
+        _on_read(app, backend, st, fd, True)
+        _on_read(app, backend, st, fd, True)
+        assert_equal(st.slot_fds[slot], fd, "the stream was closed at its client's FIN")
+        assert_equal(len(app.left), 0)
+        assert_true(backend.watching, "a FIN nobody reads is registered level triggered")
+        assert_equal(backend.watches, 1)
+        assert_equal(
+            len(app.told), 1 if executor else 0,
+            "the application was not told once that its client had finished",
+        )
+        assert_true(st.provision_pool.provisions[slot].peer_eof)
+
+        # A piece the socket refused, and its landing.
+        st.provision_pool.provisions[slot].state = ConnectionState.responding()
+        assert_true(_await_write(backend, st, slot, fd))
+        assert_false(backend.watching)
+        _stream_idle(backend, st, slot, fd)
+        assert_true(
+            backend.watching,
+            "a write wait put the stream back on a level-triggered read",
+        )
+        assert_equal(backend.watches, 2)
+
+        app.queued = String("last")
+        app.over = True
+        _drain_outboxes(app, backend, st)
+        # The stream over, the slot reads again, which reports the FIN.
+        assert_true(backend.read)
+        assert_false(backend.watching, "the slot reads on an edge-triggered registration")
+        _on_read(app, backend, st, fd, True)
+        var got = List[UInt8]()
+        assert_true(_read_available(pair[1], got), "the finished stream kept its connection")
+        var said = String(unsafe_from_utf8=Span(got))
+        assert_true(
+            said.endswith("5\r\nfirst\r\n4\r\nlast\r\n0\r\n\r\n"), said,
+        )
+        assert_equal(st.slot_fds[slot], UNUSED)
+        assert_false(st.slot_watched[slot] or st.slot_outlasts_eof[slot])
+        for end in [pair[1], acks[0], acks[1]]:
+            close(Fd(c_int(end)))
+        # The loop holds the pool by its address, which keeps nothing alive.
+        _ = pool
+
+
+def test_a_subscription_closes_at_its_clients_fin() raises:
+    """An event stream, whoever writes it and however its type is spelled,
+    and a hold, of any type, are subscriptions: nobody is owed their end,
+    and the client's FIN is how it is heard to leave. Each closes there,
+    and the handler is told its stream left.
+
+    covers: A45
+    """
+    var media: List[String] = [
+        "text/event-stream", "Text/Event-Stream; charset=utf-8", "text/plain",
+    ]
+    for i in range(len(media)):
+        var pool = OffloadPool(8)
+        var acks = make_stream_ack_pair()
+        var st = _channel_loop(pool, False)
+        var app = Pieces()
+        var backend = FakeBackend()
+        var pair = _stream_pair()
+        # The last is a hold: no handler thread writes it.
+        var slot = _begin_stream(
+            app, backend, st, pair[0], acks[1] if i < 2 else -1, media[i],
+        )
+        shutdown(Fd(c_int(pair[1])), ShutdownOption.SHUT_WR)
+        _on_read(app, backend, st, pair[0], True)
+        assert_equal(
+            st.slot_fds[slot], UNUSED, media[i] + " outlived its client's FIN",
+        )
+        assert_equal(len(app.left), 1)
+        assert_equal(backend.watches, 0)
+        for end in [pair[1], acks[0], acks[1]]:
+            close(Fd(c_int(end)))
+        _ = pool
+
+
+def test_a_request_sent_behind_a_stream_is_answered_after_it() raises:
+    """A client sends its next request while a stream is going out. It
+    waits, unread, in the socket: the stream is finished, the slot takes
+    its ordinary registration back, the edge-triggered one deleted first
+    because kqueue keeps a filter's trigger through a re-add, and the
+    request is read and handed on. The application is told nothing, since
+    its client has not finished sending.
+
+    covers: A46
+    """
+    var pool = OffloadPool(8)
+    var acks = make_stream_ack_pair()
+    var st = _channel_loop(pool, True)
+    var app = Pieces()
+    var backend = FakeBackend()
+    var pair = _stream_pair()
+    var fd = pair[0]
+    var slot = _begin_stream(app, backend, st, fd, -1, "text/plain")
+    _send_all(pair[1], "GET /next HTTP/1.1\r\nHost: x\r\n\r\n")
+    _on_read(app, backend, st, fd, False)
+    _on_read(app, backend, st, fd, False)
+    assert_equal(st.slot_fds[slot], fd, "a request sent behind a stream closed it")
+    assert_true(backend.watching, "bytes nobody reads are registered level triggered")
+    assert_equal(backend.watches, 1)
+    assert_equal(len(app.told), 0)
+    assert_false(st.provision_pool.provisions[slot].peer_eof)
+
+    app.queued = String("whole")
+    app.over = True
+    _drain_outboxes(app, backend, st)
+    var got = List[UInt8]()
+    assert_false(_read_available(pair[1], got), "the stream's end closed the connection")
+    var said = String(unsafe_from_utf8=Span(got))
+    assert_true(said.endswith("5\r\nwhole\r\n0\r\n\r\n"), said)
+    assert_true(backend.read, "nothing will say that a request is waiting")
+    assert_false(
+        backend.watching, "the next request is read on an edge-triggered registration",
+    )
+    _on_read(app, backend, st, fd, False)
+    assert_true(st.offload.offloaded[slot], "the request behind the stream was not read")
+    assert_equal(_run_parked(app, backend, st, [slot]), 1)
+    got = List[UInt8]()
+    assert_false(_read_available(pair[1], got))
+    assert_true(
+        String(unsafe_from_utf8=Span(got)).endswith("\r\n\r\nthe next answer"),
+        String(unsafe_from_utf8=Span(got)),
+    )
+    for end in [fd, pair[1], acks[0], acks[1]]:
+        close(Fd(c_int(end)))
+    _ = pool
 
 
 struct QueuedFrame(HTTPService):

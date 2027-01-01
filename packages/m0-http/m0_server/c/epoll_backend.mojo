@@ -215,6 +215,9 @@ struct EpollBackend(ConstructibleBackend):
                 raise add_err
             epoll_ctl_mod(self.epfd, fd, _R, UInt64(fd))
 
+    def watch_read(mut self, fd: Int) raises:
+        self.add_read(fd)
+
     def add_write_oneshot(mut self, fd: Int) raises:
         """One-shot write-ready event, in place of the fd's read interest.
 

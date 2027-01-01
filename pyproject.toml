@@ -7289,6 +7289,12 @@ PYEOF
 grep -q 'streamed response raised after its head' "$log" \
   || fail 'the raise inside the generator was not reported'
 
+# A client that half-closes reads the stream to its end, a request it sends
+# meanwhile is answered after it, and one that has really left gives its
+# thread back (A45, A46). The probe wants this server's four threads.
+python3 scripts/stream_half_close_probe.py --port $port --app wsgi \
+  || fail 'a stream was cut short for a client that had finished sending, or outlived one that had left (A45, A46)'
+
 # A stream whose head cannot be built is a 500, and its iterable is still
 # closed, once: PEP 3333 owes the application close() however the response
 # ended. Two sites: a header VALUE that is not a str fails the head in Mojo
@@ -7460,6 +7466,8 @@ PYEOF
 
 echo "smoke-wsgi-stream OK"
 python3 scripts/emit.py --covers A9 --task smoke-wsgi-stream
+python3 scripts/emit.py --covers A45 --task smoke-wsgi-stream
+python3 scripts/emit.py --covers A46 --task smoke-wsgi-stream
 python3 scripts/emit.py --covers D3 --task smoke-wsgi-stream
 python3 scripts/emit.py --covers K9 --task smoke-wsgi-stream
 python3 scripts/emit.py --covers K13 --task smoke-wsgi-stream
@@ -8607,6 +8615,10 @@ log=$SMOKE_DIR/asgi-gone.log
 spawn asgi-gone.log "$srv" $SPEC --metrics --access-log
 wait_ready $B/ $pid
 M0_PORT=$port python3 scripts/asgi_gone_probe.py || fail 'a departed client went unheard, a half-closed one unanswered, or silence towards one counted as an error'
+# The same client while its answer streams (A45), and one that sends its next
+# request then (A46).
+python3 scripts/stream_half_close_probe.py --port $port --app asgi \
+  || fail 'a stream was cut short for a client that had finished sending, or outlived one that had left (A45, A46)'
 n=$(grep -c 'completed without sending http.response.start' "$log" || true)
 [ "$n" = 1 ] || fail "an application that answered nothing was reported $n times, not once: a departed client's is no error, a waiting one's is"
 ! grep -q '"path":"/end-unanswered"' "$log" || fail 'the access log says a response was sent to a client that had left'
@@ -8614,6 +8626,8 @@ grep '"path":"/no-answer"' "$log" | grep -q '"status":500' || fail 'the access l
 kill -TERM $pid; wait_exit 'the departed-client phase'
 
 echo "smoke-asgi OK"
+python3 scripts/emit.py --covers A45 --task smoke-asgi
+python3 scripts/emit.py --covers A46 --task smoke-asgi
 python3 scripts/emit.py --covers L40 --task smoke-asgi
 python3 scripts/emit.py --covers L41 --task smoke-asgi
 python3 scripts/emit.py --covers L42 --task smoke-asgi

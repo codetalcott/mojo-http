@@ -409,6 +409,9 @@ struct FailingBackend(EventLoopBackend):
     def add_read(mut self, fd: Int) raises:
         self.inner.add_read(fd)
 
+    def watch_read(mut self, fd: Int) raises:
+        self.inner.watch_read(fd)
+
     def try_add_read(mut self, fd: Int):
         self.inner.try_add_read(fd)
 

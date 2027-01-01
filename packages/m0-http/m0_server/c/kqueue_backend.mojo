@@ -74,6 +74,12 @@ struct KqueueBackend(ConstructibleBackend):
     def add_read(mut self, fd: Int) raises:
         kevent_register_one(self.kq, ev_set(UInt(fd), EVFILT_READ, EV_ADD))
 
+    def watch_read(mut self, fd: Int) raises:
+        # Two calls: a changelist stops at its first failure, and a slot
+        # whose read filter a write one-shot took has none to delete.
+        self.try_delete_read(fd)
+        self.add_read_listen(fd)
+
     def add_write_oneshot(mut self, fd: Int) raises:
         """A one-shot write filter IN PLACE OF the fd's read filter.
 

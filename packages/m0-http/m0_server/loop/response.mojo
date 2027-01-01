@@ -12,7 +12,7 @@ from m0_server.c.fd import Fd
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.c.socket import close, set_tcp_keepalive
 from m0_server.connection import ConnectionState
-from m0_server.header import HeaderKey, KH_DATE
+from m0_server.header import HeaderKey, KH_CONTENT_TYPE, KH_DATE, ascii_lower_byte
 from m0_server.http import (
     HTTPResponse, ServiceUnavailable, encode, enforce_bodiless_framing,
     is_bodiless_status,
@@ -259,6 +259,28 @@ def _keep_stream_alive(st: LoopState, fd_val: Int):
         pass
 
 
+def _is_event_stream(response: HTTPResponse) -> Bool:
+    """Whether the response's media type is `text/event-stream`, in any case
+    and with any parameters."""
+    var at = response.headers.known_index(KH_CONTENT_TYPE)
+    if at < 0:
+        return False
+    comptime EVENT_STREAM: StaticString = "text/event-stream"
+    var want = EVENT_STREAM.as_bytes()
+    var value = response.headers.value_span(at)
+    if len(value) < len(want):
+        return False
+    for i in range(len(want)):
+        if ascii_lower_byte(value[i]) != want[i]:
+            return False
+    return (
+        len(value) == len(want)
+        or value[len(want)] == UInt8(ord(";"))
+        or value[len(want)] == UInt8(ord(" "))
+        or value[len(want)] == UInt8(ord("\t"))
+    )
+
+
 def _answers_the_last_request(mut st: LoopState, slot: Int, fd_val: Int) -> Bool:
     """Whether the request being answered is the last one its client will
     send: the client has half-closed (`peer_eof`), and nothing it sent is
@@ -474,6 +496,11 @@ def _finish_response[T: HTTPService, B: EventLoopBackend](
         st.offload.ack_owed_count -= 1
     if response.sse_streaming:
         var channel_stream = st.offload.slot_channel_stream(slot)
+        # Its application ends it, so a client that has finished sending is
+        # still owed the rest. An event stream is a subscription, whoever
+        # writes it: nobody is owed its end, and its client's FIN is how it
+        # is heard to leave (`_on_stream_read`).
+        st.slot_outlasts_eof[slot] = channel_stream and not _is_event_stream(response)
         # A channel stream whose head declares its length keeps it, and is
         # written under it unframed (SPEC L41): chunked instead, Starlette's
         # FileResponse lost the length of every file larger than one chunk.
