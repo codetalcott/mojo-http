@@ -224,6 +224,16 @@ struct LoopState(Movable):
     stream that ends takes it back from here (`_chunked_stream_ends`).
     `_keep_stream_close` writes it for every response, so no slot inherits
     a previous connection's."""
+    var slot_outlasts_eof: List[Bool]
+    """The stream is owed to its client to the end, whatever the client has
+    finished sending: its application writes it through the chunk channel,
+    and it is not an event stream (`_finish_response`, `_on_stream_read`;
+    SPEC A45). Cleared by the stream flag's two resets."""
+    var slot_watched: List[Bool]
+    """The slot's read registration is the edge-triggered one
+    (`_watch_reads`): something has arrived behind a stream that outlasts
+    it, and nothing reads it until the stream has ended, when `_arm_reads`
+    takes the registration back."""
     var slot_zstd: List[Optional[ZstdCompressor]]
     """The stream's zstd context, when its response asked for one
     (`HTTPResponse.zstd_stream`): made where `_finish_response` marks the
@@ -365,6 +375,8 @@ struct LoopState(Movable):
         # reset (not reallocated) when a slot is reused.
         var slot_ws_state = List[WSState](capacity=max_conns)
         var slot_close_after_stream = List[Bool](capacity=max_conns)
+        var slot_outlasts_eof = List[Bool](length=max_conns, fill=False)
+        var slot_watched = List[Bool](length=max_conns, fill=False)
         var slot_zstd = List[Optional[ZstdCompressor]](capacity=max_conns)
         var slot_flush_due = List[Int](length=max_conns, fill=0)
 
@@ -409,6 +421,8 @@ struct LoopState(Movable):
         self.slot_idle_deadline = slot_idle_deadline^
         self.slot_ws_state = slot_ws_state^
         self.slot_close_after_stream = slot_close_after_stream^
+        self.slot_outlasts_eof = slot_outlasts_eof^
+        self.slot_watched = slot_watched^
         self.slot_zstd = slot_zstd^
         self.slot_flush_due = slot_flush_due^
         self.sse_flush_ms = _sse_flush_from_env()
@@ -483,7 +497,9 @@ def _slot_of(st: LoopState, fd_val: Int) -> Int:
 #   reads     `_arm_reads` (a slot at rest that reads), `_rearm_reads` (a
 #             re-add on purpose, to regenerate an edge), `_stop_reads`,
 #             `_await_write` (a write one-shot, in place of the reads),
-#             `_spend_read_edge` (a read that filled its buffer)
+#             `_spend_read_edge` (a read that filled its buffer),
+#             `_watch_reads` (a stream that hears its client and reads
+#             nothing)
 #   deadline  `_begin_request` (0), `_end_request` (idle),
 #             `_arm_send_deadline` (send), `_arm_ws_linger` (linger, ONCE);
 #             a slot taken (`_admit_connection`) starts at 0 and a refused
@@ -526,6 +542,16 @@ def _arm_reads[B: EventLoopBackend](
         return True
     if st.slot_read_armed[slot]:
         return True
+    if st.slot_watched[slot]:
+        if st.slot_outlasts_eof[slot]:
+            # Still the stream `_watch_reads` was for, its registration
+            # replaced by a write one-shot.
+            return _watch_reads(backend, st, slot, fd_val)
+        # That stream has ended. The registration goes before the one that
+        # replaces it: kqueue's keeps its trigger through a re-add, and the
+        # next request would be announced once.
+        backend.try_delete_read(fd_val)
+        st.slot_watched[slot] = False
     try:
         backend.add_read(fd_val)
     except:
@@ -571,6 +597,30 @@ def _spend_read_edge(mut st: LoopState, slot: Int):
     drain reads nothing now.
     """
     st.slot_read_armed[slot] = False
+
+
+def _watch_reads[B: EventLoopBackend](
+    mut backend: B, mut st: LoopState, slot: Int, fd_val: Int,
+) -> Bool:
+    """Hear what happens to a slot that reads nothing for now: a stream
+    going on past its client's FIN, or past a request sent behind it
+    (`_on_stream_read`).
+
+    What has arrived stays in the socket, so a level-triggered read would
+    report it on every wait until the stream ended, and no read at all
+    would never report the reset of a client that has gone: on macOS a
+    stream with nothing to send would keep its slot for good. Edge
+    triggered, each is one event. `_arm_reads` puts the slot's ordinary
+    registration back once the stream has ended, which reports what waits.
+    False when the registration failed: nothing would say that the client
+    has left, and the caller closes the slot."""
+    try:
+        backend.watch_read(fd_val)
+    except:
+        return False
+    st.slot_watched[slot] = True
+    st.slot_read_armed[slot] = True
+    return True
 
 
 @always_inline
@@ -762,7 +812,7 @@ def _stream_idle[B: EventLoopBackend](
     instead of being bounded by one `recv`. `take_ws_resumes` is the only
     thing that may re-arm a suspended slot.
 
-    An SSE stream keeps read interest to see its client leave (recv→0),
+    A stream keeps read interest to hear its client (`_on_stream_read`),
     and no idle deadline: a stale one from the keep-alive request that
     preceded the stream open would sweep the stream closed mid-flight.
     """
@@ -881,6 +931,10 @@ def _chunked_stream_ends(mut st: LoopState, slot: Int):
         st.streams_held -= 1
     st.slot_sse[slot] = False
     st.slot_zstd[slot] = None
+    st.slot_outlasts_eof[slot] = False
+    if st.slot_watched[slot]:
+        # The next `_arm_reads` registers this slot's reads afresh.
+        st.slot_read_armed[slot] = False
     st.offload.chunked[slot] = False
     st.offload.sized_left[slot] = -1
     if st.slot_close_after_stream[slot]:
@@ -1132,6 +1186,8 @@ def _close_slot[T: HTTPService, B: EventLoopBackend](
     # never armed as backend timers (see slot_idle_deadline).
     backend.try_delete_timer(UInt(fd_val) + TIMER_SSE_HEARTBEAT)
     st.slot_sse[slot] = False
+    st.slot_outlasts_eof[slot] = False
+    st.slot_watched[slot] = False
     st.slot_zstd[slot] = None
     # A flush still owed goes with its stream; the loop's timer, which may
     # be set for it, finds nothing due and is deleted when it fires.

@@ -98,6 +98,24 @@ trait EventLoopBackend:
         except:
             pass
 
+    def watch_read(mut self, fd: Int) raises:
+        """Register fd for read events EDGE triggered on both backends: one
+        event for each thing that happens to the socket -- bytes, the peer's
+        FIN, a reset -- however long the loop leaves it unread. For a slot
+        that is not reading and must still hear its peer leave
+        (`_watch_reads`); `add_read` there would report one FIN on every
+        wait, on kqueue, for as long as the slot went on writing.
+
+        kqueue: EV_DELETE, then EV_ADD | EV_CLEAR: a re-add alone keeps the
+                trigger the filter was made with (measured on macOS 27.2)
+        epoll:  `add_read`, edge triggered already
+
+        No default: a backend that wraps another (m0-wsgi's
+        `DetachingBackend`) and did not forward this would register the
+        level-triggered read, and hold the loop at a full core.
+        """
+        ...
+
     def add_write_oneshot(mut self, fd: Int) raises:
         """Register fd for a one-shot write-ready event IN PLACE OF its read
         interest, on both backends: a slot waiting to write reads nothing

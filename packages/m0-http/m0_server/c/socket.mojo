@@ -44,6 +44,7 @@ struct SocketOption(Copyable, TrivialRegisterPassable):
     comptime SO_REUSEPORT = Self(c_int(0x0200 if _IS_MACOS else 15))
     comptime SO_SNDBUF = Self(c_int(0x1001 if _IS_MACOS else 7))
     comptime SO_RCVBUF = Self(c_int(0x1002 if _IS_MACOS else 8))
+    comptime SO_ERROR = Self(c_int(0x1007 if _IS_MACOS else 4))
 
 
 # The IPv6 level and the one option set there (macOS SDK <netinet6/in6.h>,
@@ -220,6 +221,34 @@ def setsockopt(
     )
     if result == -1:
         raise SysError("setsockopt", get_errno())
+
+
+def take_socket_error(fd: Fd) -> Int:
+    """The error pending on a socket, which asking clears; 0 for none.
+
+    A connection its peer has reset holds one. A read does not always say
+    so: bytes that arrived before the reset are returned first on macOS,
+    and on Linux a reset behind the peer's FIN reads as the FIN alone. An
+    error asking itself meets is returned as the socket's: whatever it is,
+    the descriptor is no connection any more.
+    """
+    var value = c_int(0)
+    var size = socklen_t(size_of[c_int]())
+    var result = external_call[
+        "getsockopt",
+        c_int,
+        c_int,
+        c_int,
+        c_int,
+        type_of(Pointer(to=value)),
+        type_of(Pointer(to=size)),
+    ](
+        c_int(fd.value), c_int(SOL_SOCKET), SocketOption.SO_ERROR.value,
+        Pointer(to=value), Pointer(to=size),
+    )
+    if result == -1:
+        return Int(get_errno().value)
+    return Int(value)
 
 
 def set_tcp_keepalive(

@@ -854,6 +854,13 @@ M20). Three rules the pinned interop imposes and that the code depends on:
       future and nothing else. Never route it through
       `sse_slot_disconnected`, which marks the task gone and would drop
       the answer a half-closed client is waiting for.
+    - **A stream hears the same notice** (SPEC A45), from
+      `_on_stream_read`, which finishes the stream for a half-closed
+      client. Starlette's `StreamingResponse` listens beside its body and
+      stops when told, so its half-closed client is still cut short, as
+      under uvicorn; `run` then sends `stream_abort`, never `stream_end`,
+      or that client would take the part for the whole. Keep `told` in
+      that decision. A WSGI generator has nobody to tell.
     - **An application told its client left may answer nothing** (SPEC
       L46). `_Cycle.told` records that `receive()` said
       `http.disconnect`; `run` then returns None for a response never
