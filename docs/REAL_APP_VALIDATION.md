@@ -114,8 +114,8 @@ has left, and this row's abandoners leave. Five clients that leave before
 the head, against a small ASGI application that ends the same way, give
 five such lines under m0serve 1.21.0, five under 1.19.0 and none under
 uvicorn 0.58.0, and all three answer the next request. Nothing reaches a
-client. The line reports an application error that did not happen, and is
-not yet fixed.
+client. The line reported an application error that did not happen; it is
+fixed since (SPEC L46).
 
 ## What the 2026-09-01 pass found
 

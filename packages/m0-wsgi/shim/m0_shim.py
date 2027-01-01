@@ -1601,6 +1601,7 @@ class _Cycle:
         'completed',
         'head',
         'left',
+        'told',
     )
 
     def __init__(self, slot, body):
@@ -1619,6 +1620,9 @@ class _Cycle:
         # What a stream whose head declared a Content-Length may still
         # send; -1 for any other response (SPEC L41).
         self.left = -1
+        # receive() has said http.disconnect: an application that then ends
+        # without a response owed none (`run`, SPEC L46).
+        self.told = False
 
     async def receive(self):
         if not self.delivered:
@@ -1631,6 +1635,7 @@ class _Cycle:
             # the shutdown drain to its bound); and a gone request never
             # waits on the slot's future, which belongs to the slot's next
             # request once the loop has recycled it.
+            self.told = True
             return {'type': 'http.disconnect'}
         # Unlike the buffered bridge, the executor CAN observe a
         # disconnect: the loop's close sends a tag that resolves this
@@ -1644,6 +1649,7 @@ class _Cycle:
             fut = _loop.create_future()
             _exec_disconnects[slot] = fut
         await asyncio.shield(fut)
+        self.told = True
         return {'type': 'http.disconnect'}
 
     async def _emit(self, data):
@@ -1935,6 +1941,15 @@ class _Cycle:
         if self.streaming or self.completed:
             return None
         if self.status is None:
+            if self.told:
+                # Told its client had left, the application ended without a
+                # response: Django's ASGIHandler does. That is no error, and
+                # uvicorn logs none (SPEC L46). Asked of what receive() SAID,
+                # never of `_task_gone`: a client that closes is first a peer
+                # that has finished sending (L42), which marks no task gone;
+                # and an application that was never told and answers nothing
+                # is broken whoever is still listening.
+                return None
             raise RuntimeError(
                 'ASGI application completed without sending ' 'http.response.start'
             )
@@ -2029,7 +2044,13 @@ def _on_task_done(slot, t):
     if exc is not None:
         _exec_put(('err', slot, _describe(exc)))
         return
-    status, headers, body_bytes = t.result()
+    answer = t.result()
+    if answer is None:
+        # Nobody was left to answer (`_Cycle.run`). The job still completes,
+        # once, or its slot would never come back.
+        _exec_put(('unanswered', slot))
+        return
+    status, headers, body_bytes = answer
     _exec_put(('done', slot, status, headers, body_bytes))
 
 
