@@ -148,6 +148,15 @@ Each of these was found by a probe and is held by `Smoke test HTTP/2`.
   end arrived in the same event as its last bytes, epoll never said so
   again: the read stopped at a short count, before the end. kqueue repeats
   itself, so it passed on macOS.
+- **So is the client of a stream, as over HTTP/1.1** (SPEC A45). This cut
+  every stream at its client's FIN, which is what HTTP/1.1 did until
+  2027-01-01. Now only a subscription ends there. The connection was not
+  listened to after the FIN either: it is watched, edge triggered, because a
+  client that has gone behind a silent stream is heard by its reset and by
+  nothing else. And what a stream can still send is what its client's
+  windows held at the FIN, since a WINDOW_UPDATE can no longer come. One that
+  ran out waited for good, with its handler thread: a stream has no send
+  deadline. It is reset there.
 - **Closing with bytes unread resets the connection**, and a reset can
   overtake the GOAWAY in front of it. A connection closed for an error
   lingers, as one refused over HTTP/1.1 does.

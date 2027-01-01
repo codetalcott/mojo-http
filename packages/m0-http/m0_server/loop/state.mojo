@@ -230,7 +230,9 @@ struct LoopState(Movable):
     """The stream is owed to its client to the end, whatever the client has
     finished sending: its application writes it through the chunk channel,
     and it is not an event stream (`_finish_response`, `_on_stream_read`;
-    SPEC A45). Cleared by the stream flag's two resets."""
+    SPEC A45). Cleared by the stream flag's two resets. An HTTP/2 connection
+    that has finished sending is marked too, whatever its streams are
+    (`_hear_no_more`): it ends with the last of them."""
     var slot_watched: List[Bool]
     """The slot's read registration is the edge-triggered one
     (`_watch_reads`): something has arrived behind a stream that outlasts

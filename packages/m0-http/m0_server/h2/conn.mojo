@@ -550,6 +550,9 @@ struct H2Loop(Movable):
 
     def wait(mut self, slot: Int):
         """The stream has more to send than there was room for."""
+        var i = self.conn_at[self.streams[slot].conn]
+        if self.conns[i].deaf:
+            self.mark(i)  # which ends it, if it is stuck
         ref s = self.streams[slot]
         if s.window <= 0:
             s.stalled = True
@@ -557,7 +560,13 @@ struct H2Loop(Movable):
         if s.queued:
             return
         s.queued = True
-        self.conns[self.conn_at[s.conn]].waiting.append(slot)
+        self.conns[i].waiting.append(slot)
+
+    def is_stuck(self, slot: Int, i: Int) -> Bool:
+        """The stream waits for a window to open: for good, where its
+        connection hears nothing more."""
+        ref s = self.streams[slot]
+        return s.stalled or s.queued and self.conns[i].window <= 0
 
     def widen(mut self, slot: Int, i: Int, more: Int) -> Bool:
         """The stream's window grew, or shrank. False when it passed 2**31 - 1."""

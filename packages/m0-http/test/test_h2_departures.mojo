@@ -15,12 +15,13 @@ from m0_server import HTTPRequest, HTTPResponse, HTTPService, OK
 from m0_server.c.fcntl import dup_cloexec
 from m0_server.c.fd import Fd
 from m0_server.c.platform import PlatformBackend
-from m0_server.c.socket import close, send
+from m0_server.c.socket import ShutdownOption, close, send, shutdown
 from m0_server.connection import ConnectionState
 from m0_server.h2.frame import PREFACE
+from m0_server.loop.h2 import _flush_h2
 from m0_server.loop.offload import _flush_submits, _service_completions, _tell_departed
 from m0_server.loop.request import _on_read
-from m0_server.loop.state import LoopState, UNUSED, _close_slot
+from m0_server.loop.state import LoopState, UNUSED, _await_write, _close_slot
 from m0_server.offload import OffloadPool
 from m0_server.server_config import ServerConfig
 from test.support import _stream_pair
@@ -212,6 +213,73 @@ def test_only_a_request_still_out_is_told_of_its_client() raises:
     assert_equal(app.told[1], here)
     assert_false(st.offload.offloaded[conn])
     _close_slot(app, backend, st, conn, st.slot_fds[conn])
+    close(Fd(c_int(client)))
+    _ = pool.capacity
+
+
+def test_a_stream_goes_on_for_a_client_that_has_finished_sending() raises:
+    """The client of three requests sends its FIN: one streams text, one
+    streams events, and one is still out. The text goes on, since its
+    application ends it; the events are a subscription, and close. The
+    application behind the text is told at once and the one still out as the
+    pass ends, each once. The FIN stays in the socket, and is reported once,
+    not on every wait. A write the socket refuses takes the registration, and
+    the send that lands gives it back: it is how a client that has gone is
+    heard.
+
+    covers: A44
+    """
+    var pool = OffloadPool(SLOTS)
+    pool.enable_stream_channel()
+    pool.enable_base_stream_ack()
+    var st = _loop(pool)
+    var backend = PlatformBackend()
+    var app = Hears()
+    var made = _connect(st)
+    var conn = made[0]
+    var client = made[1]
+    var fd = st.slot_fds[conn]
+    var octets = _opening()
+    for id in [1, 3, 5]:
+        _get(octets, id)
+    _say(app, backend, st, conn, client, octets)
+    _flush_submits(app, backend, st)
+    var open = _streams(st, conn)
+    assert_equal(len(open), 3)
+    for k in range(2):
+        _ = pool.take_request(open[k])
+        var response = OK("", "text/plain" if k == 0 else "text/event-stream")
+        response.sse_streaming = True
+        pool.put_response(open[k], response^)
+        pool.complete(open[k])
+    _service_completions(app, backend, st)
+    assert_true(st.slot_sse[open[0]] and st.slot_sse[open[1]])
+
+    shutdown(Fd(c_int(client)), ShutdownOption.SHUT_WR)
+    _on_read(app, backend, st, fd, True)
+    assert_equal(st.slot_fds[conn], fd, "the connection closed at its client's FIN")
+    assert_equal(len(app.ended), 1)
+    assert_equal(app.ended[0], open[1], "the stream that closed is not the subscription")
+    assert_true(st.slot_sse[open[0]], "the text stream was cut at its client's FIN")
+    assert_equal(len(app.told), 1)
+    assert_equal(app.told[0], open[0])
+    _tell_departed(app, st)
+    assert_equal(len(app.told), 2)
+    assert_equal(app.told[1], open[2])
+
+    for turn in range(3):
+        var n = backend.wait(0)
+        assert_true(n <= (1 if turn == 0 else 0), "the FIN is reported on every wait")
+        for _ in range(n):
+            _on_read(app, backend, st, fd, True)
+    assert_equal(st.slot_fds[conn], fd)
+    assert_equal(len(app.told), 2, "told again")
+    assert_true(_await_write(backend, st, conn, fd))
+    assert_false(st.slot_read_armed[conn])
+    st.tls.h2.mark(st.tls.h2.conn_at[conn])
+    _flush_h2(app, backend, st)
+    assert_true(st.slot_read_armed[conn], "unheard after a write it waited for")
+    _close_slot(app, backend, st, conn, fd)
     close(Fd(c_int(client)))
     _ = pool.capacity
 

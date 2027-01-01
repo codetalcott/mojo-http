@@ -29,6 +29,7 @@ import os
 import signal
 import socket
 import ssl
+import struct
 import sys
 import tempfile
 import time
@@ -44,6 +45,7 @@ WANT = sys.argv[5:]
 APPS = os.path.join(os.path.dirname(os.path.abspath(__file__)), "smoke")
 HELLO = b"hello from m0"
 FILE = os.urandom(3 << 20)
+PIECES = b"".join(b"piece %d\n" % k for k in range(5))
 PREFACE = b"PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n"
 
 # What the current server is, for the checks that differ by it.
@@ -340,6 +342,66 @@ def x_a_stream_that_begins_when_its_client_has_left():
         told([*rest, begun + 5, ended + 5])
 
 
+@only("wsgi", "tls", "asgi", "inverted")
+def x_a_half_closed_client_gets_its_stream_whole():
+    """SPEC A45 over HTTP/2: its end beside the requests, or after the first
+    piece. An event stream is a subscription, and ends there."""
+    for first in (False, True):
+        c = client()
+        same(bytes(c.one("/").body), HELLO)
+        ids = [c.ask("/pieces") for _ in range(3)]
+        events = c.ask("/late")
+        while first and not all(c.got[i].body for i in ids):
+            assert c.read(), c.over
+        c.shut()
+        _, took = until_closed(c, 5)
+        same([(bytes(c.got[i].body), c.got[i].ended) for i in ids], [(PIECES, True)] * 3, first)
+        same((c.got[events].ended, c.got[events].reset), (False, 8), "the event stream")
+        assert took < 3, took
+
+
+@only("asgi", "inverted")
+def x_an_application_that_stops_for_it_leaves_no_whole_answer():
+    c = client()
+    i = c.ask("/pieces?listen")
+    while not c.got[i].body:
+        assert c.read(), c.over
+    c.shut()
+    until_closed(c, 5)
+    r = c.got[i]
+    assert PIECES.startswith(bytes(r.body)) and bytes(r.body) != PIECES, r.body
+    # INTERNAL_ERROR, as any answer its application leaves unfinished.
+    same((r.ended, r.reset), (False, 2), "a part that ended as the whole")
+
+
+@only("wsgi", "tls", "asgi", "inverted")
+def x_a_client_gone_behind_its_end_is_found():
+    """By the next piece it is sent: four streams hold all four threads."""
+    *rest, begun, ended = counted()
+    c = client()
+    for _ in range(4):
+        c.ask("/late?text")
+    c.shut()
+    time.sleep(0.6)
+    c.s.close()
+    told([*rest, begun + 4, ended + 4])
+
+
+@only("asgi", "inverted")
+def x_and_by_its_reset_when_nothing_is_sent():
+    *rest, begun, ended = counted()
+    c = client()
+    i = c.ask("/silent")
+    while not c.got[i].body:
+        assert c.read(), c.over
+    c.shut()
+    time.sleep(0.3)
+    told([*rest, begun + 1, ended])
+    c.s.setsockopt(socket.SOL_SOCKET, socket.SO_LINGER, struct.pack("ii", 1, 0))
+    c.s.close()
+    told([*rest, begun + 1, ended + 1])
+
+
 def x_http_1_beside_it():
     s = socket.create_connection((HOST, port), timeout=5)
     if cert:
@@ -514,6 +576,25 @@ def e_a_half_close():
             c.shut()
             took = until_closed(c, 5)[1]
             assert took < 1, (half, took)
+
+
+def e_a_stream_its_half_closed_client_stopped():
+    """Its windows are as it left them, and no update can open one. A stream
+    that fills its own ends, whether a piece fits it exactly (9 octets each)
+    or not; so do an answer, and streams that fill the connection's."""
+    with threads("--idle-timeout", "0"):
+        for window, path, n in ((10, "/late?text", 4), (18, "/late?text", 4),
+                                (10, "/big?n=95", 4), (None, "/firehose", 2)):
+            c = client(window=window)
+            ids = [c.ask(path) for _ in range(n)]
+            c.shut()
+            _, took = until_closed(c, 5)
+            same([(c.got[i].ended, c.got[i].reset) for i in ids], [(False, 8)] * n, path)
+            sent = [len(c.got[i].body) for i in ids]
+            same(sum(sent), window * n if window else 65535, path)
+            assert took < 2, (path, took)
+        # And the four threads that wrote them are back.
+        same(bytes(client().one("/").body), HELLO)
 
 
 def e_a_stalled_upload():

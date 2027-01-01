@@ -11,6 +11,7 @@ on.
 """
 
 from m0_server.c.fd import Fd
+from m0_server.c.socket import take_socket_error
 from m0_server.connection import ConnectionState
 from m0_server.event_loop_backend import EventLoopBackend
 from m0_server.h2.conn import (
@@ -70,6 +71,7 @@ from m0_server.http.common_response import (
 from m0_server.io.bytes import Bytes
 from m0_server.server import BodyReadState
 from m0_server.service import HTTPService
+from std.ffi import c_int
 from std.memory import unsafe_memmove
 from std.time import perf_counter_ns
 
@@ -87,7 +89,7 @@ from m0_server.loop.state import (
     _close_streams,
     _lend_recv,
     _spend_read_edge,
-    _stop_reads,
+    _watch_reads,
 )
 from m0_server.loop.tls import conn_recv
 
@@ -163,6 +165,12 @@ def _read_h2[
     T: HTTPService, B: EventLoopBackend
 ](mut handler: T, mut backend: B, mut st: LoopState, slot: Int, fd_val: Int,):
     """The connection's socket is readable: take its frames."""
+    if st.tls.h2.conns[st.tls.h2.conn_at[slot]].deaf:
+        # It has sent its last octet; this is that end again, or the reset of a
+        # client that has gone (`_hear_no_more`).
+        if take_socket_error(Fd(c_int(fd_val))) != 0:
+            _close_slot(handler, backend, st, slot, fd_val)
+        return
     # A local for the while: a DATA frame is copied from it to another slot's
     # buffer, and a request it holds is answered with the loop's state whole.
     _lend_recv(st, slot)
@@ -194,7 +202,6 @@ def _read_h2[
             var i = st.tls.h2.conn_at[slot]
             if (
                 reset
-                or st.tls.h2.conns[i].deaf
                 or len(st.tls.h2.conns[i].live) == 0
                 and st.tls.h2.unsent(i) == 0
             ):
@@ -219,9 +226,15 @@ def _hear_no_more[
     T: HTTPService, B: EventLoopBackend
 ](mut handler: T, mut backend: B, mut st: LoopState, slot: Int, fd_val: Int, i: Int,):
     """The peer has shut down its sending side with answers still owed to it.
-    Whole requests get theirs, as over HTTP/1.1 (SPEC A12), and one out on
-    the executor is told (L42); a held stream closes, and so does a request
-    that can no longer end.
+    Whole requests get theirs, as over HTTP/1.1 (SPEC A12), and so does a
+    stream its application finishes (A45); an application on the executor is
+    told, before its answer or beside it (L42). A subscription closes, and so
+    does a request that can no longer end.
+
+    Nothing more is read, and the connection is watched: a client that has
+    gone answers what it is sent with a reset, and a silent stream's is the
+    keepalive's to find. Its windows stay as it left them: an answer goes as
+    far as they let it, and ends there.
     """
     st.tls.h2.conns[i].deaf = True
     st.tls.h2.conns[i].leaving = True
@@ -229,18 +242,29 @@ def _hear_no_more[
     for s in st.tls.h2.conns[i].live:
         if st.offload.offloaded[s]:
             st.offload.departed.append(s)
-    _stop_reads(backend, st, slot, fd_val)
+        elif st.slot_outlasts_eof[s] and st.offload.pool()[].slot_is_executor(s):
+            handler.peer_finished(s, st.offload.pool()[].lane_of(s))
+    st.slot_outlasts_eof[slot] = True
+    if not _watch_reads(backend, st, slot, fd_val):
+        _close_slot(handler, backend, st, slot, fd_val)
+        return
     st.tls.h2.mark(i)
 
 
 def _drop_unheard[
     T: HTTPService, B: EventLoopBackend
 ](mut handler: T, mut backend: B, mut st: LoopState, i: Int,):
-    """Close what a connection that hears nothing more cannot finish: a stream
-    held open, and a request still arriving."""
+    """Close what a connection that hears nothing more cannot finish: an event
+    stream or a hold, which has no end to wait for, a request still arriving,
+    and an answer that waits for a window to open."""
     var live = st.tls.h2.conns[i].live.copy()
     for s in live:
-        if st.slot_sse[s] or not st.tls.h2.streams[s].remote_done:
+        var subscribed = st.slot_sse[s] and not st.slot_outlasts_eof[s]
+        if (
+            subscribed
+            or not st.tls.h2.streams[s].remote_done
+            or st.tls.h2.is_stuck(s, i)
+        ):
             _drop_stream(handler, backend, st, s)
 
 
@@ -763,10 +787,11 @@ def _flush_one[
     T: HTTPService, B: EventLoopBackend
 ](mut handler: T, mut backend: B, mut st: LoopState, slot: Int, i: Int,):
     var fd_val = st.slot_fds[slot]
-    if st.tls.h2.conns[i].deaf:
-        # A stream whose head came after its client had left.
-        _drop_unheard(handler, backend, st, i)
     while True:
+        if st.tls.h2.conns[i].deaf:
+            # A subscription whose head came after its client had left, or an
+            # answer that has used its window up.
+            _drop_unheard(handler, backend, st, i)
         var owed = st.tls.h2.unsent(i)
         var went = st.tls.flush(i)
         if went < 0:
@@ -805,5 +830,4 @@ def _flush_one[
             )
     else:
         st.slot_idle_deadline[slot] = 0
-    if not st.tls.h2.conns[i].deaf:
-        _ = _arm_reads(backend, st, slot, fd_val)
+    _ = _arm_reads(backend, st, slot, fd_val)

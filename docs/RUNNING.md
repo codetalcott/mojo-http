@@ -108,6 +108,8 @@ as half-closing at first, so a client that has left is noticed when the
 next piece is sent to it, or, if the stream is silent, by TCP keepalive:
 61 s after the close on macOS and 62 s on Linux at the default
 `M0_STREAM_KEEPALIVE_S` (2027-01-01, Mac mini M4; Linux in a VM on it).
+Over HTTP/2 a half-closed client can no longer open its flow-control
+windows, so an answer larger than they allow is reset where they end.
 `M0_ASGI_HEAD_AT_START=0` holds every head for its first body instead, as
 through 1.17.0.
 

@@ -100,6 +100,8 @@ LOWERED = unit("test_a_lowered_limit_wants_an_update_first")
 TOLD = {"gate": DEPARTURES, "expect": "test_only_a_request_still_out_is_told_of_its_client"}
 ENDED = {"gate": DEPARTURES, "expect":
          "test_what_a_departed_client_s_request_began_is_ended_when_it_comes_back"}
+ON = {"gate": DEPARTURES, "expect":
+      "test_a_stream_goes_on_for_a_client_that_has_finished_sending"}
 VECTORS = unit("test_every_block_of_appendix_c_both_ways")
 
 RULES = [
@@ -198,8 +200,8 @@ RULES = [
          "            _close_slot(handler, backend, st, slot, fd_val)",
          **arm("ends", "a half close")),
     rule("an unfinished request ends with its client", LOOP,
-         "        if st.slot_sse[s] or not st.tls.h2.streams[s].remote_done:",
-         "        if st.slot_sse[s]:", **arm("ends", "a half close")),
+         "            or not st.tls.h2.streams[s].remote_done\n", "",
+         **arm("ends", "a half close")),
     rule("a stalled upload ends with idle timeouts off", TIMERS,
          "(st.config.idle_timeout > 0 or is_h2_stream(st.slot_fds[s]))",
          "st.config.idle_timeout > 0", **arm("ends", "a stalled upload")),
@@ -227,8 +229,33 @@ RULES = [
     rule("a file opened for nobody is closed", OFFLOAD,
          "        if response.body_fd >= 0:\n            close_fd(response.body_fd)\n", "", **ENDED),
     rule("a stream begun for a client that hears no more ends", LOOP,
-         "    if st.tls.h2.conns[i].deaf:\n        # A stream", "    if False:\n        # A stream",
+         "        if st.tls.h2.conns[i].deaf:\n            # A subscription", "        if False:\n            # A subscription",
          **arm("wsgi", "a stream that begins when its client has left")),
+    # --- a stream behind its client's end (A44, A45) ---
+    rule("a stream goes on for a client that sends no more", LOOP,
+         "st.slot_sse[s] and not st.slot_outlasts_eof[s]", "st.slot_sse[s]",
+         **arm("wsgi", "a half closed client gets its stream whole")),
+    rule("and a subscription does not", LOOP,
+         "st.slot_sse[s] and not st.slot_outlasts_eof[s]", "False",
+         **arm("wsgi", "a half closed client gets its stream whole")),
+    rule("its application is told", LOOP,
+         "            handler.peer_finished(s, st.offload.pool()[].lane_of(s))", "            pass",
+         **arm("asgi", "an application that stops for it leaves no whole answer")),
+    rule("its end heard twice is not its leaving", LOOP,
+         "        if take_socket_error(Fd(c_int(fd_val))) != 0:", "        if True:", **ON),
+    rule("its leaving is", LOOP,
+         "        if take_socket_error(Fd(c_int(fd_val))) != 0:", "        if False:",
+         **arm("asgi", "and by its reset when nothing is sent")),
+    rule("and is listened for after a write", LOOP,
+         "        st.slot_idle_deadline[slot] = 0\n    _ = _arm_reads(backend, st, slot, fd_val)",
+         "        st.slot_idle_deadline[slot] = 0\n    if not st.tls.h2.conns[i].deaf:\n"
+         "        _ = _arm_reads(backend, st, slot, fd_val)", **ON),
+    rule("what waits for a window then ends", LOOP,
+         "            or st.tls.h2.is_stuck(s, i)\n", "",
+         **arm("ends", "a stream its half closed client stopped")),
+    rule("also where a piece filled it exactly", CONN,
+         "            self.mark(i)  # which ends it, if it is stuck", "            pass",
+         **arm("ends", "a stream its half closed client stopped")),
     # --- the streams' share (C20) ---
     rule("a connection that holds a stream counts with it", STATE,
          "    if is_h2_stream(fd_val) and st.tls.h2.held_by(slot) == 0:\n        more = 2\n"

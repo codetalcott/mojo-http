@@ -102,7 +102,9 @@ class Client:
     def shut(self):
         """Send no more: what this client's framing still wants to say goes
         nowhere."""
-        self.s.shutdown(socket.SHUT_WR)
+        # Not `SSLSocket.shutdown`, which forgets the session: what came after
+        # would be read as it is on the wire.
+        socket.socket.shutdown(self.s, socket.SHUT_WR)
         self.mute = True
 
     def grant(self, n, stream=None):
