@@ -2959,7 +2959,7 @@
       "category": "M. Deployment and operations",
       "capability": "No second process: the running server is one process tree of m0serve binaries, and the wheel requires nothing",
       "status": "verified",
-      "evidence": "`Execute the quickstart` (every PR) \u2014 under `--workers 2`, `pgrep -x m0serve` counts exactly a supervisor and two workers (the console script `execve`s, so no Python parent survives), and `pip show m0serve` lists an empty `Requires:`. The exact count is the self-test: a check that only looks for a broker it does not expect passes on an empty machine"
+      "evidence": "`Execute the quickstart` (every PR) \u2014 under `--workers 2`, the server the page started and every child of its processes are exactly three, all named `m0serve`: a supervisor and two workers (the console script `execve`s, so no Python parent survives); another server on the machine is not counted, and `pip show m0serve` lists an empty `Requires:`. The exact count is the self-test: a check that only looks for a broker it does not expect passes on an empty machine"
     },
     {
       "id": "M17",
