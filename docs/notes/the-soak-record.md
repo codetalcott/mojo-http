@@ -7,7 +7,7 @@
 
 This note records the real-application passes the current soak replaced:
 textshelf's streams moved onto the hold mount in production on
-2026-09-12, the re-soaks of all four applications from 2026-11-02 back to
+2026-09-12, the re-soaks of all four applications from 2026-12-08 back to
 2026-09-04, and the three-project pass of 2026-08-26 with its textshelf
 re-soak of 2026-08-31. Every figure is the record of its date.
 
@@ -86,6 +86,79 @@ renews through the view when a grant expires — the browser side of that,
 gate yet. The application layer's own soak was unchanged by it (NOT MET
 then; recorded below on 2026-10-02): this is the server holding for textshelf, not textshelf on `Views`
 and `Fragment`.
+
+## Re-soak — 2026-12-08, against 1.19.0 on the release branch at `4c5dc12e`, all four applications
+
+**The staleness rule, ahead of the 1.19.0 train.** The 2026-11-02 pass
+ran against 1.16.0, three minors behind 1.19.0, past the limit of two.
+What moved under these applications since is 1.18.0: an ASGI response's
+head goes out when the application sends it, a streamed body keeps the
+`Content-Length` its head declared, a request not yet answered hears its
+client leave, every line the server prints about itself is on stderr,
+and an ASGI application's requests all overlap, up to the loop's
+connections. m0serve's own code changed in 1.19.0 only in the fork's
+name. `bin/m0serve` reports 1.19.0, built from the release commit. The
+access log is off in every row, as before.
+
+**The bursts cross the keep-alive cap again.** Every row serves at
+`--max-keepalive-requests 100`, under the driver's 120 requests a
+connection, so the server closes each burst connection at its cap and the
+client opens another: the boundary the 2026-08-31 pass found a defect at.
+The cap has been 1000 since 0.19.0, and the rows through 2026-11-02
+served at the default, so no burst crossed it (that pass's transcripts row
+counted 8 reconnects in 42,846 burst requests, the restarts' alone). Since
+6e83bee5 the driver refuses such a run. This pass's first transcripts row
+was served at the default: 40,486 verified and no failure, refused on that
+count. The rows below are the rerun, every capture re-recorded first. The
+reconnects column is each row's, about its burst requests divided by 120.
+
+Fresh checkouts under `/tmp/soak/`: transcripts at `00dcb7a`,
+bakerydemo at `c8f8255` (upstream is at `523a090`) and color-separation
+at `b927272`, each unchanged; textshelf at `c379f504`, 163 commits on
+from `7ada52ed`, against its scratch database `textshelf_soak`, which
+needed no migration and kept its soak user. CPython 3.13.6 (3.12.11 for
+color-separation and bakerydemo), Django 6.0.4, 6.0.11 under Wagtail
+8.0.2, 6.1.1 and 6.1.3; gunicorn 26.2.0 (27.0.1 for bakerydemo, whose
+requirements are ranges), uvicorn 0.56.0, daphne 4.2.3; macOS 27.2.1 on
+an M4. Every reference capture was recorded the same afternoon, with no
+route failing. textshelf's manifest moved once: `components.css` is
+96,646 bytes at `c379f504`, and its pin moved with it. Its `/contests/`
+now answers 404 from both servers, since textshelf deleted that staff
+page on 2026-11-23 (`37759c3cd`); the 404 is compared like any other
+route. textshelf's venv, which imports `m0serve.m0pub`, carries the wheel
+built from the same tree. Raw driver outputs and the scripts that set up
+the corpus, recorded the captures and drove the rows are in
+`bench/soak/2026-12-08/`.
+
+| app | mode | seconds | verified | failures | reconnects | churn | RSS | fds / threads |
+|---|---|---|---|---|---|---|---|---|
+| transcripts | WSGI, pool 8 | 150 | 44,736 | 0 | 344 | SIGTERM ×2, drains 142 ms max (window 910 ms) | 116.0 → 121.3 MB | 87 → 83 / 13 → 13 |
+| bakerydemo | WSGI, pool 8, 4 sessions, 343 logins | 180 | 22,300 | 0 | 72 | SIGTERM ×2, drains 206 ms max (window 1060 ms) | 172.7 → 178.8 MB | 83 → 86 / 13 → 13 |
+| color-separation | WSGI, pool 8, 325 uploads | 120 | 49,264 | 0 | 400 | SIGTERM ×1, drains 144 ms max (window 902 ms) | 0.99 → 1.25 GB (finding 6) | 145 → 141 / 18 → 18 |
+| color-separation | ASGI executor vs uvicorn, 252 uploads | 90 | 19,504 | 0 | 144 | — | 1.08 → 1.42 GB (finding 6) | 126 → 124 / 27 → 32 |
+| textshelf | ASGI executor vs daphne, 3 sessions | 180 | 77,284 | 0 | 181 | SIGTERM ×1, drains 84 ms max (window 906 ms) | 177.6 → 182.3 MB | 124 → 134 / 17 → 18 |
+| textshelf | WSGI, pool 8, no abandoners, 3 sessions | 60 | 25,519 | 0 | 102 | — | 496.2 → 194.4 MB (the startup transient) | 98 → 98 / 13 → 13 |
+
+**238,607 responses verified byte for byte, zero failures.** No row's
+active connections rose above the nine its populations open, so no loop
+was full. Uploads: 252 of 252 landed under the executor, and in the WSGI
+row 324 of 325. The 325th was answered, and its landing check, a second
+request, met the restart and was counted as tolerated, not wrong, as on
+2026-11-02.
+
+textshelf's executor row reads 177.6 → 182.3 MB, flat across its restart.
+The 2026-11-02 row's second epoch had not yet shed its import's transient
+by the row's end (177 → 288 MB).
+
+Against 2026-11-02 the counts moved down in all six rows, by 1 to 6 %:
+transcripts 44,736 against 46,750, bakerydemo 22,300 against 22,773,
+color-separation's rows 49,264 and 19,504 against 49,819 and 19,960,
+textshelf's 77,284 and 25,519 against 82,185 and 26,843. Every burst
+connection now closes and reopens every 100 requests, which the earlier
+rows' did not. The rows assert bytes rather than rate, so the
+figures are recorded and not explained.
+
+**Nothing was found on the wire.**
 
 ## Re-soak — 2026-11-02, against 1.16.0 on main at `1a3a0796`, all four applications
 

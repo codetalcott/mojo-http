@@ -1,0 +1,62 @@
+  4 sessions logged in concurrently
+soak: bakerydemo at http://127.0.0.1:8502 for 180s
+  baseline: /tmp/soak/bakerydemo-gunicorn.json (http://127.0.0.1:8313)
+  populations: burst(4) stream(2) bulk(1) abandon(1) ws(1)
+  churn: sigterm every 75s
+  [  5.1s] rss=172912kB fds=87 threads=13 conns=9 verified=546 failures=0
+  [ 10.1s] rss=174832kB fds=86 threads=13 conns=9 verified=1065 failures=0
+  [ 15.2s] rss=176208kB fds=83 threads=13 conns=8 verified=1596 failures=0
+  [ 20.3s] rss=177264kB fds=87 threads=13 conns=9 verified=2138 failures=0
+  [ 25.3s] rss=177824kB fds=85 threads=13 conns=9 verified=2668 failures=0
+  [ 30.4s] rss=177872kB fds=86 threads=13 conns=7 verified=3183 failures=0
+  [ 35.4s] rss=178880kB fds=83 threads=13 conns=9 verified=3683 failures=0
+  [ 40.5s] rss=179920kB fds=80 threads=13 conns=8 verified=4195 failures=0
+  [ 45.6s] rss=179920kB fds=82 threads=13 conns=9 verified=4701 failures=0
+  [ 50.6s] rss=180736kB fds=87 threads=13 conns=8 verified=5227 failures=0
+  [ 55.7s] rss=181040kB fds=86 threads=13 conns=8 verified=5777 failures=0
+  [ 60.8s] rss=182336kB fds=85 threads=13 conns=8 verified=6310 failures=0
+  [ 65.8s] rss=182496kB fds=87 threads=13 conns=9 verified=6846 failures=0
+  [ 70.9s] rss=182864kB fds=86 threads=13 conns=9 verified=7384 failures=0
+  churn: SIGTERM -> exit 0 in 0.18s
+  [ 81.7s] rss=171136kB fds=84 threads=13 conns=9 verified=8342 failures=0
+  [ 86.7s] rss=174848kB fds=87 threads=13 conns=9 verified=8824 failures=0
+  [ 91.8s] rss=175024kB fds=85 threads=13 conns=8 verified=9323 failures=0
+  [ 96.9s] rss=176064kB fds=86 threads=13 conns=9 verified=9822 failures=0
+  [101.9s] rss=176960kB fds=84 threads=13 conns=8 verified=10349 failures=0
+  [107.0s] rss=178096kB fds=85 threads=13 conns=9 verified=10855 failures=0
+  [112.1s] rss=179056kB fds=82 threads=13 conns=8 verified=11373 failures=0
+  [117.1s] rss=179456kB fds=85 threads=13 conns=9 verified=11869 failures=0
+  [122.2s] rss=179552kB fds=85 threads=13 conns=8 verified=12383 failures=0
+  [127.3s] rss=180288kB fds=87 threads=13 conns=8 verified=12895 failures=0
+  [132.3s] rss=180720kB fds=87 threads=13 conns=9 verified=13442 failures=0
+  [137.4s] rss=180784kB fds=87 threads=13 conns=9 verified=13983 failures=0
+  [142.5s] rss=182032kB fds=86 threads=13 conns=9 verified=14497 failures=0
+  [147.5s] rss=182096kB fds=84 threads=13 conns=8 verified=15045 failures=0
+  churn: SIGTERM -> exit 0 in 0.18s
+  [158.0s] rss=173872kB fds=81 threads=13 conns=8 verified=16064 failures=0
+  [163.1s] rss=176752kB fds=85 threads=13 conns=9 verified=16630 failures=0
+  [168.2s] rss=176912kB fds=84 threads=13 conns=9 verified=17195 failures=0
+  [173.2s] rss=178192kB fds=84 threads=13 conns=9 verified=17755 failures=0
+  [178.3s] rss=178720kB fds=84 threads=13 conns=8 verified=18309 failures=0
+  [180.1s] rss=178768kB fds=83 threads=13 conns=7 verified=18496 failures=0
+
+--- bakerydemo ---
+  abandon_fin            430
+  abandon_rst            428
+  burst_reconnects       56
+  burst_requests         6558
+  churn_drain_ms_max     181
+  churn_restarts         2
+  churn_tolerated        10593
+  churn_window_ms_max    1600
+  logins                 275
+  recycle_requests       858
+  slow_requests          278
+  stream_reads           10534
+  verified               18503
+  rss 173872kB -> 178768kB (grew 4896kB, epoch 3)
+  fds 87 -> 83 (max 87)
+  threads 13 -> 13 (max 13)
+  active connections 9 -> 7 (max 9)
+  free slots 1015 -> 1017 (min 1015)
+soak ok: bakerydemo

@@ -1,0 +1,50 @@
+waiting for 23:30 since 2026-12-31 21:37:00
+START 2026-12-31 23:30:01 load={ 3.18 2.84 2.76 } tree=17c395ec
+Mac16,10
+27.2.1
+transcripts m0serve 1.21.0
+bakerydemo m0serve 1.21.0
+color-separation m0serve 1.21.0
+textshelf m0serve 1.21.0
+--- unotes start 2026-12-31 23:30:02
+=== capture start 23:30:02
+=== capture exit=0 23:30:05
+=== unotes_workers2 start 23:30:07
+=== unotes_workers2 exit=0 23:33:07
+soak ok: unotes
+=== unotes_threads2 start 23:33:12
+=== unotes_threads2 exit=0 23:34:43
+soak ok: unotes
+unotes: 0 rows failed
+--- unotes exit=0 2026-12-31 23:34:48
+--- transcripts start 2026-12-31 23:34:48
+=== transcripts_wsgi_pool8_churn start 23:34:56
+=== transcripts_wsgi_pool8_churn exit=0 23:37:27
+soak ok: transcripts
+transcripts: 1 rows, 0 failed
+--- transcripts exit=0 2026-12-31 23:37:32
+--- bakerydemo start 2026-12-31 23:37:32
+=== bakerydemo_wsgi_pool8_churn start 23:37:43
+=== bakerydemo_wsgi_pool8_churn exit=0 23:40:44
+soak ok: bakerydemo
+bakerydemo: 1 rows, 0 failed
+--- bakerydemo exit=0 2026-12-31 23:40:49
+--- color-separation start 2026-12-31 23:40:49
+=== color-separation_wsgi_pool8_uploads_churn start 23:41:08
+=== color-separation_wsgi_pool8_uploads_churn exit=0 23:43:10
+soak ok: color-separation
+=== color-separation_asgi_executor start 23:43:15
+=== color-separation_asgi_executor exit=0 23:44:46
+soak ok: color-separation
+color-separation: 2 rows, 0 failed
+--- color-separation exit=0 2026-12-31 23:44:51
+--- textshelf start 2026-12-31 23:44:51
+=== textshelf_asgi_executor_churn start 23:45:01
+=== textshelf_asgi_executor_churn exit=0 23:48:02
+soak ok: textshelf
+=== textshelf_wsgi_pool8_no-abandon start 23:48:07
+=== textshelf_wsgi_pool8_no-abandon exit=0 23:49:09
+soak ok: textshelf
+textshelf: 2 rows, 0 failed
+--- textshelf exit=0 2026-12-31 23:49:14
+DONE 2026-12-31 23:49:14 failed: none

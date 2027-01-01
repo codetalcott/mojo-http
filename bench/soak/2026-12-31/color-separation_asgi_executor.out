@@ -1,0 +1,38 @@
+soak: color-separation at http://127.0.0.1:8504 for 90s
+  baseline: /tmp/soak/cs-uvicorn.json (http://127.0.0.1:8444)
+  populations: burst(4) stream(2) bulk(1) abandon(1) ws(1)
+  [  5.1s] rss=983920kB fds=125 threads=23 conns=9 verified=873 failures=0
+  [ 10.1s] rss=1099952kB fds=131 threads=34 conns=9 verified=1705 failures=0
+  [ 15.2s] rss=1080992kB fds=123 threads=32 conns=9 verified=2579 failures=0
+  [ 20.3s] rss=1184416kB fds=128 threads=33 conns=8 verified=3349 failures=0
+  [ 25.4s] rss=1035936kB fds=118 threads=31 conns=8 verified=4187 failures=0
+  [ 30.5s] rss=1262496kB fds=128 threads=32 conns=9 verified=4961 failures=0
+  [ 35.5s] rss=1055872kB fds=130 threads=32 conns=8 verified=5832 failures=0
+  [ 40.6s] rss=1069728kB fds=128 threads=31 conns=8 verified=6631 failures=0
+  [ 45.7s] rss=1160592kB fds=139 threads=32 conns=9 verified=7482 failures=0
+  [ 50.8s] rss=1041728kB fds=127 threads=31 conns=8 verified=8358 failures=0
+  [ 55.8s] rss=1193200kB fds=127 threads=33 conns=9 verified=9149 failures=0
+  [ 60.9s] rss=1111392kB fds=127 threads=32 conns=9 verified=10053 failures=0
+  [ 66.0s] rss=1219872kB fds=133 threads=33 conns=9 verified=10891 failures=0
+  [ 71.0s] rss=1097552kB fds=126 threads=33 conns=9 verified=11810 failures=0
+  [ 76.1s] rss=1132912kB fds=130 threads=32 conns=9 verified=12646 failures=0
+  [ 81.2s] rss=1199104kB fds=123 threads=33 conns=9 verified=13489 failures=0
+  [ 86.2s] rss=1087168kB fds=130 threads=33 conns=8 verified=14438 failures=0
+  [ 90.1s] rss=1255200kB fds=120 threads=32 conns=9 verified=15053 failures=0
+
+--- color-separation ---
+  abandon_fin            334
+  abandon_rst            333
+  burst_reconnects       109
+  burst_requests         13348
+  recycle_requests       666
+  stream_reads           1045
+  uploads                188
+  uploads_landed         188
+  verified               15059
+  rss 983920kB -> 1255200kB (grew 271280kB)
+  fds 125 -> 120 (max 139)
+  threads 23 -> 32 (max 34)
+  active connections 9 -> 9 (max 9)
+  free slots 1015 -> 1015 (min 1015)
+soak ok: color-separation
