@@ -19,6 +19,9 @@ Routes:
     /slow?ms=N      awaits N milliseconds before answering
     /block?ms=N     blocks the serving thread for N milliseconds, then
                     answers: what arrives meanwhile is one batch
+    /held?port=P    blocks the serving thread until the caller lets go: it
+                    connects to the caller's listener on 127.0.0.1:P, which
+                    says the thread is held, and waits there for one byte
     /lifespan       reports whether lifespan startup ran (state flag)
     /task-factory   ``eager`` when lifespan startup installed asyncio's
                     eager task factory, ``default`` otherwise
@@ -318,7 +321,7 @@ async def application(scope, receive, send):
         # sleep in the application's own step, as a CPU-bound or blocking
         # call in an async view does. Whatever arrives meanwhile --
         # requests, new connections -- is read by the loop's next pass as
-        # one batch, in the order it arrived (scripts/nested_pass_probe.py).
+        # one batch, in the order it arrived.
         import time
 
         ms = 0
@@ -327,6 +330,21 @@ async def application(scope, receive, send):
                 ms = int(pair[3:] or 0)
         time.sleep(ms / 1000.0)
         await _text(send, 200, b"blocked %d" % ms)
+    elif path == "/held":
+        # /block with its end in the caller's hands, for a probe that builds
+        # one batch and cannot guess how long that takes it
+        # (scripts/nested_pass_probe.py). Nobody letting go is an error here,
+        # and so a 500 there: never a batch that was not held.
+        import socket
+
+        port = 0
+        for pair in scope["query_string"].decode("latin-1").split("&"):
+            if pair.startswith("port="):
+                port = int(pair[5:] or 0)
+        with socket.create_connection(("127.0.0.1", port), timeout=30) as caller:
+            if caller.recv(1) != b"x":
+                raise RuntimeError("/held: the caller left without letting go")
+        await _text(send, 200, b"let go")
     elif path == "/validate/canary":
         # The engagement canary, mirroring /pep3333/canary on the WSGI
         # row: a message type the spec does not define. This server

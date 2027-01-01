@@ -8330,8 +8330,8 @@ stop $pid
 # running a pass of its own, whose wait overwrote the event buffer the outer
 # pass was still walking: a new connection in the same batch was not accepted
 # until another arrived, and on epoll a keep-alive request behind it was never
-# read. The probe builds that batch (a blocker holds the thread while the
-# stream's request and then the other event arrive) and asks for both
+# read. The probe builds that batch (it holds the thread until the kernel has
+# delivered the stream's request and then the other event) and asks for both
 # answers; a refused nested pass would be named in the log.
 if [ "${M0_INVERTED:-}" = "1" ]; then
   log=$SMOKE_DIR/asgi-nested.log
